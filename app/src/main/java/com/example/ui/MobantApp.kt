@@ -1,7 +1,10 @@
 package com.example.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,6 +45,7 @@ import com.example.ui.camera.CameraMiniAppScreen
 import com.example.ui.files.FileManagerMiniAppScreen
 import com.example.ui.hub.GuideDocsMiniAppScreen
 import com.example.ui.hub.HubMiniAppScreen
+import com.example.ui.tutorials.TutorialSlideshowPlayer
 import com.example.ui.tutorials.TutorialsMiniAppScreen
 import com.example.ui.viewmodel.MobantViewModel
 import com.example.ui.viewmodel.UiMessage
@@ -89,65 +93,85 @@ fun MobantApp(
         }
     }
 
-    if (uiState.currentMiniApp != MiniAppId.HUB) {
+    if (uiState.currentMiniApp != MiniAppId.HUB && !uiState.tutorials.isSlideshowOpen) {
         BackHandler {
             viewModel.navigateTo(MiniAppId.HUB)
         }
     }
 
-    NavigationSuiteScaffold(
-        navigationSuiteItems = {
-            TopDestinations.forEach { dest ->
-                val selected = uiState.currentMiniApp == dest.id
-                item(
-                    selected = selected,
-                    onClick = { viewModel.navigateTo(dest.id) },
-                    icon = {
-                        Icon(
-                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                            contentDescription = stringResource(dest.labelRes),
-                        )
-                    },
-                    label = { Text(stringResource(dest.labelRes), maxLines = 1) },
-                    modifier = Modifier.testTag("nav_${dest.id.route}"),
-                )
-            }
-        },
-        containerColor = MaterialTheme.colorScheme.background,
-        contentColor = MaterialTheme.colorScheme.onBackground,
-    ) {
-        Scaffold(
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-            contentWindowInsets = WindowInsets.safeDrawing,
+    Box(modifier = Modifier.fillMaxSize()) {
+        NavigationSuiteScaffold(
+            navigationSuiteItems = {
+                TopDestinations.forEach { dest ->
+                    val selected = uiState.currentMiniApp == dest.id
+                    item(
+                        selected = selected,
+                        onClick = { viewModel.navigateTo(dest.id) },
+                        icon = {
+                            Icon(
+                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                contentDescription = stringResource(dest.labelRes),
+                            )
+                        },
+                        label = { Text(stringResource(dest.labelRes), maxLines = 1) },
+                        modifier = Modifier.testTag("nav_${dest.id.route}"),
+                    )
+                }
+            },
             containerColor = MaterialTheme.colorScheme.background,
-        ) { innerPadding ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-            ) {
-                Crossfade(targetState = uiState.currentMiniApp, label = "miniapp_switch") { screen ->
-                    when (screen) {
-                        MiniAppId.HUB -> HubMiniAppScreen(
-                            uiState = uiState,
-                            viewModel = viewModel,
-                            isDarkTheme = isDarkTheme,
-                        )
-                        MiniAppId.CAMERA -> CameraMiniAppScreen(
-                            uiState = uiState,
-                            viewModel = viewModel,
-                        )
-                        MiniAppId.FILES -> FileManagerMiniAppScreen(
-                            uiState = uiState,
-                            viewModel = viewModel,
-                        )
-                        MiniAppId.TUTORIALS -> TutorialsMiniAppScreen(
-                            uiState = uiState,
-                            viewModel = viewModel,
-                        )
-                        MiniAppId.DOCS -> GuideDocsMiniAppScreen()
+            contentColor = MaterialTheme.colorScheme.onBackground,
+        ) {
+            Scaffold(
+                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                contentWindowInsets = WindowInsets.safeDrawing,
+                containerColor = MaterialTheme.colorScheme.background,
+            ) { innerPadding ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                ) {
+                    Crossfade(targetState = uiState.currentMiniApp, label = "miniapp_switch") { screen ->
+                        when (screen) {
+                            MiniAppId.HUB -> HubMiniAppScreen(
+                                uiState = uiState,
+                                viewModel = viewModel,
+                                isDarkTheme = isDarkTheme,
+                            )
+                            MiniAppId.CAMERA -> CameraMiniAppScreen(
+                                uiState = uiState,
+                                viewModel = viewModel,
+                            )
+                            MiniAppId.FILES -> FileManagerMiniAppScreen(
+                                uiState = uiState,
+                                viewModel = viewModel,
+                            )
+                            MiniAppId.TUTORIALS -> TutorialsMiniAppScreen(
+                                uiState = uiState,
+                                viewModel = viewModel,
+                            )
+                            MiniAppId.DOCS -> GuideDocsMiniAppScreen()
+                        }
                     }
                 }
+            }
+        }
+
+        val slideshowProject = uiState.tutorials.selectedProject
+        AnimatedVisibility(
+            visible = uiState.tutorials.isSlideshowOpen && slideshowProject != null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+        ) {
+            if (slideshowProject != null) {
+                TutorialSlideshowPlayer(
+                    project = slideshowProject,
+                    steps = uiState.tutorials.selectedProjectSteps,
+                    resolveImageFile = { relPath ->
+                        viewModel.tutorialRepository.storageEngine.resolveFile(relPath)
+                    },
+                    onClose = viewModel::closeSlideshow,
+                )
             }
         }
     }

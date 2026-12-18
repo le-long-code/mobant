@@ -1,8 +1,11 @@
 package com.example.ui.tutorials
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -11,8 +14,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,14 +40,26 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderCopy
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -73,6 +91,8 @@ import com.example.capture.CaptureConsentMode
 import com.example.capture.LiveCaptureState
 import com.example.capture.TutorialCaptureController
 import com.example.core.miniapp.ArtifactKind
+import com.example.data.export.TutorialExportResult
+import com.example.data.local.PinnedFolderEntity
 import com.example.data.local.TutorialProjectEntity
 import com.example.data.local.TutorialStepEntity
 import com.example.data.local.WorkspaceArtifactEntity
@@ -188,12 +208,15 @@ fun TutorialsMiniAppScreen(
                         steps = steps,
                         selectedStepId = tutorialState.selectedStep?.id,
                         isImporting = tutorialState.isImporting,
+                        isExporting = tutorialState.isExporting,
                         liveCapture = liveCapture,
                         viewModel = viewModel,
                         onNewProject = { showCreateDialog = true },
                         onEditProject = { editingProject = selectedProject },
                         onImportScreenshots = launchScreenshotPicker,
                         onOpenWorkspacePicker = { showWorkspacePicker = true },
+                        onPlaySlideshow = viewModel::openSlideshow,
+                        onExportSlideshow = { viewModel.exportTutorialSlideshow(selectedProject) },
                         onStartLiveCapture = triggerLiveCaptureFlow,
                         onPinQuickTile = { viewModel.requestAddQuickSettingsTile(context) },
                         onStepSelected = { step ->
@@ -240,12 +263,15 @@ fun TutorialsMiniAppScreen(
                             steps = steps,
                             selectedStepId = tutorialState.selectedStep?.id,
                             isImporting = tutorialState.isImporting,
+                            isExporting = tutorialState.isExporting,
                             liveCapture = liveCapture,
                             viewModel = viewModel,
                             onNewProject = { showCreateDialog = true },
                             onEditProject = { editingProject = selectedProject },
                             onImportScreenshots = launchScreenshotPicker,
                             onOpenWorkspacePicker = { showWorkspacePicker = true },
+                            onPlaySlideshow = viewModel::openSlideshow,
+                            onExportSlideshow = { viewModel.exportTutorialSlideshow(selectedProject) },
                             onStartLiveCapture = triggerLiveCaptureFlow,
                             onPinQuickTile = { viewModel.requestAddQuickSettingsTile(context) },
                             onStepSelected = { step ->
@@ -305,6 +331,25 @@ fun TutorialsMiniAppScreen(
                 showWorkspacePicker = false
                 viewModel.handoffCapturePhotosForTutorials()
             },
+        )
+    }
+
+    tutorialState.exportResult?.let { result ->
+        TutorialExportReadyDialog(
+            result = result,
+            pinnedFolders = uiState.pinnedFolders,
+            getShareUri = viewModel.repository.storageEngine::getShareUri,
+            onExportPdfToUri = { uri -> viewModel.exportArtifactToUri(result.pdfArtifact, uri) },
+            onExportMarkdownToUri = { uri -> viewModel.exportArtifactToUri(result.markdownArtifact, uri) },
+            onCopyBothToSaf = { folder ->
+                viewModel.exportArtifactToSafTree(result.pdfArtifact, folder)
+                viewModel.exportArtifactToSafTree(result.markdownArtifact, folder)
+            },
+            onOpenInFiles = {
+                viewModel.clearExportResult()
+                viewModel.handoffOpenArtifactInFiles(result.pdfArtifact, fromMiniApp = "Tutorials")
+            },
+            onDismiss = viewModel::clearExportResult,
         )
     }
 }
@@ -395,17 +440,22 @@ private fun TutorialProjectAndFilmstripPane(
     steps: List<TutorialStepEntity>,
     selectedStepId: Long?,
     isImporting: Boolean,
+    isExporting: Boolean,
     liveCapture: LiveCaptureState,
     viewModel: MobantViewModel,
     onNewProject: () -> Unit,
     onEditProject: () -> Unit,
     onImportScreenshots: () -> Unit,
     onOpenWorkspacePicker: () -> Unit,
+    onPlaySlideshow: () -> Unit,
+    onExportSlideshow: () -> Unit,
     onStartLiveCapture: () -> Unit,
     onPinQuickTile: () -> Unit,
     onStepSelected: (TutorialStepEntity) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val includedCount = remember(steps) { steps.count { it.isIncluded } }
+
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -464,7 +514,7 @@ private fun TutorialProjectAndFilmstripPane(
                                 append(selectedProject.targetAppName)
                                 append(" • ")
                             }
-                            append("${steps.size} step(s)")
+                            append("$includedCount/${steps.size} active slide(s)")
                         }
                         Text(
                             text = subtitle,
@@ -517,7 +567,36 @@ private fun TutorialProjectAndFilmstripPane(
                         Text("Workspace", maxLines = 1)
                     }
                 }
-                if (isImporting) {
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilledTonalButton(
+                        onClick = onPlaySlideshow,
+                        enabled = includedCount > 0,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("tutorial_play_slideshow_button"),
+                    ) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Play Slideshow", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    OutlinedButton(
+                        onClick = onExportSlideshow,
+                        enabled = includedCount > 0 && !isExporting,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("tutorial_export_slideshow_button"),
+                    ) {
+                        Icon(Icons.Filled.IosShare, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isExporting) "Exporting…" else "Export", maxLines = 1)
+                    }
+                }
+
+                if (isImporting || isExporting) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
             }
@@ -624,6 +703,14 @@ private fun TutorialStepFilmstripRow(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
+                    if (NormalizedFocusRect.fromStep(step) != null) {
+                        Icon(
+                            imageVector = Icons.Filled.CenterFocusStrong,
+                            contentDescription = "Spotlight set",
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
                     if (!step.isIncluded) {
                         Text(
                             text = "HIDDEN",
@@ -774,6 +861,221 @@ private fun WorkspacePhotoPickerDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TutorialExportReadyDialog(
+    result: TutorialExportResult,
+    pinnedFolders: List<PinnedFolderEntity>,
+    getShareUri: (String) -> Uri,
+    onExportPdfToUri: (Uri) -> Unit,
+    onExportMarkdownToUri: (Uri) -> Unit,
+    onCopyBothToSaf: (PinnedFolderEntity) -> Unit,
+    onOpenInFiles: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    var showSafMenu by remember { mutableStateOf(false) }
+
+    val savePdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf"),
+    ) { destUri ->
+        if (destUri != null) {
+            onExportPdfToUri(destUri)
+        }
+    }
+
+    val saveMarkdownLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/markdown"),
+    ) { destUri ->
+        if (destUri != null) {
+            onExportMarkdownToUri(destUri)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Slideshow Exported") },
+        text = {
+            Column(
+                modifier = Modifier.testTag("tutorial_export_dialog"),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    "Rendered ${result.slideCount} active slide(s) for \"${result.projectTitle}\" into your MOBANT Workspace (/tutorials).",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PictureAsPdf,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "${result.pdfArtifact.name} (${Formatter.formatShortFileSize(context, result.pdfArtifact.sizeBytes)})",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Description,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "${result.markdownArtifact.name} (${Formatter.formatShortFileSize(context, result.markdownArtifact.sizeBytes)})",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val pdfUri = getShareUri(result.pdfArtifact.relativePath)
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "application/pdf"
+                                putExtra(Intent.EXTRA_STREAM, pdfUri)
+                                putExtra(Intent.EXTRA_SUBJECT, "${result.projectTitle} (PDF)")
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "Share Tutorial PDF"))
+                        },
+                        modifier = Modifier.testTag("tutorial_export_share_pdf_button"),
+                    ) {
+                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Share PDF")
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            val mdUri = getShareUri(result.markdownArtifact.relativePath)
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/markdown"
+                                putExtra(Intent.EXTRA_STREAM, mdUri)
+                                putExtra(Intent.EXTRA_SUBJECT, "${result.projectTitle} (Markdown)")
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "Share Markdown"))
+                        },
+                        modifier = Modifier.testTag("tutorial_export_share_md_button"),
+                    ) {
+                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Share MD")
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            val uris = arrayListOf(
+                                getShareUri(result.pdfArtifact.relativePath),
+                                getShareUri(result.markdownArtifact.relativePath),
+                            )
+                            val shareIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                                type = "*/*"
+                                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                                putExtra(Intent.EXTRA_SUBJECT, result.projectTitle)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "Share PDF & Markdown"))
+                        },
+                        modifier = Modifier.testTag("tutorial_export_share_both_button"),
+                    ) {
+                        Icon(Icons.Filled.IosShare, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Share Both")
+                    }
+
+                    OutlinedButton(
+                        onClick = { savePdfLauncher.launch(result.pdfArtifact.name) },
+                        modifier = Modifier.testTag("tutorial_export_saf_pdf_button"),
+                    ) {
+                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Save PDF (SAF)")
+                    }
+
+                    OutlinedButton(
+                        onClick = { saveMarkdownLauncher.launch(result.markdownArtifact.name) },
+                        modifier = Modifier.testTag("tutorial_export_saf_md_button"),
+                    ) {
+                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Save MD (SAF)")
+                    }
+
+                    if (pinnedFolders.isNotEmpty()) {
+                        Box {
+                            OutlinedButton(
+                                onClick = { showSafMenu = true },
+                                modifier = Modifier.testTag("tutorial_export_saf_folder_button"),
+                            ) {
+                                Icon(Icons.Filled.DriveFileMove, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Mounted Folder")
+                            }
+                            DropdownMenu(
+                                expanded = showSafMenu,
+                                onDismissRequest = { showSafMenu = false },
+                            ) {
+                                pinnedFolders.forEach { folder ->
+                                    DropdownMenuItem(
+                                        text = { Text(folder.displayName) },
+                                        leadingIcon = { Icon(Icons.Filled.FolderOpen, contentDescription = null) },
+                                        onClick = {
+                                            showSafMenu = false
+                                            onCopyBothToSaf(folder)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onOpenInFiles,
+                modifier = Modifier.testTag("tutorial_export_open_files_button"),
+            ) {
+                Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Open in Files")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Done") }
         },
     )
 }

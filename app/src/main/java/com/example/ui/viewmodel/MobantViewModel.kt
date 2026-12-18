@@ -20,6 +20,7 @@ import com.example.capture.TutorialCaptureService
 import com.example.capture.TutorialCaptureTileService
 import com.example.core.miniapp.ArtifactKind
 import com.example.core.miniapp.MiniAppId
+import com.example.data.export.TutorialExportResult
 import com.example.data.local.HandoffEventEntity
 import com.example.data.local.PinnedFolderEntity
 import com.example.data.local.TutorialProjectEntity
@@ -29,6 +30,7 @@ import com.example.data.repository.MobantRepository
 import com.example.data.repository.TutorialRepository
 import com.example.data.storage.SafEntry
 import com.example.data.storage.WorkspaceStorageEngine
+import com.example.ui.tutorials.NormalizedFocusRect
 import java.io.File
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -124,6 +126,9 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
     private val _selectedTutorialId = MutableStateFlow<Long?>(null)
     private val _selectedTutorialStepId = MutableStateFlow<Long?>(null)
     private val _isImportingTutorialMedia = MutableStateFlow(false)
+    private val _isSlideshowOpen = MutableStateFlow(false)
+    private val _isExportingTutorial = MutableStateFlow(false)
+    private val _tutorialExportResult = MutableStateFlow<TutorialExportResult?>(null)
 
     private val baseTutorialUiStateFlow = combine(
         tutorialRepository.projects,
@@ -152,8 +157,16 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
     private val tutorialUiStateFlow = combine(
         baseTutorialUiStateFlow,
         TutorialCaptureController.state,
-    ) { base, liveCapture ->
-        base.copy(liveCapture = liveCapture)
+        _isSlideshowOpen,
+        _isExportingTutorial,
+        _tutorialExportResult,
+    ) { base, liveCapture, isSlideshowOpen, isExporting, exportResult ->
+        base.copy(
+            liveCapture = liveCapture,
+            isSlideshowOpen = isSlideshowOpen,
+            isExporting = isExporting,
+            exportResult = exportResult,
+        )
     }
 
     private val _messages = MutableSharedFlow<UiMessage>(extraBufferCapacity = 8)
@@ -718,11 +731,84 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         stepTitle: String,
         actionInstruction: String,
         isIncluded: Boolean,
+        focusRect: NormalizedFocusRect? = NormalizedFocusRect.fromStep(step),
     ) {
         viewModelScope.launch {
-            tutorialRepository.updateStep(step, stepTitle, actionInstruction, isIncluded)
+            tutorialRepository.updateStep(
+                step = step,
+                stepTitle = stepTitle,
+                actionInstruction = actionInstruction,
+                isIncluded = isIncluded,
+                focusX = focusRect?.x,
+                focusY = focusRect?.y,
+                focusWidth = focusRect?.width,
+                focusHeight = focusRect?.height,
+            )
             _messages.tryEmit(UiMessage.Snackbar("Saved Step ${step.orderIndex + 1}"))
         }
+    }
+
+    fun updateTutorialStepFocus(
+        step: TutorialStepEntity,
+        focusRect: NormalizedFocusRect?,
+    ) {
+        viewModelScope.launch {
+            tutorialRepository.updateStepFocus(
+                step = step,
+                focusX = focusRect?.x,
+                focusY = focusRect?.y,
+                focusWidth = focusRect?.width,
+                focusHeight = focusRect?.height,
+            )
+        }
+    }
+
+    fun openSlideshow() {
+        val includedSteps = uiState.value.tutorials.selectedProjectSteps.filter { it.isIncluded }
+        if (includedSteps.isEmpty()) {
+            _messages.tryEmit(UiMessage.Snackbar("Include at least 1 step to play the slideshow"))
+            return
+        }
+        _isSlideshowOpen.value = true
+    }
+
+    fun closeSlideshow() {
+        _isSlideshowOpen.value = false
+    }
+
+    fun exportTutorialSlideshow(project: TutorialProjectEntity) {
+        if (_isExportingTutorial.value) return
+        val includedSteps = uiState.value.tutorials.selectedProjectSteps.filter { it.isIncluded }
+        if (includedSteps.isEmpty()) {
+            _messages.tryEmit(UiMessage.Snackbar("Include at least 1 step before exporting"))
+            return
+        }
+        viewModelScope.launch {
+            _isExportingTutorial.value = true
+            val outcome = runCatching {
+                tutorialRepository.exportSlideshow(project)
+            }
+            _isExportingTutorial.value = false
+            outcome.onSuccess { result ->
+                _tutorialExportResult.value = result
+                _messages.tryEmit(
+                    UiMessage.Snackbar(
+                        text = "Exported PDF & Markdown (${result.slideCount} slides) to /tutorials",
+                        actionLabel = "Open in Files",
+                        targetArtifactId = result.pdfArtifact.id,
+                        targetFolder = result.pdfArtifact.folderName,
+                    ),
+                )
+            }.onFailure { err ->
+                _messages.tryEmit(
+                    UiMessage.Snackbar("Export failed: ${err.message ?: "unexpected error"}"),
+                )
+            }
+        }
+    }
+
+    fun clearExportResult() {
+        _tutorialExportResult.value = null
     }
 
     fun moveTutorialStep(tutorialId: Long, stepId: Long, delta: Int) {

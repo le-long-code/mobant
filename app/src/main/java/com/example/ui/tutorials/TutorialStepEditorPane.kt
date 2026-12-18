@@ -4,11 +4,16 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -18,13 +23,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +58,7 @@ import coil.compose.AsyncImage
 import com.example.data.local.TutorialStepEntity
 import com.example.ui.viewmodel.MobantViewModel
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TutorialStepEditorPane(
     step: TutorialStepEntity?,
@@ -79,15 +89,15 @@ fun TutorialStepEditorPane(
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(44.dp),
                 )
-                Spacer(Modifier.heightIn(min = 12.dp))
+                Spacer(Modifier.height(12.dp))
                 Text("No Step Selected", style = MaterialTheme.typography.titleLarge)
-                Spacer(Modifier.heightIn(min = 6.dp))
+                Spacer(Modifier.height(6.dp))
                 Text(
                     "Import screenshots from your tablet or Workspace captures to start building steps.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(Modifier.heightIn(min = 16.dp))
+                Spacer(Modifier.height(16.dp))
                 Button(
                     onClick = onPickMoreScreenshots,
                     modifier = Modifier.testTag("tutorial_empty_import_button"),
@@ -104,16 +114,22 @@ fun TutorialStepEditorPane(
     var titleDraft by remember(step.id, step.stepTitle) { mutableStateOf(step.stepTitle) }
     var instructionDraft by remember(step.id, step.actionInstruction) { mutableStateOf(step.actionInstruction) }
     var includedDraft by remember(step.id, step.isIncluded) { mutableStateOf(step.isIncluded) }
+    var focusRectDraft by remember(step.id, step.focusX, step.focusY, step.focusWidth, step.focusHeight) {
+        mutableStateOf(NormalizedFocusRect.fromStep(step))
+    }
+    var dimmedBackdropPreview by remember(step.id) { mutableStateOf(true) }
 
     LaunchedEffect(step.id) {
         titleDraft = step.stepTitle
         instructionDraft = step.actionInstruction
         includedDraft = step.isIncluded
+        focusRectDraft = NormalizedFocusRect.fromStep(step)
     }
 
     val imageFile = remember(step.imageRelativePath) {
         viewModel.tutorialRepository.storageEngine.resolveFile(step.imageRelativePath)
     }
+    val imageAspectRatio = rememberImageAspectRatio(imageFile)
 
     Card(
         modifier = modifier.fillMaxSize(),
@@ -182,20 +198,125 @@ fun TutorialStepEditorPane(
                 }
             }
 
-            Box(
+            // Interactive Spotlight / Callout Canvas over Screenshot
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 200.dp, max = 340.dp)
+                    .heightIn(min = 210.dp, max = 360.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center,
             ) {
-                AsyncImage(
-                    model = imageFile,
-                    contentDescription = "Screenshot for ${step.stepTitle}",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                val frameHeight = if (maxHeight < 360.dp) maxHeight else 360.dp
+                val fitWidth = frameHeight * imageAspectRatio
+                val imageBoxModifier = if (fitWidth <= maxWidth) {
+                    Modifier
+                        .height(frameHeight)
+                        .aspectRatio(imageAspectRatio)
+                } else {
+                    Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(imageAspectRatio)
+                }
+
+                Box(
+                    modifier = imageBoxModifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .testTag("tutorial_spotlight_canvas"),
+                ) {
+                    AsyncImage(
+                        model = imageFile,
+                        contentDescription = "Screenshot for ${step.stepTitle}",
+                        contentScale = ContentScale.FillBounds,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    SpotlightCalloutOverlay(
+                        focusRect = focusRectDraft,
+                        dimmedBackdrop = dimmedBackdropPreview,
+                        interactive = true,
+                        onFocusPreviewChange = { updated -> focusRectDraft = updated },
+                        onFocusCommit = { committed ->
+                            focusRectDraft = committed
+                            viewModel.updateTutorialStepFocus(step, committed)
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+
+            // Spotlight Controls Row
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val activeRect = focusRectDraft
+                        Text(
+                            text = if (activeRect == null) {
+                                "Spotlight: Tap or drag on screenshot to highlight a control"
+                            } else {
+                                "Spotlight: ${(activeRect.x * 100).toInt()}%, ${(activeRect.y * 100).toInt()}% • " +
+                                    "${(activeRect.width * 100).toInt()}% × ${(activeRect.height * 100).toInt()}% (drag box or corners)"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (focusRectDraft == null) {
+                            OutlinedButton(
+                                onClick = {
+                                    val defaultRect = NormalizedFocusRect.defaultCenter()
+                                    focusRectDraft = defaultRect
+                                    viewModel.updateTutorialStepFocus(step, defaultRect)
+                                },
+                                modifier = Modifier.testTag("tutorial_add_focus_button"),
+                            ) {
+                                Icon(Icons.Filled.CenterFocusStrong, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Add Spotlight")
+                            }
+                        }
+
+                        FilterChip(
+                            selected = dimmedBackdropPreview,
+                            onClick = { dimmedBackdropPreview = !dimmedBackdropPreview },
+                            enabled = focusRectDraft != null,
+                            label = { Text("Dimmed Backdrop") },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            modifier = Modifier.testTag("tutorial_dimmed_preview_chip"),
+                        )
+
+                        OutlinedButton(
+                            onClick = {
+                                focusRectDraft = null
+                                viewModel.updateTutorialStepFocus(step, null)
+                            },
+                            enabled = focusRectDraft != null,
+                            modifier = Modifier.testTag("tutorial_clear_focus_button"),
+                        ) {
+                            Icon(Icons.Filled.Clear, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Clear Focus")
+                        }
+                    }
+                }
             }
 
             OutlinedTextField(
@@ -251,6 +372,7 @@ fun TutorialStepEditorPane(
                             stepTitle = titleDraft,
                             actionInstruction = instructionDraft,
                             isIncluded = includedDraft,
+                            focusRect = focusRectDraft,
                         )
                     },
                     modifier = Modifier.testTag("tutorial_save_step_button"),

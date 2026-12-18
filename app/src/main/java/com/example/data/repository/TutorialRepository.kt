@@ -4,6 +4,10 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import com.example.core.miniapp.ArtifactKind
+import com.example.data.export.AndroidPdfDocumentWriter
+import com.example.data.export.PdfDocumentWriter
+import com.example.data.export.TutorialExportResult
+import com.example.data.export.TutorialExporter
 import com.example.data.local.MobantDatabase
 import com.example.data.local.TutorialProjectEntity
 import com.example.data.local.TutorialStepEntity
@@ -14,12 +18,21 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 
 class TutorialRepository(
-    context: Context,
+    private val context: Context,
     private val database: MobantDatabase = MobantDatabase.getInstance(context),
     val storageEngine: WorkspaceStorageEngine = WorkspaceStorageEngine(context),
+    pdfWriter: PdfDocumentWriter = AndroidPdfDocumentWriter,
 ) {
     private val tutorialDao = database.tutorialDao()
     private val artifactDao = database.artifactDao()
+    private val handoffEventDao = database.handoffEventDao()
+    private val exporter = TutorialExporter(
+        context = context,
+        storageEngine = storageEngine,
+        artifactDao = artifactDao,
+        handoffEventDao = handoffEventDao,
+        pdfWriter = pdfWriter,
+    )
 
     val projects: Flow<List<TutorialProjectEntity>> = tutorialDao.observeAllProjects()
     val steps: Flow<List<TutorialStepEntity>> = tutorialDao.observeAllSteps()
@@ -192,11 +205,19 @@ class TutorialRepository(
         stepTitle: String,
         actionInstruction: String,
         isIncluded: Boolean,
+        focusX: Float? = step.focusX,
+        focusY: Float? = step.focusY,
+        focusWidth: Float? = step.focusWidth,
+        focusHeight: Float? = step.focusHeight,
     ): TutorialStepEntity = withContext(Dispatchers.IO) {
         val updated = step.copy(
             stepTitle = stepTitle.trim().ifEmpty { "Step ${step.orderIndex + 1}" },
             actionInstruction = actionInstruction.trim(),
             isIncluded = isIncluded,
+            focusX = focusX,
+            focusY = focusY,
+            focusWidth = focusWidth,
+            focusHeight = focusHeight,
         )
         tutorialDao.updateStep(updated)
         tutorialDao.getProjectById(step.tutorialId)?.let { project ->
@@ -204,6 +225,32 @@ class TutorialRepository(
         }
         updated
     }
+
+    suspend fun updateStepFocus(
+        step: TutorialStepEntity,
+        focusX: Float?,
+        focusY: Float?,
+        focusWidth: Float?,
+        focusHeight: Float?,
+    ): TutorialStepEntity = withContext(Dispatchers.IO) {
+        val updated = step.copy(
+            focusX = focusX,
+            focusY = focusY,
+            focusWidth = focusWidth,
+            focusHeight = focusHeight,
+        )
+        tutorialDao.updateStep(updated)
+        tutorialDao.getProjectById(step.tutorialId)?.let { project ->
+            tutorialDao.updateProject(project.copy(updatedAtEpochMs = System.currentTimeMillis()))
+        }
+        updated
+    }
+
+    suspend fun exportSlideshow(project: TutorialProjectEntity): TutorialExportResult =
+        withContext(Dispatchers.IO) {
+            val steps = tutorialDao.getStepsForProjectSync(project.id)
+            exporter.exportSlideshow(project = project, allSteps = steps)
+        }
 
     suspend fun moveStep(
         tutorialId: Long,
