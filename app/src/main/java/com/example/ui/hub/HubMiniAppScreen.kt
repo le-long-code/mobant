@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Folder
@@ -176,6 +177,11 @@ fun HubMiniAppScreen(
                 modifier = Modifier.weight(1f),
             )
             MetricTile(
+                label = "Tutorial Projects",
+                value = uiState.tutorials.projects.size.toString(),
+                modifier = Modifier.weight(1f),
+            )
+            MetricTile(
                 label = "Active Capture Target",
                 value = "/${uiState.activeTargetFolder}",
                 modifier = Modifier.weight(1f),
@@ -326,6 +332,7 @@ private fun MiniAppTile(
                         imageVector = when (descriptor.id) {
                             MiniAppId.CAMERA -> Icons.Filled.CameraAlt
                             MiniAppId.FILES -> Icons.Filled.Folder
+                            MiniAppId.TUTORIALS -> Icons.Filled.AutoStories
                             else -> Icons.Filled.MenuBook
                         },
                         contentDescription = null,

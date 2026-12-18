@@ -1,0 +1,184 @@
+package com.example.data.repository
+
+import android.content.Context
+import android.net.Uri
+import com.example.core.miniapp.ArtifactKind
+import com.example.data.local.MobantDatabase
+import com.example.data.local.TutorialProjectEntity
+import com.example.data.local.TutorialStepEntity
+import com.example.data.local.WorkspaceArtifactEntity
+import com.example.data.storage.WorkspaceStorageEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
+
+class TutorialRepository(
+    context: Context,
+    private val database: MobantDatabase = MobantDatabase.getInstance(context),
+    val storageEngine: WorkspaceStorageEngine = WorkspaceStorageEngine(context),
+) {
+    private val tutorialDao = database.tutorialDao()
+    private val artifactDao = database.artifactDao()
+
+    val projects: Flow<List<TutorialProjectEntity>> = tutorialDao.observeAllProjects()
+    val steps: Flow<List<TutorialStepEntity>> = tutorialDao.observeAllSteps()
+
+    suspend fun createProject(
+        title: String,
+        targetAppName: String = "",
+    ): TutorialProjectEntity = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val cleanTitle = title.trim().ifEmpty { "Untitled Tutorial" }
+        val slugBase = storageEngine.sanitizeFolderName(cleanTitle.lowercase().replace(' ', '_')).take(24)
+        val sessionFolder = "${slugBase}_${now.toString().takeLast(6)}"
+        storageEngine.ensureTutorialSessionDir(sessionFolder)
+
+        val entity = TutorialProjectEntity(
+            title = cleanTitle,
+            targetAppName = targetAppName.trim(),
+            sessionFolder = sessionFolder,
+            status = "DRAFT",
+            createdAtEpochMs = now,
+            updatedAtEpochMs = now,
+        )
+        val id = tutorialDao.insertProject(entity)
+        entity.copy(id = id)
+    }
+
+    suspend fun updateProjectMeta(
+        project: TutorialProjectEntity,
+        title: String,
+        targetAppName: String,
+    ): TutorialProjectEntity = withContext(Dispatchers.IO) {
+        val updated = project.copy(
+            title = title.trim().ifEmpty { project.title },
+            targetAppName = targetAppName.trim(),
+            updatedAtEpochMs = System.currentTimeMillis(),
+        )
+        tutorialDao.updateProject(updated)
+        updated
+    }
+
+    suspend fun deleteProject(project: TutorialProjectEntity) = withContext(Dispatchers.IO) {
+        tutorialDao.deleteProjectById(project.id)
+        storageEngine.deleteTutorialSessionDir(project.sessionFolder)
+    }
+
+    suspend fun importScreenshots(
+        tutorialId: Long,
+        uris: List<Uri>,
+    ): List<TutorialStepEntity> = withContext(Dispatchers.IO) {
+        val project = tutorialDao.getProjectById(tutorialId) ?: return@withContext emptyList()
+        val existingSteps = tutorialDao.getStepsForProjectSync(tutorialId)
+        var nextIndex = (existingSteps.maxOfOrNull { it.orderIndex } ?: -1) + 1
+        val createdSteps = mutableListOf<TutorialStepEntity>()
+
+        for (uri in uris) {
+            val copied = storageEngine.copyFromUriToTutorialSession(uri, project.sessionFolder) ?: continue
+            val artifactId = artifactDao.insert(
+                WorkspaceArtifactEntity(
+                    name = copied.displayName,
+                    folderName = WorkspaceStorageEngine.FOLDER_TUTORIALS,
+                    relativePath = copied.relativePath,
+                    kind = ArtifactKind.PHOTO.name,
+                    mimeType = copied.mimeType,
+                    sizeBytes = copied.sizeBytes,
+                    sourceMiniApp = "TUTORIALS",
+                    metadataSummary = "Tutorial step for ${project.title}",
+                    tags = "tutorial,screenshot",
+                ),
+            )
+            val step = TutorialStepEntity(
+                tutorialId = tutorialId,
+                orderIndex = nextIndex,
+                artifactId = artifactId,
+                imageRelativePath = copied.relativePath,
+                stepTitle = "Step ${nextIndex + 1}",
+                actionInstruction = "",
+            )
+            val stepId = tutorialDao.insertStep(step)
+            createdSteps.add(step.copy(id = stepId))
+            nextIndex++
+        }
+
+        if (createdSteps.isNotEmpty()) {
+            tutorialDao.updateProject(project.copy(updatedAtEpochMs = System.currentTimeMillis()))
+        }
+        createdSteps
+    }
+
+    suspend fun addWorkspacePhotoStep(
+        tutorialId: Long,
+        artifact: WorkspaceArtifactEntity,
+    ): TutorialStepEntity? = withContext(Dispatchers.IO) {
+        val project = tutorialDao.getProjectById(tutorialId) ?: return@withContext null
+        if (!artifact.mimeType.startsWith("image/") && artifact.kind != ArtifactKind.PHOTO.name) {
+            return@withContext null
+        }
+        val existingSteps = tutorialDao.getStepsForProjectSync(tutorialId)
+        val nextIndex = (existingSteps.maxOfOrNull { it.orderIndex } ?: -1) + 1
+        val step = TutorialStepEntity(
+            tutorialId = tutorialId,
+            orderIndex = nextIndex,
+            artifactId = artifact.id,
+            imageRelativePath = artifact.relativePath,
+            stepTitle = "Step ${nextIndex + 1}",
+            actionInstruction = "",
+        )
+        val stepId = tutorialDao.insertStep(step)
+        tutorialDao.updateProject(project.copy(updatedAtEpochMs = System.currentTimeMillis()))
+        step.copy(id = stepId)
+    }
+
+    suspend fun updateStep(
+        step: TutorialStepEntity,
+        stepTitle: String,
+        actionInstruction: String,
+        isIncluded: Boolean,
+    ): TutorialStepEntity = withContext(Dispatchers.IO) {
+        val updated = step.copy(
+            stepTitle = stepTitle.trim().ifEmpty { "Step ${step.orderIndex + 1}" },
+            actionInstruction = actionInstruction.trim(),
+            isIncluded = isIncluded,
+        )
+        tutorialDao.updateStep(updated)
+        tutorialDao.getProjectById(step.tutorialId)?.let { project ->
+            tutorialDao.updateProject(project.copy(updatedAtEpochMs = System.currentTimeMillis()))
+        }
+        updated
+    }
+
+    suspend fun moveStep(
+        tutorialId: Long,
+        stepId: Long,
+        delta: Int,
+    ): List<TutorialStepEntity> = withContext(Dispatchers.IO) {
+        val steps = tutorialDao.getStepsForProjectSync(tutorialId).toMutableList()
+        val currentIdx = steps.indexOfFirst { it.id == stepId }
+        if (currentIdx < 0) return@withContext steps
+        val targetIdx = (currentIdx + delta).coerceIn(0, steps.lastIndex)
+        if (currentIdx == targetIdx) return@withContext steps
+
+        val moved = steps.removeAt(currentIdx)
+        steps.add(targetIdx, moved)
+        val reindexed = steps.mapIndexed { idx, item -> item.copy(orderIndex = idx) }
+        tutorialDao.updateSteps(reindexed)
+        tutorialDao.getProjectById(tutorialId)?.let { project ->
+            tutorialDao.updateProject(project.copy(updatedAtEpochMs = System.currentTimeMillis()))
+        }
+        reindexed
+    }
+
+    suspend fun deleteStep(step: TutorialStepEntity): List<TutorialStepEntity> = withContext(Dispatchers.IO) {
+        tutorialDao.deleteStepById(step.id)
+        val remaining = tutorialDao.getStepsForProjectSync(step.tutorialId)
+            .mapIndexed { idx, item -> item.copy(orderIndex = idx) }
+        if (remaining.isNotEmpty()) {
+            tutorialDao.updateSteps(remaining)
+        }
+        tutorialDao.getProjectById(step.tutorialId)?.let { project ->
+            tutorialDao.updateProject(project.copy(updatedAtEpochMs = System.currentTimeMillis()))
+        }
+        remaining
+    }
+}

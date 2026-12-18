@@ -54,3 +54,40 @@ interface HandoffEventDao {
     @Query("DELETE FROM handoff_events")
     suspend fun clearAll()
 }
+
+@Dao
+interface TutorialDao {
+    @Query("SELECT * FROM tutorial_projects ORDER BY updatedAtEpochMs DESC")
+    fun observeAllProjects(): Flow<List<TutorialProjectEntity>>
+
+    @Query("SELECT * FROM tutorial_projects WHERE id = :id LIMIT 1")
+    suspend fun getProjectById(id: Long): TutorialProjectEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertProject(project: TutorialProjectEntity): Long
+
+    @Update
+    suspend fun updateProject(project: TutorialProjectEntity)
+
+    @Query("DELETE FROM tutorial_projects WHERE id = :id")
+    suspend fun deleteProjectById(id: Long)
+
+    @Query("SELECT * FROM tutorial_steps ORDER BY tutorialId ASC, orderIndex ASC")
+    fun observeAllSteps(): Flow<List<TutorialStepEntity>>
+
+    @Query("SELECT * FROM tutorial_steps WHERE tutorialId = :tutorialId ORDER BY orderIndex ASC")
+    suspend fun getStepsForProjectSync(tutorialId: Long): List<TutorialStepEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertStep(step: TutorialStepEntity): Long
+
+    @Update
+    suspend fun updateStep(step: TutorialStepEntity)
+
+    @Update
+    suspend fun updateSteps(steps: List<TutorialStepEntity>)
+
+    @Query("DELETE FROM tutorial_steps WHERE id = :stepId")
+    suspend fun deleteStepById(stepId: Long)
+}
+

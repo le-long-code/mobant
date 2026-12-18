@@ -130,6 +130,59 @@ class WorkspaceStorageEngine(private val context: Context) {
         }
     }
 
+    fun ensureTutorialSessionDir(sessionSlug: String): File {
+        val safeSlug = sanitizeFolderName(sessionSlug)
+        val tutorialsRoot = File(rootDir, FOLDER_TUTORIALS).apply { if (!exists()) mkdirs() }
+        return File(tutorialsRoot, safeSlug).apply { if (!exists()) mkdirs() }
+    }
+
+    fun copyFromUriToTutorialSession(
+        sourceUri: Uri,
+        sessionSlug: String,
+        desiredName: String? = null,
+    ): CopiedFileResult? {
+        val resolver = context.contentResolver
+        val detectedMime = resolver.getType(sourceUri) ?: "image/png"
+        val queriedName = desiredName ?: queryDisplayName(sourceUri) ?: inferDefaultName(detectedMime)
+        val safeName = sanitizeFileName(queriedName)
+        val sessionDir = ensureTutorialSessionDir(sessionSlug)
+        var target = File(sessionDir, safeName)
+        if (target.exists()) {
+            val base = safeName.substringBeforeLast('.', safeName)
+            val ext = safeName.substringAfterLast('.', "")
+            val suffix = System.currentTimeMillis().toString().takeLast(4)
+            val unique = if (ext.isNotEmpty() && base != safeName) "${base}_$suffix.$ext" else "${safeName}_$suffix"
+            target = File(sessionDir, unique)
+        }
+
+        return try {
+            resolver.openInputStream(sourceUri)?.use { input ->
+                target.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            } ?: return null
+
+            CopiedFileResult(
+                file = target,
+                relativePath = relativePathFor(target),
+                displayName = target.name,
+                mimeType = detectedMime,
+                sizeBytes = target.length(),
+            )
+        } catch (_: IOException) {
+            target.delete()
+            null
+        }
+    }
+
+    fun deleteTutorialSessionDir(sessionSlug: String) {
+        val safeSlug = sanitizeFolderName(sessionSlug)
+        val dir = resolveFile("$FOLDER_TUTORIALS/$safeSlug")
+        if (dir.exists() && dir.isDirectory) {
+            dir.deleteRecursively()
+        }
+    }
+
     fun renameFile(relativePath: String, newNameRaw: String): File? {
         val source = resolveFile(relativePath)
         if (!source.exists()) return null
@@ -190,12 +243,14 @@ class WorkspaceStorageEngine(private val context: Context) {
         const val FOLDER_QR_SCANS = "qr_scans"
         const val FOLDER_NOTES = "notes"
         const val FOLDER_IMPORTS = "imports"
+        const val FOLDER_TUTORIALS = "tutorials"
 
         val DEFAULT_FOLDERS = listOf(
             FOLDER_CAPTURES,
             FOLDER_QR_SCANS,
             FOLDER_NOTES,
             FOLDER_IMPORTS,
+            FOLDER_TUTORIALS,
         )
     }
 }

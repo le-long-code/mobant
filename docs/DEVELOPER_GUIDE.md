@@ -56,6 +56,7 @@ MainActivity (enableEdgeToEdge + MobantTheme)
 2. Add any cross-app handoff methods to `MobantViewModel` and log transitions via `repository.recordHandoff(...)` so the Hub's Handoff Log stays accurate.
 3. Add the destination icon/label to `TopDestinations` and route it inside `MobantApp.kt`.
 4. Ensure all interactive controls set `Modifier.testTag("snake_case_tag")`, use `48.dp+` touch targets, and support `BoxWithConstraints` tablet layouts.
+5. **Cost-Aware AI Mini-Apps:** Before sending CameraX photos to `Firebase.ai`, downscale an upload copy to `<= 768x768` (258 tokens/image) while retaining full resolution in `WorkspaceStorageEngine`, route simple tagging to **Flash-Lite**, and enable **Firebase App Check**. See [COST_ANALYSIS.md](COST_ANALYSIS.md) for full annual estimates.
 
 ---
 

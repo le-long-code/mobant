@@ -10,6 +10,7 @@
 
 ## Documentation Suite
 
-- **[User Guide & Tablet APK Install](docs/USER_GUIDE.md)** — How to download the APK from Google AI Studio, sideload it on your Android tablet, and use Camera + File Manager workflows.
+- **[User Guide & Tablet APK Install](docs/USER_GUIDE.md)** — How to download/build the APK for your Android tablet and use Camera + File Manager workflows.
 - **[Developer Guide](docs/DEVELOPER_GUIDE.md)** — Architecture, Android 17+ adaptive rules, CameraX/SAF/Room implementation, and how to register new mini-apps.
 - **[AI Agent Specification](docs/AGENTS.md)** — Contract, invariants, schemas, and Google AI Studio best practices for AI agents extending MOBANT.
+- **[AI Cost Analysis](docs/COST_ANALYSIS.md)** — Annual Gemini API / Firebase AI Logic cost estimation across solo and team scales, provider trade-offs, and token optimizations.

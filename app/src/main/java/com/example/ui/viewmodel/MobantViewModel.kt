@@ -8,8 +8,11 @@ import com.example.core.miniapp.ArtifactKind
 import com.example.core.miniapp.MiniAppId
 import com.example.data.local.HandoffEventEntity
 import com.example.data.local.PinnedFolderEntity
+import com.example.data.local.TutorialProjectEntity
+import com.example.data.local.TutorialStepEntity
 import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.repository.MobantRepository
+import com.example.data.repository.TutorialRepository
 import com.example.data.storage.SafEntry
 import com.example.data.storage.WorkspaceStorageEngine
 import java.io.File
@@ -67,6 +70,7 @@ data class MobantUiState(
     val lastCapturedArtifact: WorkspaceArtifactEntity? = null,
     val latestQrDetection: QrDetectionState? = null,
     val darkThemeOverride: Boolean? = null,
+    val tutorials: TutorialUiState = TutorialUiState(),
 )
 
 sealed interface UiMessage {
@@ -81,6 +85,7 @@ sealed interface UiMessage {
 class MobantViewModel(application: Application) : AndroidViewModel(application) {
 
     val repository = MobantRepository(application.applicationContext)
+    val tutorialRepository = TutorialRepository(application.applicationContext)
 
     private val _currentMiniApp = MutableStateFlow(MiniAppId.HUB)
     private val _workspaceFolders = MutableStateFlow(WorkspaceStorageEngine.DEFAULT_FOLDERS)
@@ -101,6 +106,34 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _lastCapturedArtifact = MutableStateFlow<WorkspaceArtifactEntity?>(null)
     private val _latestQrDetection = MutableStateFlow<QrDetectionState?>(null)
+
+    private val _selectedTutorialId = MutableStateFlow<Long?>(null)
+    private val _selectedTutorialStepId = MutableStateFlow<Long?>(null)
+    private val _isImportingTutorialMedia = MutableStateFlow(false)
+
+    private val tutorialUiStateFlow = combine(
+        tutorialRepository.projects,
+        tutorialRepository.steps,
+        _selectedTutorialId,
+        _selectedTutorialStepId,
+        _isImportingTutorialMedia,
+    ) { projects, allSteps, selectedProjId, selectedStepId, isImporting ->
+        val selectedProject = projects.firstOrNull { it.id == selectedProjId } ?: projects.firstOrNull()
+        val projectSteps = if (selectedProject != null) {
+            allSteps.filter { it.tutorialId == selectedProject.id }.sortedBy { it.orderIndex }
+        } else {
+            emptyList()
+        }
+        val selectedStep = projectSteps.firstOrNull { it.id == selectedStepId } ?: projectSteps.firstOrNull()
+        TutorialUiState(
+            projects = projects,
+            allSteps = allSteps,
+            selectedProject = selectedProject,
+            selectedProjectSteps = projectSteps,
+            selectedStep = selectedStep,
+            isImporting = isImporting,
+        )
+    }
 
     private val _messages = MutableSharedFlow<UiMessage>(extraBufferCapacity = 8)
     val messages: SharedFlow<UiMessage> = _messages.asSharedFlow()
@@ -128,6 +161,7 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         _lastCapturedArtifact,
         _latestQrDetection,
         repository.darkThemePreference,
+        tutorialUiStateFlow,
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val miniApp = values[0] as MiniAppId
@@ -158,6 +192,7 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         val lastCaptured = values[19] as WorkspaceArtifactEntity?
         val latestQr = values[20] as QrDetectionState?
         val darkPref = values[21] as Boolean?
+        val tutorialState = values[22] as TutorialUiState
 
         val filtered = allArtifacts.filter { item ->
             val matchesFolder = folderFilter == null || item.folderName == folderFilter
@@ -201,6 +236,7 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
             lastCapturedArtifact = lastCaptured,
             latestQrDetection = latestQr,
             darkThemeOverride = darkPref,
+            tutorials = tutorialState,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -584,6 +620,122 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
                     if (ok) "Exported ${artifact.name} to tablet storage" else "Export failed",
                 ),
             )
+        }
+    }
+
+    fun selectTutorialProject(projectId: Long) {
+        _selectedTutorialId.value = projectId
+        _selectedTutorialStepId.value = null
+    }
+
+    fun selectTutorialStep(stepId: Long) {
+        _selectedTutorialStepId.value = stepId
+    }
+
+    fun createTutorialProject(title: String, targetAppName: String) {
+        viewModelScope.launch {
+            val created = tutorialRepository.createProject(title, targetAppName)
+            _selectedTutorialId.value = created.id
+            _selectedTutorialStepId.value = null
+            _messages.tryEmit(UiMessage.Snackbar("Created tutorial: ${created.title}"))
+        }
+    }
+
+    fun updateTutorialProjectMeta(project: TutorialProjectEntity, title: String, targetAppName: String) {
+        viewModelScope.launch {
+            val updated = tutorialRepository.updateProjectMeta(project, title, targetAppName)
+            _messages.tryEmit(UiMessage.Snackbar("Updated ${updated.title}"))
+        }
+    }
+
+    fun deleteTutorialProject(project: TutorialProjectEntity) {
+        viewModelScope.launch {
+            tutorialRepository.deleteProject(project)
+            if (_selectedTutorialId.value == project.id) {
+                _selectedTutorialId.value = null
+                _selectedTutorialStepId.value = null
+            }
+            _messages.tryEmit(UiMessage.Snackbar("Deleted tutorial: ${project.title}"))
+        }
+    }
+
+    fun importTutorialScreenshots(tutorialId: Long, uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            _isImportingTutorialMedia.value = true
+            val added = tutorialRepository.importScreenshots(tutorialId, uris)
+            _isImportingTutorialMedia.value = false
+            if (added.isNotEmpty()) {
+                _selectedTutorialStepId.value = added.first().id
+                _messages.tryEmit(UiMessage.Snackbar("Added ${added.size} screenshot step(s)"))
+            } else {
+                _messages.tryEmit(UiMessage.Snackbar("Could not import selected screenshots"))
+            }
+        }
+    }
+
+    fun addWorkspaceArtifactToTutorial(tutorialId: Long, artifact: WorkspaceArtifactEntity) {
+        viewModelScope.launch {
+            val added = tutorialRepository.addWorkspacePhotoStep(tutorialId, artifact)
+            if (added != null) {
+                _selectedTutorialStepId.value = added.id
+                repository.recordHandoff(
+                    fromMiniApp = "File Manager",
+                    toMiniApp = "Tutorials",
+                    actionLabel = "Attach step screenshot",
+                    artifactName = artifact.name,
+                )
+                _messages.tryEmit(UiMessage.Snackbar("Added ${artifact.name} as Step ${added.orderIndex + 1}"))
+            } else {
+                _messages.tryEmit(UiMessage.Snackbar("Select a photo artifact to add as a step"))
+            }
+        }
+    }
+
+    fun saveTutorialStep(
+        step: TutorialStepEntity,
+        stepTitle: String,
+        actionInstruction: String,
+        isIncluded: Boolean,
+    ) {
+        viewModelScope.launch {
+            tutorialRepository.updateStep(step, stepTitle, actionInstruction, isIncluded)
+            _messages.tryEmit(UiMessage.Snackbar("Saved Step ${step.orderIndex + 1}"))
+        }
+    }
+
+    fun moveTutorialStep(tutorialId: Long, stepId: Long, delta: Int) {
+        viewModelScope.launch {
+            tutorialRepository.moveStep(tutorialId, stepId, delta)
+        }
+    }
+
+    fun deleteTutorialStep(step: TutorialStepEntity) {
+        viewModelScope.launch {
+            val remaining = tutorialRepository.deleteStep(step)
+            if (_selectedTutorialStepId.value == step.id) {
+                _selectedTutorialStepId.value = remaining.firstOrNull()?.id
+            }
+            _messages.tryEmit(UiMessage.Snackbar("Removed step from tutorial"))
+        }
+    }
+
+    fun handoffOpenTutorialStepInFiles(step: TutorialStepEntity) {
+        val artifactId = step.artifactId ?: return
+        val artifact = uiState.value.artifacts.firstOrNull { it.id == artifactId } ?: return
+        handoffOpenArtifactInFiles(artifact, fromMiniApp = "Tutorials")
+    }
+
+    fun handoffCapturePhotosForTutorials() {
+        viewModelScope.launch {
+            repository.setActiveTargetFolder(WorkspaceStorageEngine.FOLDER_CAPTURES)
+            repository.recordHandoff(
+                fromMiniApp = "Tutorials",
+                toMiniApp = "Camera",
+                actionLabel = "Capture step photo",
+                artifactName = "/${WorkspaceStorageEngine.FOLDER_CAPTURES}",
+            )
+            _currentMiniApp.value = MiniAppId.CAMERA
         }
     }
 

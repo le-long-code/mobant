@@ -8,10 +8,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Folder
@@ -40,6 +42,7 @@ import com.example.ui.camera.CameraMiniAppScreen
 import com.example.ui.files.FileManagerMiniAppScreen
 import com.example.ui.hub.GuideDocsMiniAppScreen
 import com.example.ui.hub.HubMiniAppScreen
+import com.example.ui.tutorials.TutorialsMiniAppScreen
 import com.example.ui.viewmodel.MobantViewModel
 import com.example.ui.viewmodel.UiMessage
 
@@ -54,6 +57,7 @@ private val TopDestinations = listOf(
     NavDestinationItem(MiniAppId.HUB, R.string.nav_hub, Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
     NavDestinationItem(MiniAppId.CAMERA, R.string.nav_camera, Icons.Filled.CameraAlt, Icons.Outlined.CameraAlt),
     NavDestinationItem(MiniAppId.FILES, R.string.nav_files, Icons.Filled.Folder, Icons.Outlined.Folder),
+    NavDestinationItem(MiniAppId.TUTORIALS, R.string.nav_tutorials, Icons.Filled.AutoStories, Icons.Outlined.AutoStories),
     NavDestinationItem(MiniAppId.DOCS, R.string.nav_docs, Icons.Filled.MenuBook, Icons.Outlined.MenuBook),
 )
 
@@ -134,6 +138,10 @@ fun MobantApp(
                             viewModel = viewModel,
                         )
                         MiniAppId.FILES -> FileManagerMiniAppScreen(
+                            uiState = uiState,
+                            viewModel = viewModel,
+                        )
+                        MiniAppId.TUTORIALS -> TutorialsMiniAppScreen(
                             uiState = uiState,
                             viewModel = viewModel,
                         )

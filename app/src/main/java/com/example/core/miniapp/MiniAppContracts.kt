@@ -4,6 +4,7 @@ enum class MiniAppId(val route: String) {
     HUB("hub"),
     CAMERA("camera"),
     FILES("files"),
+    TUTORIALS("tutorials"),
     DOCS("docs"),
 }
 
@@ -36,6 +37,12 @@ object MiniAppRegistry {
             title = "File Manager",
             shortDescription = "Adaptive split-pane Workspace browser, SAF tablet folder mounter, inline editor, and Photo Picker importer.",
             capabilities = listOf("Workspace Tree", "SAF Folders", "Inline Preview & Edit", "Share & Export"),
+        ),
+        MiniAppDescriptor(
+            id = MiniAppId.TUTORIALS,
+            title = "Tutorials",
+            shortDescription = "Step-by-step tutorial slideshow builder with screenshot import, step reordering, and caption editing.",
+            capabilities = listOf("Tutorial Projects", "Photo Import", "Step Filmstrip", "Workspace Handoff"),
         ),
         MiniAppDescriptor(
             id = MiniAppId.DOCS,

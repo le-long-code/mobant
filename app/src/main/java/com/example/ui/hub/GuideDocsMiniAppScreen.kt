@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Android
+import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.MenuBook
@@ -24,7 +25,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -53,10 +54,14 @@ fun GuideDocsMiniAppScreen(
         "User Guide" to Icons.Filled.MenuBook,
         "Developer Guide" to Icons.Filled.Code,
         "AI Agent Spec" to Icons.Filled.SmartToy,
+        "AI Cost Analysis" to Icons.Filled.AttachMoney,
     )
 
     Column(modifier = modifier.fillMaxSize()) {
-        PrimaryTabRow(selectedTabIndex = selectedTab) {
+        PrimaryScrollableTabRow(
+            selectedTabIndex = selectedTab,
+            edgePadding = 12.dp,
+        ) {
             tabs.forEachIndexed { index, (title, icon) ->
                 Tab(
                     selected = selectedTab == index,
@@ -79,7 +84,8 @@ fun GuideDocsMiniAppScreen(
                 0 -> TabletApkInstallGuideSection(onCopy = { clipboard.setText(AnnotatedString(it)) })
                 1 -> UserGuideSection()
                 2 -> DeveloperGuideSection()
-                else -> AgentContractSection()
+                3 -> AgentContractSection()
+                else -> CostAnalysisSection()
             }
         }
     }
@@ -166,6 +172,30 @@ private fun AgentContractSection() {
             "Inter-Mini-App Protocol: All cross-app jumps must flow through MobantViewModel handoff methods and log HandoffEventEntity.",
             "Storage Invariant: Never request MANAGE_EXTERNAL_STORAGE or READ_MEDIA_*; always use WorkspaceStorageEngine, SafFolderManager, or PickVisualMedia.",
             "Future AI Studio Integration: Firebase AI Logic (Firebase.ai) can plug directly into WorkspaceArtifactEntity text/image inputs as a new GEMINI mini-app.",
+        ),
+    )
+}
+
+@Composable
+private fun CostAnalysisSection() {
+    DocSectionCard(
+        title = "Annual AI Cost Estimation (300 Active Days/Yr)",
+        bullets = listOf(
+            "Current On-Device Baseline (CameraX + ZXing QR + File Manager): $0 / year.",
+            "Firebase AI Logic SDK + App Check: $0 platform markup (pay only for underlying Gemini tokens).",
+            "Solo Operator (15 AI ops/day = 4,500/yr): $0/yr on AI Studio Free Tier, ~$4.29/yr on Flash-Lite, ~$11.60-$23.19/yr on Flash, ~$34.32/yr on Pro.",
+            "5-User Team (100 AI ops/day = 30,000/yr): ~$28.33/yr on Flash-Lite, ~$76.47-$152.93/yr on Flash, ~$226.56/yr on Pro.",
+            "25-User Field Team (500 AI ops/day = 150,000/yr): ~$141.63/yr on Flash-Lite, ~$382-$765/yr on Flash, ~$1,133/yr on Pro.",
+        ),
+    )
+
+    DocSectionCard(
+        title = "Token Optimization & Provider Best Practices",
+        bullets = listOf(
+            "Downscale upload copies of CameraX photos to <=768x768 (258 tokens/tile) while keeping full resolution locally.",
+            "Route routine tagging/OCR to Flash-Lite and reserve Pro for complex multi-artifact reasoning.",
+            "Enable Firebase App Check to block unauthorized API abuse and cap token spend.",
+            "Full breakdown & Vertex AI vs Developer API comparison: See docs/COST_ANALYSIS.md.",
         ),
     )
 }

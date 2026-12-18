@@ -1,6 +1,8 @@
 package com.example.data.local
 
 import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(tableName = "workspace_artifacts")
@@ -35,3 +37,43 @@ data class HandoffEventEntity(
     val artifactName: String,
     val timestampEpochMs: Long = System.currentTimeMillis(),
 )
+
+@Entity(tableName = "tutorial_projects")
+data class TutorialProjectEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val targetAppName: String = "",
+    val sessionFolder: String,
+    val status: String = "DRAFT",
+    val createdAtEpochMs: Long = System.currentTimeMillis(),
+    val updatedAtEpochMs: Long = System.currentTimeMillis(),
+)
+
+@Entity(
+    tableName = "tutorial_steps",
+    foreignKeys = [
+        ForeignKey(
+            entity = TutorialProjectEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["tutorialId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index(value = ["tutorialId"])],
+)
+data class TutorialStepEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val tutorialId: Long,
+    val orderIndex: Int,
+    val artifactId: Long? = null,
+    val imageRelativePath: String,
+    val stepTitle: String,
+    val actionInstruction: String = "",
+    val focusX: Float? = null,
+    val focusY: Float? = null,
+    val focusWidth: Float? = null,
+    val focusHeight: Float? = null,
+    val isIncluded: Boolean = true,
+    val createdAtEpochMs: Long = System.currentTimeMillis(),
+)
+

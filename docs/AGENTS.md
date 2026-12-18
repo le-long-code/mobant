@@ -48,8 +48,10 @@ This document is the authoritative contract for AI coding agents (including Goog
 
 ---
 
-## 4. Recommended Next Optimizations with Google AI Studio
+## 4. Recommended Next Optimizations & Cost Guardrails with Google AI Studio
 
 - **Add a Gemini Agent Mini-App (`Firebase AI Logic`):** When ready to analyze captured photos, summarize scanned QR/Markdown documents, or auto-tag workspace artifacts, enable **Firebase AI Logic** (`firebase-integration-android-rpc` + `firebase-ai-logic-android`) and pass `WorkspaceArtifactEntity` images/text directly into `Firebase.ai`—no manual API key packaging required.
-- **Voice-to-Task / Audio Memo Mini-App:** Reuse `RECORD_AUDIO` + Android `SpeechRecognizer` or Gemini multimodal audio to turn spoken tablet notes into `.md` artifacts in `/notes`.
+- **Estimated Annual AI Budget (300 active days/yr):** Solo prototyping runs **$0/yr** on Google AI Studio Free Tier; production Flash-Lite costs **~$4.30/yr** (solo, 15 ops/day) to **~$28.30/yr** (5-user team, 100 ops/day); Flash/Pro tiers range from **~$12–$227/yr** at team scale (see `docs/COST_ANALYSIS.md`).
+- **Agent Cost-Optimization Rules:** Always downscale images sent to `Firebase.ai` (`<= 768x768` = 258 tokens), keep ZXing QR decoding local (`$0`), default to Flash-Lite for tagging/summaries, enforce **Firebase App Check**, and use structured JSON schemas with bounded `maxOutputTokens`.
+- **Voice-to-Task / Audio Memo Mini-App:** Reuse `RECORD_AUDIO` + Android `SpeechRecognizer` or Gemini multimodal audio (`~32 tokens/sec`) to turn spoken tablet notes into `.md` artifacts in `/notes`.
 - **Cloud Sync (Optional):** When multi-device team collaboration is needed, pair `MobantRepository` with Firebase Firestore + Google Sign-In via `CredentialManager`.
