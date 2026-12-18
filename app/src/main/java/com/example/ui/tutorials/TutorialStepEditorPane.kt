@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,9 +54,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.data.local.TutorialStepEntity
 import com.example.ui.viewmodel.MobantViewModel
 
@@ -67,6 +71,7 @@ fun TutorialStepEditorPane(
     showBackButton: Boolean,
     onBack: () -> Unit,
     onPickMoreScreenshots: () -> Unit,
+    cacheBustToken: Long = 0L,
     modifier: Modifier = Modifier,
 ) {
     if (step == null) {
@@ -126,10 +131,18 @@ fun TutorialStepEditorPane(
         focusRectDraft = NormalizedFocusRect.fromStep(step)
     }
 
+    val context = LocalContext.current
     val imageFile = remember(step.imageRelativePath) {
         viewModel.tutorialRepository.storageEngine.resolveFile(step.imageRelativePath)
     }
     val imageAspectRatio = rememberImageAspectRatio(imageFile)
+    val imageRequest = remember(imageFile, step.id, cacheBustToken) {
+        ImageRequest.Builder(context)
+            .data(imageFile)
+            .memoryCacheKey("${imageFile.absolutePath}_${step.id}_$cacheBustToken")
+            .diskCacheKey("${imageFile.absolutePath}_${step.id}_$cacheBustToken")
+            .build()
+    }
 
     Card(
         modifier = modifier.fillMaxSize(),
@@ -174,7 +187,18 @@ fun TutorialStepEditorPane(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FilledTonalButton(
+                        onClick = { viewModel.handoffEditTutorialStepImage(step, fromMiniApp = "Tutorials") },
+                        modifier = Modifier.testTag("tutorial_edit_image_button"),
+                    ) {
+                        Icon(Icons.Filled.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Edit Image")
+                    }
                     if (step.artifactId != null) {
                         OutlinedButton(
                             onClick = { viewModel.handoffOpenTutorialStepInFiles(step) },
@@ -225,7 +249,7 @@ fun TutorialStepEditorPane(
                         .testTag("tutorial_spotlight_canvas"),
                 ) {
                     AsyncImage(
-                        model = imageFile,
+                        model = imageRequest,
                         contentDescription = "Screenshot for ${step.stepTitle}",
                         contentScale = ContentScale.FillBounds,
                         modifier = Modifier.fillMaxSize(),

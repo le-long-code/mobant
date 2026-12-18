@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesomeMotion
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Camera
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FastForward
@@ -86,6 +87,7 @@ fun VideoFrameExtractorDialog(
     onSaveFrame: suspend (bitmap: Bitmap, timestampMs: Long, outputFormat: FrameOutputFormat) -> Boolean,
     onDone: (savedCount: Int) -> Unit,
     onDismiss: () -> Unit,
+    onEditFrame: ((bitmap: Bitmap, timestampMs: Long) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -434,6 +436,35 @@ fun VideoFrameExtractorDialog(
                             Icon(Icons.Filled.Camera, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(if (isGrabbing) "Saving…" else "Grab Frame")
+                        }
+
+                        if (onEditFrame != null && previewBitmap != null && previewBitmap?.isRecycled == false) {
+                            FilledTonalButton(
+                                onClick = {
+                                    scope.launch {
+                                        isGrabbing = true
+                                        val fullFrame = VideoFrameExtractor.extractFrame(
+                                            context = context,
+                                            uri = videoUri,
+                                            positionMs = positionMs,
+                                            highPrecision = true,
+                                            maxDimension = settings.maxResolution.maxDimensionPx,
+                                        )
+                                        isGrabbing = false
+                                        if (fullFrame != null) {
+                                            onEditFrame(fullFrame, positionMs)
+                                        } else {
+                                            statusText = "No decodable frame found at ${formatVideoTimestamp(positionMs)}."
+                                        }
+                                    }
+                                },
+                                enabled = !isGrabbing && !isAutoExtracting,
+                                modifier = Modifier.testTag("video_extractor_edit_frame_button"),
+                            ) {
+                                Icon(Icons.Filled.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Edit Frame")
+                            }
                         }
                     }
 

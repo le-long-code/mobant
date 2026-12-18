@@ -140,8 +140,12 @@ fun MobantApp(
                 TutorialSlideshowPlayer(
                     project = slideshowProject,
                     steps = uiState.tutorials.selectedProjectSteps,
+                    cacheBustToken = uiState.imageCacheBustToken,
                     resolveImageFile = { relPath ->
                         viewModel.tutorialRepository.storageEngine.resolveFile(relPath)
+                    },
+                    onEditStep = { step ->
+                        viewModel.handoffEditTutorialStepImage(step, fromMiniApp = "Slideshow Player")
                     },
                     onClose = viewModel::closeSlideshow,
                 )

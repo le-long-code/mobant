@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AddCircleOutline
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CenterFocusStrong
@@ -85,6 +86,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.capture.CaptureConsentMode
 import com.example.capture.LiveCaptureState
 import com.example.capture.TutorialCaptureController
@@ -262,6 +264,7 @@ fun TutorialsMiniAppScreen(
                         selectedProject = selectedProject,
                         steps = steps,
                         selectedStepId = tutorialState.selectedStep?.id,
+                        cacheBustToken = uiState.imageCacheBustToken,
                         isImporting = tutorialState.isImporting,
                         isExporting = tutorialState.isExporting,
                         liveCapture = liveCapture,
@@ -295,6 +298,7 @@ fun TutorialsMiniAppScreen(
                         showBackButton = false,
                         onBack = {},
                         onPickMoreScreenshots = launchScreenshotPicker,
+                        cacheBustToken = uiState.imageCacheBustToken,
                         modifier = Modifier
                             .weight(0.56f)
                             .fillMaxHeight(),
@@ -314,6 +318,7 @@ fun TutorialsMiniAppScreen(
                             showBackButton = true,
                             onBack = { compactShowingDetail = false },
                             onPickMoreScreenshots = launchScreenshotPicker,
+                            cacheBustToken = uiState.imageCacheBustToken,
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
@@ -322,6 +327,7 @@ fun TutorialsMiniAppScreen(
                             selectedProject = selectedProject,
                             steps = steps,
                             selectedStepId = tutorialState.selectedStep?.id,
+                            cacheBustToken = uiState.imageCacheBustToken,
                             isImporting = tutorialState.isImporting,
                             isExporting = tutorialState.isExporting,
                             liveCapture = liveCapture,
@@ -486,6 +492,10 @@ fun TutorialsMiniAppScreen(
                     }
                 },
                 onDismiss = { pendingVideoExtractor = null },
+                onEditFrame = { bmp, tsMs ->
+                    pendingVideoExtractor = null
+                    viewModel.handoffEditBitmapInEditor(bmp, "frame_${tsMs}", "Video Extractor")
+                },
             )
         }
     }
@@ -628,6 +638,7 @@ private fun TutorialProjectAndFilmstripPane(
     selectedProject: TutorialProjectEntity,
     steps: List<TutorialStepEntity>,
     selectedStepId: Long?,
+    cacheBustToken: Long,
     isImporting: Boolean,
     isExporting: Boolean,
     liveCapture: LiveCaptureState,
@@ -984,7 +995,9 @@ private fun TutorialProjectAndFilmstripPane(
                         canMoveUp = originalIndex > 0,
                         canMoveDown = originalIndex < steps.lastIndex,
                         imageFile = viewModel.tutorialRepository.storageEngine.resolveFile(step.imageRelativePath),
+                        cacheBustToken = cacheBustToken,
                         onClick = { onStepSelected(step) },
+                        onEditImage = { viewModel.handoffEditTutorialStepImage(step, fromMiniApp = "Tutorials") },
                         onMoveUp = { viewModel.moveTutorialStep(selectedProject.id, step.id, -1) },
                         onMoveDown = { viewModel.moveTutorialStep(selectedProject.id, step.id, +1) },
                     )
@@ -1016,10 +1029,20 @@ private fun TutorialStepFilmstripRow(
     canMoveUp: Boolean,
     canMoveDown: Boolean,
     imageFile: java.io.File,
+    cacheBustToken: Long,
     onClick: () -> Unit,
+    onEditImage: () -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val thumbRequest = remember(imageFile, step.id, cacheBustToken) {
+        ImageRequest.Builder(context)
+            .data(imageFile)
+            .memoryCacheKey("${imageFile.absolutePath}_${step.id}_$cacheBustToken")
+            .diskCacheKey("${imageFile.absolutePath}_${step.id}_$cacheBustToken")
+            .build()
+    }
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = if (isSelected) {
@@ -1043,7 +1066,7 @@ private fun TutorialStepFilmstripRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             AsyncImage(
-                model = imageFile,
+                model = thumbRequest,
                 contentDescription = "Thumbnail for ${step.stepTitle}",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -1105,7 +1128,19 @@ private fun TutorialStepFilmstripRow(
                 )
             }
 
-            Row {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isSelected) {
+                    IconButton(
+                        onClick = onEditImage,
+                        modifier = Modifier.testTag("tutorial_step_edit_${step.id}"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoFixHigh,
+                            contentDescription = "Edit step image",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
                 IconButton(
                     onClick = onMoveUp,
                     enabled = canMoveUp,

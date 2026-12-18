@@ -2,12 +2,14 @@ package com.example.core.miniapp
 
 import androidx.annotation.StringRes
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Dashboard
@@ -19,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.R
 import com.example.ui.camera.CameraMiniAppScreen
+import com.example.ui.editor.ImageEditorMiniAppScreen
 import com.example.ui.files.FileManagerMiniAppScreen
 import com.example.ui.hub.GuideDocsMiniAppScreen
 import com.example.ui.hub.HubMiniAppScreen
@@ -115,6 +118,28 @@ object FilesMiniAppModule : MiniAppModule {
     @Composable
     override fun Content(hostContext: MiniAppHostContext, modifier: Modifier) {
         FileManagerMiniAppScreen(
+            uiState = hostContext.uiState,
+            viewModel = hostContext.viewModel,
+            modifier = modifier,
+        )
+    }
+}
+
+object ImageEditorMiniAppModule : MiniAppModule {
+    override val id = MiniAppId.IMAGE_EDITOR
+    override val navLabelRes = R.string.nav_image_editor
+    override val selectedIcon = Icons.Filled.AutoFixHigh
+    override val unselectedIcon = Icons.Outlined.AutoFixHigh
+    override val descriptor = MiniAppDescriptor(
+        id = MiniAppId.IMAGE_EDITOR,
+        title = "Image Editor",
+        shortDescription = "Expert non-destructive photo manipulation with exposure/color grading, film presets, live RGB histogram, crop/straighten, redaction markup, and multi-format export.",
+        capabilities = listOf("Tone & Color Grading", "10 Filter Presets", "Crop & Transform", "Markup & Redact"),
+    )
+
+    @Composable
+    override fun Content(hostContext: MiniAppHostContext, modifier: Modifier) {
+        ImageEditorMiniAppScreen(
             uiState = hostContext.uiState,
             viewModel = hostContext.viewModel,
             modifier = modifier,

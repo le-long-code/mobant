@@ -42,6 +42,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Launch
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -105,7 +106,9 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.camera.VideoQualityOption
+import com.example.core.miniapp.ArtifactKind
 import com.example.R
+import com.example.ui.editor.isEditableImageFile
 import com.example.ui.theme.StatusError
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.viewmodel.MobantUiState
@@ -398,6 +401,9 @@ fun CameraMiniAppScreen(
                     onOpenLastInFiles = {
                         uiState.lastCapturedArtifact?.let { viewModel.handoffOpenArtifactInFiles(it, "Camera") }
                     },
+                    onEditLastImage = {
+                        uiState.lastCapturedArtifact?.let { viewModel.handoffEditWorkspaceImage(it, "Camera") }
+                    },
                     onCopyQr = { raw -> clipboard.setText(AnnotatedString(raw)) },
                     onSaveQr = { open -> viewModel.saveLatestQrToWorkspace(openAfterSave = open) },
                     onDismissQr = { viewModel.clearQrDetection() },
@@ -565,13 +571,31 @@ fun CameraMiniAppScreen(
 
                     val last = uiState.lastCapturedArtifact
                     if (last != null) {
-                        FilledTonalButton(
-                            onClick = { viewModel.handoffOpenArtifactInFiles(last, "Camera") },
-                            modifier = Modifier.testTag("camera_open_last_button"),
+                        val canEdit = last.kind == ArtifactKind.PHOTO.name || isEditableImageFile(last.mimeType, last.name)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.Launch, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Files")
+                            if (canEdit) {
+                                IconButton(
+                                    onClick = { viewModel.handoffEditWorkspaceImage(last, "Camera") },
+                                    modifier = Modifier.testTag("camera_edit_last_image_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.AutoFixHigh,
+                                        contentDescription = "Edit latest photo in Image Editor",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                            FilledTonalButton(
+                                onClick = { viewModel.handoffOpenArtifactInFiles(last, "Camera") },
+                                modifier = Modifier.testTag("camera_open_last_button"),
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Launch, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Files")
+                            }
                         }
                     } else {
                         Spacer(modifier = Modifier.size(48.dp))
@@ -711,6 +735,7 @@ private fun CameraTabletControlRail(
     onFolderMenuChange: (Boolean) -> Unit,
     onSelectTargetFolder: (String) -> Unit,
     onOpenLastInFiles: () -> Unit,
+    onEditLastImage: () -> Unit,
     onCopyQr: (String) -> Unit,
     onSaveQr: (Boolean) -> Unit,
     onDismissQr: () -> Unit,
@@ -874,6 +899,7 @@ private fun CameraTabletControlRail(
             }
 
             uiState.lastCapturedArtifact?.let { last ->
+                val canEdit = last.kind == ArtifactKind.PHOTO.name || isEditableImageFile(last.mimeType, last.name)
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     shape = RoundedCornerShape(14.dp),
@@ -883,9 +909,9 @@ private fun CameraTabletControlRail(
                         .testTag("camera_open_last_button"),
                 ) {
                     Row(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Latest Artifact", style = MaterialTheme.typography.labelSmall)
@@ -896,7 +922,23 @@ private fun CameraTabletControlRail(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Icon(Icons.AutoMirrored.Filled.Launch, contentDescription = "Open in File Manager")
+                        if (canEdit) {
+                            IconButton(
+                                onClick = onEditLastImage,
+                                modifier = Modifier.testTag("camera_edit_last_image_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AutoFixHigh,
+                                    contentDescription = "Edit latest photo in Image Editor",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onOpenLastInFiles,
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Launch, contentDescription = "Open in File Manager")
+                        }
                     }
                 }
             }

@@ -4,6 +4,7 @@ enum class MiniAppId(val route: String) {
     HUB("hub"),
     CAMERA("camera"),
     FILES("files"),
+    IMAGE_EDITOR("image_editor"),
     TUTORIALS("tutorials"),
     UPDATES("updates"),
     DOCS("docs"),
@@ -30,6 +31,7 @@ object MiniAppRegistry {
         HubMiniAppModule,
         CameraMiniAppModule,
         FilesMiniAppModule,
+        ImageEditorMiniAppModule,
         TutorialsMiniAppModule,
         UpdatesMiniAppModule,
         DocsMiniAppModule,
@@ -56,5 +58,10 @@ sealed interface HandoffAction {
 
     data class CaptureIntoFolder(
         val folderName: String,
+    ) : HandoffAction
+
+    data class EditImageInEditor(
+        val sourceLabel: String,
+        val fromMiniApp: String,
     ) : HandoffAction
 }

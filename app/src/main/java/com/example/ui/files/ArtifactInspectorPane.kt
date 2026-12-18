@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -71,11 +73,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.LinearProgressIndicator
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.core.miniapp.ArtifactKind
 import com.example.data.local.PinnedFolderEntity
 import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.storage.SafEntry
+import com.example.data.storage.ZipArchiveExtractor
+import com.example.ui.editor.isEditableImageFile
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.viewmodel.MobantViewModel
 import java.io.File
@@ -101,6 +107,11 @@ fun WorkspaceArtifactInspector(
     onExportToUri: (Uri) -> Unit,
     onCopyToSaf: (PinnedFolderEntity) -> Unit,
     onCaptureIntoFolder: () -> Unit,
+    onEditImage: () -> Unit,
+    onUnzipToWorkspace: () -> Unit,
+    onUnzipToSafFolder: (Uri) -> Unit,
+    isUnzipping: Boolean = false,
+    cacheBustToken: Long = 0L,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -120,6 +131,17 @@ fun WorkspaceArtifactInspector(
             onExportToUri(destUri)
         }
     }
+
+    val unzipDestinationTreeLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { treeUri ->
+        if (treeUri != null) {
+            onUnzipToSafFolder(treeUri)
+        }
+    }
+
+    val isImage = isEditableImageFile(artifact.mimeType, artifact.name) || artifact.kind == ArtifactKind.PHOTO.name
+    val isZip = ZipArchiveExtractor.isZipArchive(artifact.mimeType, artifact.name)
 
     Card(
         modifier = modifier.fillMaxSize(),
@@ -178,6 +200,27 @@ fun WorkspaceArtifactInspector(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (isImage) {
+                    Button(
+                        onClick = onEditImage,
+                        modifier = Modifier.testTag("inspector_edit_image_button"),
+                    ) {
+                        Icon(Icons.Filled.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Edit Image")
+                    }
+                }
+                if (isZip) {
+                    Button(
+                        onClick = onUnzipToWorkspace,
+                        enabled = !isUnzipping,
+                        modifier = Modifier.testTag("inspector_unzip_workspace_button"),
+                    ) {
+                        Icon(Icons.Filled.Unarchive, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Unzip Here")
+                    }
+                }
                 AssistChip(
                     onClick = onCaptureIntoFolder,
                     leadingIcon = { Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp)) },
@@ -255,7 +298,11 @@ fun WorkspaceArtifactInspector(
                             .heightIn(min = 220.dp, max = 380.dp),
                     ) {
                         AsyncImage(
-                            model = file,
+                            model = ImageRequest.Builder(context)
+                                .data(file)
+                                .memoryCacheKey("${file.absolutePath}_${artifact.updatedAtEpochMs}_$cacheBustToken")
+                                .diskCacheKey("${file.absolutePath}_${artifact.updatedAtEpochMs}_$cacheBustToken")
+                                .build(),
                             contentDescription = "Preview of ${artifact.name}",
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
@@ -299,7 +346,7 @@ fun WorkspaceArtifactInspector(
                     }
                 }
 
-                artifact.mimeType == "application/zip" || artifact.name.endsWith(".zip", ignoreCase = true) -> {
+                isZip -> {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
@@ -308,7 +355,7 @@ fun WorkspaceArtifactInspector(
                         Column(
                             modifier = Modifier.padding(24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Icon(
                                 Icons.Filled.FolderZip,
@@ -318,10 +365,35 @@ fun WorkspaceArtifactInspector(
                             )
                             Text("ZIP archive ready", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = "Unzips into subfolder ${artifact.name.removeSuffix(".zip")}/ to keep files organized.",
+                                text = "Extracts safely into subfolder ${ZipArchiveExtractor.folderNameForArchive(artifact.name)}/ with path-traversal protection.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                             )
+                            if (isUnzipping) {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Button(
+                                    onClick = onUnzipToWorkspace,
+                                    enabled = !isUnzipping,
+                                ) {
+                                    Icon(Icons.Filled.Unarchive, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Unzip to /${artifact.folderName}")
+                                }
+                                OutlinedButton(
+                                    onClick = { unzipDestinationTreeLauncher.launch(null) },
+                                    enabled = !isUnzipping,
+                                    modifier = Modifier.testTag("inspector_unzip_to_tablet_button"),
+                                ) {
+                                    Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Unzip to Tablet Folder")
+                                }
+                            }
                         }
                     }
                 }
@@ -462,17 +534,35 @@ fun WorkspaceArtifactInspector(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SafEntryInspector(
     entry: SafEntry,
     textContent: String,
     activeTargetFolder: String,
+    canWriteCurrentFolder: Boolean,
+    isUnzipping: Boolean,
     showBackButton: Boolean,
     onBack: () -> Unit,
     onImportToWorkspace: () -> Unit,
+    onEditImage: () -> Unit,
+    onUnzipHere: () -> Unit,
+    onUnzipToChosenSafFolder: (Uri) -> Unit,
+    onUnzipToWorkspace: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val isImage = isEditableImageFile(entry.mimeType, entry.name)
+    val isZip = ZipArchiveExtractor.isZipArchive(entry.mimeType, entry.name)
+
+    val chooseExtractDirLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { treeUri ->
+        if (treeUri != null) {
+            onUnzipToChosenSafFolder(treeUri)
+        }
+    }
+
     Card(
         modifier = modifier.fillMaxSize(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -494,7 +584,15 @@ fun SafEntryInspector(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to list")
                     }
                 }
-                Icon(Icons.Filled.FolderOpen, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                Icon(
+                    imageVector = when {
+                        isZip -> Icons.Filled.FolderZip
+                        isImage -> Icons.Filled.Image
+                        else -> Icons.Filled.FolderOpen
+                    },
+                    contentDescription = null,
+                    tint = if (isZip) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(entry.name, style = MaterialTheme.typography.titleLarge)
                     Text(
@@ -505,16 +603,94 @@ fun SafEntryInspector(
                 }
             }
 
-            Button(
-                onClick = onImportToWorkspace,
-                modifier = Modifier.testTag("saf_import_to_workspace_button"),
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Import Copy to Workspace /$activeTargetFolder")
+                if (isImage) {
+                    Button(
+                        onClick = onEditImage,
+                        modifier = Modifier.testTag("saf_edit_image_button"),
+                    ) {
+                        Icon(Icons.Filled.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Edit in Image Editor")
+                    }
+                }
+
+                FilledTonalButton(
+                    onClick = onImportToWorkspace,
+                    modifier = Modifier.testTag("saf_import_to_workspace_button"),
+                ) {
+                    Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Import Copy to /$activeTargetFolder")
+                }
             }
 
-            if (entry.mimeType.startsWith("image/")) {
+            if (isZip) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.FolderZip,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(52.dp),
+                        )
+                        Text("Tablet Storage ZIP Archive", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Unzip safely into subfolder ${ZipArchiveExtractor.folderNameForArchive(entry.name)}/ directly on tablet storage or into MOBANT Workspace.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                        if (isUnzipping) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (canWriteCurrentFolder) {
+                                Button(
+                                    onClick = onUnzipHere,
+                                    enabled = !isUnzipping,
+                                    modifier = Modifier.testTag("saf_unzip_here_button"),
+                                ) {
+                                    Icon(Icons.Filled.Unarchive, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Unzip Here")
+                                }
+                            }
+                            FilledTonalButton(
+                                onClick = { chooseExtractDirLauncher.launch(null) },
+                                enabled = !isUnzipping,
+                                modifier = Modifier.testTag("saf_unzip_choose_folder_button"),
+                            ) {
+                                Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Unzip to Folder…")
+                            }
+                            OutlinedButton(
+                                onClick = onUnzipToWorkspace,
+                                enabled = !isUnzipping,
+                                modifier = Modifier.testTag("saf_unzip_to_workspace_button"),
+                            ) {
+                                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Unzip to /$activeTargetFolder")
+                            }
+                        }
+                    }
+                }
+            } else if (isImage) {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,

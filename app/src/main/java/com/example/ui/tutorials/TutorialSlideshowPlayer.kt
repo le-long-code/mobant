@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
@@ -64,10 +65,12 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.data.local.TutorialProjectEntity
 import com.example.data.local.TutorialStepEntity
 import java.io.File
@@ -79,6 +82,8 @@ fun TutorialSlideshowPlayer(
     steps: List<TutorialStepEntity>,
     resolveImageFile: (String) -> File,
     onClose: () -> Unit,
+    cacheBustToken: Long = 0L,
+    onEditStep: ((TutorialStepEntity) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val includedSteps = remember(steps) {
@@ -193,6 +198,7 @@ fun TutorialSlideshowPlayer(
                         includedSteps = includedSteps,
                         pagerState = pagerState,
                         resolveImageFile = resolveImageFile,
+                        cacheBustToken = cacheBustToken,
                         onTapPrev = ::goPrev,
                         onTapNext = ::goNext,
                         onTapCenter = { overlayVisible = !overlayVisible },
@@ -209,6 +215,7 @@ fun TutorialSlideshowPlayer(
                         project = project,
                         currentIndex = pagerState.currentPage,
                         totalSlides = includedSteps.size,
+                        onEdit = onEditStep?.let { callback -> { callback(currentStep) } },
                         onClose = onClose,
                     )
                     SlideshowInstructionCard(
@@ -227,6 +234,7 @@ fun TutorialSlideshowPlayer(
                     includedSteps = includedSteps,
                     pagerState = pagerState,
                     resolveImageFile = resolveImageFile,
+                    cacheBustToken = cacheBustToken,
                     onTapPrev = ::goPrev,
                     onTapNext = ::goNext,
                     onTapCenter = { overlayVisible = !overlayVisible },
@@ -253,6 +261,7 @@ fun TutorialSlideshowPlayer(
                         project = project,
                         currentIndex = pagerState.currentPage,
                         totalSlides = includedSteps.size,
+                        onEdit = onEditStep?.let { callback -> { callback(currentStep) } },
                         onClose = onClose,
                     )
                 }
@@ -286,11 +295,13 @@ private fun SlideshowPagerStage(
     includedSteps: List<TutorialStepEntity>,
     pagerState: androidx.compose.foundation.pager.PagerState,
     resolveImageFile: (String) -> File,
+    cacheBustToken: Long,
     onTapPrev: () -> Unit,
     onTapNext: () -> Unit,
     onTapCenter: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     HorizontalPager(
         state = pagerState,
         modifier = modifier
@@ -300,6 +311,13 @@ private fun SlideshowPagerStage(
         val step = includedSteps[page]
         val imageFile = remember(step.imageRelativePath) { resolveImageFile(step.imageRelativePath) }
         val aspectRatio = rememberImageAspectRatio(imageFile)
+        val imageRequest = remember(imageFile, step.id, cacheBustToken) {
+            ImageRequest.Builder(context)
+                .data(imageFile)
+                .memoryCacheKey("${imageFile.absolutePath}_${step.id}_$cacheBustToken")
+                .diskCacheKey("${imageFile.absolutePath}_${step.id}_$cacheBustToken")
+                .build()
+        }
         val focusRect = remember(step.id, step.focusX, step.focusY, step.focusWidth, step.focusHeight) {
             NormalizedFocusRect.fromStep(step)
         }
@@ -337,7 +355,7 @@ private fun SlideshowPagerStage(
                     .background(Color(0xFF131A23)),
             ) {
                 AsyncImage(
-                    model = imageFile,
+                    model = imageRequest,
                     contentDescription = "Slide ${page + 1}: ${step.stepTitle}",
                     contentScale = ContentScale.FillBounds,
                     modifier = Modifier.fillMaxSize(),
@@ -362,6 +380,7 @@ private fun SlideshowTopHud(
     project: TutorialProjectEntity,
     currentIndex: Int,
     totalSlides: Int,
+    onEdit: (() -> Unit)?,
     onClose: () -> Unit,
 ) {
     Surface(
@@ -411,6 +430,19 @@ private fun SlideshowTopHud(
                             .padding(horizontal = 10.dp, vertical = 5.dp)
                             .testTag("slideshow_counter_text"),
                     )
+                }
+
+                if (onEdit != null) {
+                    IconButton(
+                        onClick = onEdit,
+                        modifier = Modifier.testTag("slideshow_edit_image_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoFixHigh,
+                            contentDescription = "Edit slide image in Image Editor",
+                            tint = Color.White,
+                        )
+                    }
                 }
 
                 IconButton(

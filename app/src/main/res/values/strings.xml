@@ -4,6 +4,7 @@
     <string name="nav_hub">Hub</string>
     <string name="nav_camera">Camera</string>
     <string name="nav_files">Files</string>
+    <string name="nav_image_editor">Editor</string>
     <string name="nav_tutorials">Tutorials</string>
     <string name="nav_updates">Updates</string>
     <string name="nav_docs">Guide &amp; Docs</string>

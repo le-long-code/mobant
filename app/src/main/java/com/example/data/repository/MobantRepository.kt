@@ -18,6 +18,9 @@ import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.storage.SafEntry
 import com.example.data.storage.SafFolderManager
 import com.example.data.storage.WorkspaceStorageEngine
+import com.example.data.storage.ZipArchiveExtractor
+import com.example.data.storage.ZipArchiveSummary
+import com.example.data.storage.ZipExtractionResult
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -421,6 +424,129 @@ class MobantRepository(private val context: Context) {
 
     suspend fun deleteSafEntry(fileUri: String): Boolean = withContext(Dispatchers.IO) {
         safFolderManager.deleteDocument(fileUri)
+    }
+
+    suspend fun updateArtifactSizeAndTimestamp(
+        artifact: WorkspaceArtifactEntity,
+        newSizeBytes: Long,
+    ): WorkspaceArtifactEntity = withContext(Dispatchers.IO) {
+        val updated = artifact.copy(
+            sizeBytes = newSizeBytes,
+            updatedAtEpochMs = System.currentTimeMillis(),
+        )
+        artifactDao.update(updated)
+        updated
+    }
+
+    suspend fun updateArtifactSizeById(artifactId: Long, newSizeBytes: Long) = withContext(Dispatchers.IO) {
+        val existing = artifactDao.getById(artifactId) ?: return@withContext
+        artifactDao.update(
+            existing.copy(
+                sizeBytes = newSizeBytes,
+                updatedAtEpochMs = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    suspend fun inspectZipFromUri(zipUri: Uri): ZipArchiveSummary? = withContext(Dispatchers.IO) {
+        runCatching {
+            context.contentResolver.openInputStream(zipUri)?.use { input ->
+                ZipArchiveExtractor.inspectArchive(input)
+            }
+        }.getOrNull()
+    }
+
+    suspend fun inspectWorkspaceZip(artifact: WorkspaceArtifactEntity): ZipArchiveSummary? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val file = storageEngine.resolveFile(artifact.relativePath)
+                if (!file.exists()) return@withContext null
+                file.inputStream().use { ZipArchiveExtractor.inspectArchive(it) }
+            }.getOrNull()
+        }
+
+    suspend fun unzipWorkspaceArtifact(
+        artifact: WorkspaceArtifactEntity,
+        onProgress: ((Int, String) -> Unit)? = null,
+    ): ZipExtractionResult = withContext(Dispatchers.IO) {
+        val zipFile = storageEngine.resolveFile(artifact.relativePath)
+        val parentDir = File(storageEngine.rootDir, artifact.folderName).apply { if (!exists()) mkdirs() }
+        val result = zipFile.inputStream().use { input ->
+            ZipArchiveExtractor.extractStreamToDirectory(
+                inputStream = input,
+                parentDir = parentDir,
+                archiveFileName = artifact.name,
+                onProgress = onProgress,
+            )
+        }
+        registerExtractedWorkspaceFiles(result, artifact.folderName, artifact.name, "FILES")
+        result
+    }
+
+    suspend fun unzipUriToWorkspace(
+        zipUri: Uri,
+        archiveFileName: String,
+        targetFolderName: String,
+        onProgress: ((Int, String) -> Unit)? = null,
+    ): ZipExtractionResult = withContext(Dispatchers.IO) {
+        val safeFolder = storageEngine.createFolder(targetFolderName)
+        val parentDir = File(storageEngine.rootDir, safeFolder)
+        val input = context.contentResolver.openInputStream(zipUri)
+            ?: throw java.io.IOException("Unable to open selected ZIP archive.")
+        val result = input.use { rawIn ->
+            ZipArchiveExtractor.extractStreamToDirectory(
+                inputStream = rawIn,
+                parentDir = parentDir,
+                archiveFileName = archiveFileName,
+                onProgress = onProgress,
+            )
+        }
+        registerExtractedWorkspaceFiles(result, safeFolder, archiveFileName, "SAF_UNZIP")
+        result
+    }
+
+    suspend fun unzipUriToSafFolder(
+        zipUri: Uri,
+        archiveFileName: String,
+        destinationTreeUri: Uri,
+        onProgress: ((Int, String) -> Unit)? = null,
+    ): ZipExtractionResult = withContext(Dispatchers.IO) {
+        ZipArchiveExtractor.extractUriToSafFolder(
+            context = context,
+            zipUri = zipUri,
+            archiveFileName = archiveFileName,
+            destinationTreeUri = destinationTreeUri,
+            onProgress = onProgress,
+        )
+    }
+
+    private suspend fun registerExtractedWorkspaceFiles(
+        result: ZipExtractionResult,
+        folderName: String,
+        archiveName: String,
+        sourceMiniApp: String,
+    ) {
+        for (item in result.workspaceFiles) {
+            val kind = when {
+                item.mimeType.startsWith("image/") -> ArtifactKind.PHOTO
+                item.mimeType.startsWith("video/") -> ArtifactKind.VIDEO
+                item.mimeType.startsWith("text/") || item.mimeType == "application/json" -> ArtifactKind.DOCUMENT
+                else -> ArtifactKind.OTHER
+            }
+            artifactDao.insert(
+                WorkspaceArtifactEntity(
+                    name = item.displayName,
+                    folderName = folderName,
+                    relativePath = storageEngine.relativePathFor(item.file),
+                    kind = kind.name,
+                    mimeType = item.mimeType,
+                    sizeBytes = item.sizeBytes,
+                    sourceMiniApp = sourceMiniApp,
+                    metadataSummary = "Extracted from $archiveName (${result.extractedFolderName}/)",
+                    tags = "unzipped,${result.extractedFolderName}",
+                ),
+            )
+        }
     }
 
     suspend fun recordHandoff(

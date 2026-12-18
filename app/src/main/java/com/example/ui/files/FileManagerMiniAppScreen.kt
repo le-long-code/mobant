@@ -1,5 +1,7 @@
 package com.example.ui.files
 
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -29,6 +31,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
@@ -43,6 +46,8 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Unarchive
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -75,11 +80,14 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.core.miniapp.ArtifactKind
 import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.storage.SafEntry
 import com.example.data.storage.WorkspaceStorageEngine
+import com.example.data.storage.ZipArchiveExtractor
+import com.example.ui.editor.isEditableImageFile
 import com.example.ui.viewmodel.ArtifactFilter
 import com.example.ui.viewmodel.FileSourceMode
 import com.example.ui.viewmodel.MobantUiState
@@ -95,6 +103,7 @@ fun FileManagerMiniAppScreen(
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var showNewNoteDialog by remember { mutableStateOf(false) }
     var compactShowingDetail by remember { mutableStateOf(false) }
+    var pendingZipToExtract by remember { mutableStateOf<Pair<Uri, String>?>(null) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10),
@@ -110,6 +119,29 @@ fun FileManagerMiniAppScreen(
     ) { treeUri ->
         if (treeUri != null) {
             viewModel.pinSafFolder(treeUri)
+        }
+    }
+
+    val pickZipArchiveLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { zipUri ->
+        if (zipUri != null) {
+            val name = runCatching {
+                context.contentResolver.query(zipUri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(0) else null
+                }
+            }.getOrNull() ?: "archive.zip"
+            pendingZipToExtract = zipUri to name
+        }
+    }
+
+    val pickUnzipDestinationTreeLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { destTreeUri ->
+        val pending = pendingZipToExtract
+        pendingZipToExtract = null
+        if (destTreeUri != null && pending != null) {
+            viewModel.unzipUriToSafFolder(pending.first, pending.second, destTreeUri)
         }
     }
 
@@ -138,6 +170,9 @@ fun FileManagerMiniAppScreen(
                     onMountSafFolder = { safTreeLauncher.launch(null) },
                     onOpenNewFolder = { showNewFolderDialog = true },
                     onOpenNewNote = { showNewNoteDialog = true },
+                    onPickZipArchive = {
+                        pickZipArchiveLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+                    },
                     onItemClicked = { compactShowingDetail = true },
                     modifier = Modifier
                         .weight(0.46f)
@@ -198,6 +233,9 @@ fun FileManagerMiniAppScreen(
                         onMountSafFolder = { safTreeLauncher.launch(null) },
                         onOpenNewFolder = { showNewFolderDialog = true },
                         onOpenNewNote = { showNewNoteDialog = true },
+                        onPickZipArchive = {
+                            pickZipArchiveLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+                        },
                         onItemClicked = { compactShowingDetail = true },
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -281,6 +319,48 @@ fun FileManagerMiniAppScreen(
             },
         )
     }
+
+    pendingZipToExtract?.let { (zipUri, archiveName) ->
+        val targetWorkspaceFolder = uiState.selectedWorkspaceFolderFilter ?: WorkspaceStorageEngine.FOLDER_IMPORTS
+        AlertDialog(
+            onDismissRequest = { pendingZipToExtract = null },
+            icon = { Icon(Icons.Filled.FolderZip, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
+            title = { Text("Unzip $archiveName") },
+            text = {
+                Text(
+                    "Choose where to extract ${ZipArchiveExtractor.folderNameForArchive(archiveName)}/. " +
+                        "Zip-Slip traversal paths and macOS metadata files are automatically filtered out.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { pickUnzipDestinationTreeLauncher.launch(null) },
+                    modifier = Modifier.testTag("unzip_dialog_tablet_folder_button"),
+                ) {
+                    Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Tablet Folder…")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            pendingZipToExtract = null
+                            viewModel.unzipUriToWorkspace(zipUri, archiveName, targetWorkspaceFolder)
+                        },
+                        modifier = Modifier.testTag("unzip_dialog_workspace_button"),
+                    ) {
+                        Text("Workspace /$targetWorkspaceFolder")
+                    }
+                    TextButton(onClick = { pendingZipToExtract = null }) {
+                        Text("Cancel")
+                    }
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -291,6 +371,7 @@ private fun FileBrowserPane(
     onMountSafFolder: () -> Unit,
     onOpenNewFolder: () -> Unit,
     onOpenNewNote: () -> Unit,
+    onPickZipArchive: () -> Unit,
     onItemClicked: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -380,6 +461,35 @@ private fun FileBrowserPane(
                 Spacer(Modifier.width(6.dp))
                 Text("Mount Tablet Folder")
             }
+
+            OutlinedButton(
+                onClick = onPickZipArchive,
+                enabled = !uiState.isUnzipping,
+                modifier = Modifier.testTag("files_unzip_archive_button"),
+            ) {
+                Icon(Icons.Filled.Unarchive, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Unzip Archive")
+            }
+        }
+
+        if (uiState.isUnzipping) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = uiState.unzipStatusLabel.ifBlank { "Extracting ZIP archive…" },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+            }
         }
 
         if (uiState.fileSourceMode == FileSourceMode.WORKSPACE) {
@@ -459,10 +569,14 @@ private fun FileBrowserPane(
                             artifact = artifact,
                             isSelected = uiState.selectedArtifact?.id == artifact.id,
                             sizeFormatted = Formatter.formatShortFileSize(context, artifact.sizeBytes),
+                            cacheBustToken = uiState.imageCacheBustToken,
                             resolveFile = viewModel.repository.storageEngine::resolveFile,
                             onClick = {
                                 viewModel.selectWorkspaceArtifact(artifact)
                                 onItemClicked()
+                            },
+                            onEditImage = {
+                                viewModel.handoffEditWorkspaceImage(artifact, fromMiniApp = "File Manager")
                             },
                         )
                     }
@@ -557,6 +671,9 @@ private fun FileBrowserPane(
                                     viewModel.selectSafEntry(entry)
                                     if (!entry.isDirectory) onItemClicked()
                                 },
+                                onEditImage = {
+                                    viewModel.handoffEditSafImage(entry, fromMiniApp = "Tablet Storage")
+                                },
                             )
                         }
                     }
@@ -571,9 +688,13 @@ private fun WorkspaceArtifactRow(
     artifact: WorkspaceArtifactEntity,
     isSelected: Boolean,
     sizeFormatted: String,
+    cacheBustToken: Long,
     resolveFile: (String) -> java.io.File,
     onClick: () -> Unit,
+    onEditImage: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val isImage = isEditableImageFile(artifact.mimeType, artifact.name) || artifact.kind == ArtifactKind.PHOTO.name
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
@@ -588,13 +709,18 @@ private fun WorkspaceArtifactRow(
             .testTag("artifact_row_${artifact.id}"),
     ) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (artifact.kind == ArtifactKind.PHOTO.name || artifact.mimeType.startsWith("image/")) {
+            if (isImage) {
+                val file = resolveFile(artifact.relativePath)
                 AsyncImage(
-                    model = resolveFile(artifact.relativePath),
+                    model = ImageRequest.Builder(context)
+                        .data(file)
+                        .memoryCacheKey("${file.absolutePath}_${artifact.updatedAtEpochMs}_$cacheBustToken")
+                        .diskCacheKey("${file.absolutePath}_${artifact.updatedAtEpochMs}_$cacheBustToken")
+                        .build(),
                     contentDescription = artifact.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -612,7 +738,7 @@ private fun WorkspaceArtifactRow(
                             imageVector = when {
                                 artifact.kind == ArtifactKind.VIDEO.name -> Icons.Filled.PlayCircle
                                 artifact.kind == ArtifactKind.QR_ARTIFACT.name -> Icons.Filled.QrCode2
-                                artifact.mimeType == "application/zip" || artifact.name.endsWith(".zip", ignoreCase = true) ->
+                                ZipArchiveExtractor.isZipArchive(artifact.mimeType, artifact.name) ->
                                     Icons.Filled.FolderZip
                                 else -> Icons.Filled.Description
                             },
@@ -637,6 +763,19 @@ private fun WorkspaceArtifactRow(
                     maxLines = 1,
                 )
             }
+
+            if (isImage) {
+                IconButton(
+                    onClick = onEditImage,
+                    modifier = Modifier.testTag("artifact_row_edit_${artifact.id}"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AutoFixHigh,
+                        contentDescription = "Edit ${artifact.name} in Image Editor",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
         }
     }
 }
@@ -647,7 +786,10 @@ private fun SafEntryRow(
     isSelected: Boolean,
     sizeFormatted: String,
     onClick: () -> Unit,
+    onEditImage: () -> Unit,
 ) {
+    val isImage = !entry.isDirectory && isEditableImageFile(entry.mimeType, entry.name)
+    val isZip = !entry.isDirectory && ZipArchiveExtractor.isZipArchive(entry.mimeType, entry.name)
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
@@ -658,14 +800,22 @@ private fun SafEntryRow(
             .clickable(onClick = onClick),
     ) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Icon(
-                imageVector = if (entry.isDirectory) Icons.Filled.Folder else Icons.Filled.Description,
+                imageVector = when {
+                    entry.isDirectory -> Icons.Filled.Folder
+                    isZip -> Icons.Filled.FolderZip
+                    isImage -> Icons.Filled.Image
+                    else -> Icons.Filled.Description
+                },
                 contentDescription = null,
-                tint = if (entry.isDirectory) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                tint = when {
+                    entry.isDirectory || isZip -> MaterialTheme.colorScheme.secondary
+                    else -> MaterialTheme.colorScheme.primary
+                },
                 modifier = Modifier.size(28.dp),
             )
             Column(modifier = Modifier.weight(1f)) {
@@ -680,6 +830,17 @@ private fun SafEntryRow(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            if (isImage) {
+                IconButton(
+                    onClick = onEditImage,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AutoFixHigh,
+                        contentDescription = "Edit ${entry.name} in Image Editor",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
         }
     }
@@ -696,13 +857,29 @@ private fun InspectorOrEmptyPane(
     modifier: Modifier = Modifier,
 ) {
     if (uiState.fileSourceMode == FileSourceMode.SAF_TREE && uiState.selectedSafEntry != null) {
+        val safEntry = uiState.selectedSafEntry
+        val canWriteCurrentFolder = uiState.safBreadcrumb.lastOrNull()?.canWrite ?: true
         SafEntryInspector(
-            entry = uiState.selectedSafEntry,
+            entry = safEntry,
             textContent = uiState.selectedSafText,
             activeTargetFolder = uiState.activeTargetFolder,
+            canWriteCurrentFolder = canWriteCurrentFolder,
+            isUnzipping = uiState.isUnzipping,
             showBackButton = showBackButton,
             onBack = onBack,
-            onImportToWorkspace = { viewModel.importSafEntryToWorkspace(uiState.selectedSafEntry) },
+            onImportToWorkspace = { viewModel.importSafEntryToWorkspace(safEntry) },
+            onEditImage = { viewModel.handoffEditSafImage(safEntry, fromMiniApp = "Tablet Storage") },
+            onUnzipHere = { viewModel.unzipSafEntryIntoCurrentFolder(safEntry) },
+            onUnzipToChosenSafFolder = { destTreeUri ->
+                viewModel.unzipUriToSafFolder(Uri.parse(safEntry.uriString), safEntry.name, destTreeUri)
+            },
+            onUnzipToWorkspace = {
+                viewModel.unzipUriToWorkspace(
+                    zipUri = Uri.parse(safEntry.uriString),
+                    archiveName = safEntry.name,
+                    targetFolderName = uiState.activeTargetFolder,
+                )
+            },
             modifier = modifier,
         )
     } else if (uiState.fileSourceMode == FileSourceMode.WORKSPACE && uiState.selectedArtifact != null) {
@@ -723,6 +900,11 @@ private fun InspectorOrEmptyPane(
             onExportToUri = { destUri -> viewModel.exportArtifactToUri(artifact, destUri) },
             onCopyToSaf = { folder -> viewModel.exportArtifactToSafTree(artifact, folder) },
             onCaptureIntoFolder = { viewModel.handoffCaptureIntoFolder(artifact.folderName) },
+            onEditImage = { viewModel.handoffEditWorkspaceImage(artifact, fromMiniApp = "File Manager") },
+            onUnzipToWorkspace = { viewModel.unzipWorkspaceArtifact(artifact) },
+            onUnzipToSafFolder = { destTreeUri -> viewModel.unzipWorkspaceArtifactToSafFolder(artifact, destTreeUri) },
+            isUnzipping = uiState.isUnzipping,
+            cacheBustToken = uiState.imageCacheBustToken,
             modifier = modifier,
         )
     } else {

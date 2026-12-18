@@ -31,6 +31,8 @@ import com.example.data.repository.MobantRepository
 import com.example.data.repository.TutorialRepository
 import com.example.data.storage.SafEntry
 import com.example.data.storage.WorkspaceStorageEngine
+import com.example.ui.editor.ImageEditorController
+import com.example.ui.editor.ImageEditorSource
 import com.example.ui.tutorials.NormalizedFocusRect
 import com.example.ui.updater.GitHubReleaseItem
 import com.example.ui.updater.UpdaterController
@@ -92,6 +94,9 @@ data class MobantUiState(
     val darkThemeOverride: Boolean? = null,
     val tutorials: TutorialUiState = TutorialUiState(),
     val updater: UpdaterUiState = UpdaterUiState(),
+    val isUnzipping: Boolean = false,
+    val unzipStatusLabel: String = "",
+    val imageCacheBustToken: Long = 0L,
 )
 
 sealed interface UiMessage {
@@ -125,6 +130,8 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
     private val _selectedSafEntry = MutableStateFlow<SafEntry?>(null)
     private val _selectedSafText = MutableStateFlow("")
     private val _isSafLoading = MutableStateFlow(false)
+    private val _isUnzipping = MutableStateFlow(false)
+    private val _unzipStatusLabel = MutableStateFlow("")
 
     private val _lastCapturedArtifact = MutableStateFlow<WorkspaceArtifactEntity?>(null)
     private val _latestQrDetection = MutableStateFlow<QrDetectionState?>(null)
@@ -204,6 +211,18 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         emitMessage = { _messages.tryEmit(it) },
     )
 
+    val imageEditorController = ImageEditorController(
+        application = application,
+        repository = repository,
+        tutorialRepository = tutorialRepository,
+        scope = viewModelScope,
+        emitMessage = { _messages.tryEmit(it) },
+    )
+
+    private val unzipStateFlow = combine(_isUnzipping, _unzipStatusLabel) { busy, label ->
+        busy to label
+    }
+
     val videoQualityPreference: StateFlow<com.example.core.camera.VideoQualityOption> =
         repository.videoQualityPreference.stateIn(
             scope = viewModelScope,
@@ -255,6 +274,8 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         repository.darkThemePreference,
         tutorialUiStateFlow,
         updaterController.stateFlow,
+        unzipStateFlow,
+        imageEditorController.stateFlow,
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val miniApp = values[0] as MiniAppId
@@ -287,6 +308,9 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         val darkPref = values[21] as Boolean?
         val tutorialState = values[22] as TutorialUiState
         val updaterState = values[23] as UpdaterUiState
+        @Suppress("UNCHECKED_CAST")
+        val unzipPair = values[24] as Pair<Boolean, String>
+        val editorState = values[25] as com.example.ui.editor.ImageEditorUiState
 
         val filtered = allArtifacts.filter { item ->
             val matchesFolder = folderFilter == null || item.folderName == folderFilter
@@ -332,6 +356,9 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
             darkThemeOverride = darkPref,
             tutorials = tutorialState,
             updater = updaterState,
+            isUnzipping = unzipPair.first,
+            unzipStatusLabel = unzipPair.second,
+            imageCacheBustToken = editorState.cacheBustToken,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -524,6 +551,182 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val artifact = uiState.value.artifacts.firstOrNull { it.id == artifactId } ?: return@launch
             handoffOpenArtifactInFiles(artifact, fromMiniApp = "Camera")
+        }
+    }
+
+    fun handoffEditWorkspaceImage(artifact: WorkspaceArtifactEntity, fromMiniApp: String) {
+        val file = repository.storageEngine.resolveFile(artifact.relativePath)
+        imageEditorController.openSource(
+            source = ImageEditorSource.WorkspaceArtifact(artifact = artifact, file = file),
+            fromMiniApp = fromMiniApp,
+        )
+        _currentMiniApp.value = MiniAppId.IMAGE_EDITOR
+    }
+
+    fun handoffEditTutorialStepImage(step: TutorialStepEntity, fromMiniApp: String = "Tutorials") {
+        val file = tutorialRepository.storageEngine.resolveFile(step.imageRelativePath)
+        _isSlideshowOpen.value = false
+        imageEditorController.openSource(
+            source = ImageEditorSource.TutorialStep(step = step, file = file),
+            fromMiniApp = fromMiniApp,
+        )
+        _currentMiniApp.value = MiniAppId.IMAGE_EDITOR
+    }
+
+    fun handoffEditSafImage(entry: SafEntry, fromMiniApp: String = "Tablet Storage") {
+        imageEditorController.openSource(
+            source = ImageEditorSource.SafImage(entry = entry),
+            fromMiniApp = fromMiniApp,
+        )
+        _currentMiniApp.value = MiniAppId.IMAGE_EDITOR
+    }
+
+    fun handoffEditBitmapInEditor(bitmap: android.graphics.Bitmap, label: String, fromMiniApp: String) {
+        imageEditorController.saveTempBitmapAndOpen(bitmap = bitmap, label = label, fromMiniApp = fromMiniApp)
+        _currentMiniApp.value = MiniAppId.IMAGE_EDITOR
+    }
+
+    fun unzipWorkspaceArtifact(artifact: WorkspaceArtifactEntity) {
+        if (_isUnzipping.value) return
+        viewModelScope.launch {
+            _isUnzipping.value = true
+            _unzipStatusLabel.value = "Extracting ${artifact.name}…"
+            val outcome = runCatching {
+                repository.unzipWorkspaceArtifact(artifact) { count, entry ->
+                    _unzipStatusLabel.value = "Extracted $count: $entry"
+                }
+            }
+            _isUnzipping.value = false
+            _unzipStatusLabel.value = ""
+            outcome.onSuccess { res ->
+                repository.recordHandoff(
+                    fromMiniApp = "File Manager",
+                    toMiniApp = "File Manager",
+                    actionLabel = "Unzip (${res.extractedFileCount} files)",
+                    artifactName = artifact.name,
+                )
+                _messages.tryEmit(
+                    UiMessage.Snackbar(
+                        "Extracted ${res.extractedFileCount} file(s) into /${artifact.folderName}/${res.extractedFolderName}/",
+                    ),
+                )
+            }.onFailure { err ->
+                _messages.tryEmit(UiMessage.Snackbar("Unzip failed: ${err.message ?: "invalid archive"}"))
+            }
+        }
+    }
+
+    fun unzipWorkspaceArtifactToSafFolder(artifact: WorkspaceArtifactEntity, destinationTreeUri: Uri) {
+        if (_isUnzipping.value) return
+        viewModelScope.launch {
+            _isUnzipping.value = true
+            _unzipStatusLabel.value = "Extracting ${artifact.name} to tablet…"
+            val outcome = runCatching {
+                val file = repository.storageEngine.resolveFile(artifact.relativePath)
+                repository.unzipUriToSafFolder(
+                    zipUri = Uri.fromFile(file),
+                    archiveFileName = artifact.name,
+                    destinationTreeUri = destinationTreeUri,
+                ) { count, entry ->
+                    _unzipStatusLabel.value = "Extracted $count: $entry"
+                }
+            }
+            _isUnzipping.value = false
+            _unzipStatusLabel.value = ""
+            outcome.onSuccess { res ->
+                refreshCurrentSafDirectoryIfMatches(destinationTreeUri)
+                _messages.tryEmit(
+                    UiMessage.Snackbar("Unzipped ${res.extractedFileCount} file(s) to ${res.destinationLabel}/"),
+                )
+            }.onFailure { err ->
+                _messages.tryEmit(UiMessage.Snackbar("Unzip failed: ${err.message ?: "error"}"))
+            }
+        }
+    }
+
+    fun unzipSafEntryIntoCurrentFolder(entry: SafEntry) {
+        val tree = _selectedSafTree.value ?: return
+        val currentFolderUri = _safBreadcrumb.value.lastOrNull()?.uriString ?: tree.treeUri
+        unzipUriToSafFolder(
+            zipUri = Uri.parse(entry.uriString),
+            archiveName = entry.name,
+            destinationTreeUri = Uri.parse(currentFolderUri),
+        )
+    }
+
+    fun unzipUriToSafFolder(zipUri: Uri, archiveName: String, destinationTreeUri: Uri) {
+        if (_isUnzipping.value) return
+        viewModelScope.launch {
+            _isUnzipping.value = true
+            _unzipStatusLabel.value = "Unzipping $archiveName to tablet storage…"
+            val outcome = runCatching {
+                repository.unzipUriToSafFolder(
+                    zipUri = zipUri,
+                    archiveFileName = archiveName,
+                    destinationTreeUri = destinationTreeUri,
+                ) { count, currentEntry ->
+                    _unzipStatusLabel.value = "Extracted $count: $currentEntry"
+                }
+            }
+            _isUnzipping.value = false
+            _unzipStatusLabel.value = ""
+            outcome.onSuccess { res ->
+                refreshCurrentSafDirectoryIfMatches(destinationTreeUri)
+                repository.recordHandoff(
+                    fromMiniApp = "Tablet Storage",
+                    toMiniApp = "Tablet Storage",
+                    actionLabel = "Unzip (${res.extractedFileCount} files)",
+                    artifactName = archiveName,
+                )
+                _messages.tryEmit(
+                    UiMessage.Snackbar("Unzipped ${res.extractedFileCount} file(s) into ${res.destinationLabel}/"),
+                )
+            }.onFailure { err ->
+                _messages.tryEmit(UiMessage.Snackbar("Unzip failed: ${err.message ?: "error"}"))
+            }
+        }
+    }
+
+    fun unzipUriToWorkspace(zipUri: Uri, archiveName: String, targetFolderName: String? = null) {
+        if (_isUnzipping.value) return
+        val folder = targetFolderName ?: uiState.value.selectedWorkspaceFolderFilter ?: WorkspaceStorageEngine.FOLDER_IMPORTS
+        viewModelScope.launch {
+            _isUnzipping.value = true
+            _unzipStatusLabel.value = "Unzipping $archiveName into /$folder…"
+            val outcome = runCatching {
+                repository.unzipUriToWorkspace(
+                    zipUri = zipUri,
+                    archiveFileName = archiveName,
+                    targetFolderName = folder,
+                ) { count, currentEntry ->
+                    _unzipStatusLabel.value = "Extracted $count: $currentEntry"
+                }
+            }
+            _isUnzipping.value = false
+            _unzipStatusLabel.value = ""
+            outcome.onSuccess { res ->
+                _fileSourceMode.value = FileSourceMode.WORKSPACE
+                _selectedFolderFilter.value = folder
+                repository.recordHandoff(
+                    fromMiniApp = "Tablet Storage",
+                    toMiniApp = "File Manager",
+                    actionLabel = "Unzip to /$folder (${res.extractedFileCount} files)",
+                    artifactName = archiveName,
+                )
+                _messages.tryEmit(
+                    UiMessage.Snackbar("Unzipped ${res.extractedFileCount} file(s) into /$folder/${res.extractedFolderName}/"),
+                )
+            }.onFailure { err ->
+                _messages.tryEmit(UiMessage.Snackbar("Unzip failed: ${err.message ?: "error"}"))
+            }
+        }
+    }
+
+    private fun refreshCurrentSafDirectoryIfMatches(destinationTreeUri: Uri) {
+        val tree = _selectedSafTree.value ?: return
+        val currentUri = _safBreadcrumb.value.lastOrNull()?.uriString
+        if (tree.treeUri == destinationTreeUri.toString() || currentUri == destinationTreeUri.toString()) {
+            loadSafDirectory(tree.treeUri, currentUri)
         }
     }
 
