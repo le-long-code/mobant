@@ -202,6 +202,10 @@ class TutorialRepository(
         filePrefix: String = "frame",
         customStepTitle: String? = null,
         outputFormat: com.example.core.camera.FrameOutputFormat = com.example.core.camera.FrameOutputFormat.PNG,
+        focusX: Float? = null,
+        focusY: Float? = null,
+        focusWidth: Float? = null,
+        focusHeight: Float? = null,
     ): TutorialStepEntity? = withContext(Dispatchers.IO) {
         val project = tutorialDao.getProjectById(tutorialId) ?: return@withContext null
         val saved = storageEngine.saveBitmapToTutorialSession(
@@ -234,6 +238,10 @@ class TutorialRepository(
             imageRelativePath = saved.relativePath,
             stepTitle = customStepTitle?.trim()?.takeIf { it.isNotEmpty() } ?: "Step ${nextIndex + 1}",
             actionInstruction = captureNote,
+            focusX = focusX,
+            focusY = focusY,
+            focusWidth = focusWidth,
+            focusHeight = focusHeight,
         )
         val stepId = tutorialDao.insertStep(step)
         tutorialDao.updateProject(project.copy(updatedAtEpochMs = System.currentTimeMillis()))
@@ -358,5 +366,106 @@ class TutorialRepository(
             tutorialDao.updateProject(project.copy(updatedAtEpochMs = System.currentTimeMillis()))
         }
         remaining
+    }
+
+    suspend fun setStepsIncluded(
+        tutorialId: Long,
+        stepIds: List<Long>,
+        isIncluded: Boolean,
+    ): Int = withContext(Dispatchers.IO) {
+        if (stepIds.isEmpty()) return@withContext 0
+        tutorialDao.updateStepsIncluded(stepIds, isIncluded)
+        tutorialDao.getProjectById(tutorialId)?.let { project ->
+            tutorialDao.updateProject(project.copy(updatedAtEpochMs = System.currentTimeMillis()))
+        }
+        stepIds.size
+    }
+
+    suspend fun deleteStepsByIds(
+        tutorialId: Long,
+        stepIds: List<Long>,
+    ): List<TutorialStepEntity> = withContext(Dispatchers.IO) {
+        if (stepIds.isNotEmpty()) {
+            tutorialDao.deleteStepsByIds(stepIds)
+        }
+        val remaining = tutorialDao.getStepsForProjectSync(tutorialId)
+            .mapIndexed { idx, item -> item.copy(orderIndex = idx) }
+        if (remaining.isNotEmpty()) {
+            tutorialDao.updateSteps(remaining)
+        }
+        tutorialDao.getProjectById(tutorialId)?.let { project ->
+            tutorialDao.updateProject(project.copy(updatedAtEpochMs = System.currentTimeMillis()))
+        }
+        remaining
+    }
+
+    suspend fun updateStepOcr(
+        stepId: Long,
+        ocrText: String,
+        ocrStatus: String,
+    ) = withContext(Dispatchers.IO) {
+        tutorialDao.updateStepOcr(stepId = stepId, ocrText = ocrText, ocrStatus = ocrStatus)
+    }
+
+    suspend fun applyAutoFocusSuggestions(
+        tutorialId: Long,
+        suggestions: Map<Long, com.example.ui.tutorials.NormalizedFocusRect>,
+    ): Int = withContext(Dispatchers.IO) {
+        if (suggestions.isEmpty()) return@withContext 0
+        val currentSteps = tutorialDao.getStepsForProjectSync(tutorialId)
+        val updated = currentSteps.mapNotNull { step ->
+            val rect = suggestions[step.id] ?: return@mapNotNull null
+            step.copy(
+                focusX = rect.x,
+                focusY = rect.y,
+                focusWidth = rect.width,
+                focusHeight = rect.height,
+            )
+        }
+        if (updated.isNotEmpty()) {
+            tutorialDao.updateSteps(updated)
+            tutorialDao.getProjectById(tutorialId)?.let { project ->
+                tutorialDao.updateProject(project.copy(updatedAtEpochMs = System.currentTimeMillis()))
+            }
+        }
+        updated.size
+    }
+
+    suspend fun replaceStepWithRedactedBitmap(
+        step: TutorialStepEntity,
+        redactedBitmap: Bitmap,
+        redactedCount: Int,
+    ): TutorialStepEntity? = withContext(Dispatchers.IO) {
+        val project = tutorialDao.getProjectById(step.tutorialId) ?: return@withContext null
+        val saved = storageEngine.saveBitmapToTutorialSession(
+            bitmap = redactedBitmap,
+            sessionSlug = project.sessionFolder,
+            desiredName = "redacted_${step.id}_${System.currentTimeMillis()}.png",
+            compressFormat = Bitmap.CompressFormat.PNG,
+            quality = 100,
+            mimeType = "image/png",
+        ) ?: return@withContext null
+        val artifactId = artifactDao.insert(
+            WorkspaceArtifactEntity(
+                name = saved.displayName,
+                folderName = WorkspaceStorageEngine.FOLDER_TUTORIALS,
+                relativePath = saved.relativePath,
+                kind = ArtifactKind.PHOTO.name,
+                mimeType = saved.mimeType,
+                sizeBytes = saved.sizeBytes,
+                sourceMiniApp = "REDACTION",
+                metadataSummary = "Redacted $redactedCount sensitive item(s) from ${step.stepTitle}",
+                tags = "tutorial,redacted",
+            ),
+        )
+        val updated = step.copy(
+            artifactId = artifactId,
+            imageRelativePath = saved.relativePath,
+            ocrText = "",
+            ocrStatus = "",
+        )
+        tutorialDao.updateStep(updated)
+        tutorialDao.updateProject(project.copy(updatedAtEpochMs = System.currentTimeMillis()))
+        updated
     }
 }

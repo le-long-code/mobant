@@ -28,6 +28,10 @@ object TutorialCaptureController {
         _state.update { it.copy(intervalMs = clamped) }
     }
 
+    fun setSmartConfig(config: SmartCaptureConfig) {
+        _state.update { it.copy(smartConfig = config) }
+    }
+
     fun requestStartFromTile() {
         _pendingTileCaptureRequest.value = true
     }
@@ -53,6 +57,7 @@ object TutorialCaptureController {
                 status = LiveCaptureStatus.IDLE,
                 isContentVisible = true,
                 lastFrameSummary = summary.ifBlank { current.lastFrameSummary },
+                autoPausedReason = null,
                 errorMessage = error,
             )
         }
@@ -80,6 +85,7 @@ object TutorialCaptureController {
         tutorialTitle: String,
         consentMode: CaptureConsentMode,
         intervalMs: Long = _state.value.intervalMs,
+        smartConfig: SmartCaptureConfig = _state.value.smartConfig,
     ) {
         val clamped = intervalMs.coerceIn(100L, 60_000L)
         val intent = TutorialCaptureService.createStartIntent(
@@ -90,6 +96,7 @@ object TutorialCaptureController {
             tutorialTitle = tutorialTitle,
             consentMode = consentMode,
             intervalMs = clamped,
+            smartConfig = smartConfig,
         )
         ContextCompat.startForegroundService(context, intent)
     }
@@ -101,6 +108,16 @@ object TutorialCaptureController {
         val intent = Intent(context, TutorialCaptureService::class.java).apply {
             action = TutorialCaptureService.ACTION_UPDATE_INTERVAL
             putExtra(TutorialCaptureService.EXTRA_INTERVAL_MS, clamped)
+        }
+        context.startService(intent)
+    }
+
+    fun sendUpdateSmartConfig(context: Context, config: SmartCaptureConfig) {
+        _state.update { it.copy(smartConfig = config) }
+        if (!_state.value.isActive) return
+        val intent = Intent(context, TutorialCaptureService::class.java).apply {
+            action = TutorialCaptureService.ACTION_UPDATE_SMART_CONFIG
+            TutorialCaptureService.putSmartConfigExtras(this, config)
         }
         context.startService(intent)
     }

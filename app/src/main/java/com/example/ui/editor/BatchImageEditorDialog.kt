@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import com.example.capture.RedactionStyle
 import com.example.data.local.WorkspaceArtifactEntity
 import java.io.File
 import kotlin.math.roundToInt
@@ -88,6 +89,8 @@ fun BatchImageEditorDialog(
     var outputFolder by remember(defaultOutputFolder) { mutableStateOf(defaultOutputFolder) }
     var filenameSuffix by remember { mutableStateOf("_batch") }
     var safTreeUri by remember { mutableStateOf<Uri?>(null) }
+    var redactSensitiveText by remember { mutableStateOf(false) }
+    var redactionStyle by remember { mutableStateOf(RedactionStyle.PIXELATE) }
 
     val safFolderLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
@@ -415,6 +418,55 @@ fun BatchImageEditorDialog(
                         }
                     }
 
+                    // Offline OCR Privacy Redaction
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Redact Sensitive Text", style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        "Offline OCR blurs emails, API keys, card numbers & phones",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = redactSensitiveText,
+                                    onCheckedChange = { redactSensitiveText = it },
+                                    enabled = !isRunning,
+                                    modifier = Modifier.testTag("batch_redact_pii_switch"),
+                                )
+                            }
+                            if (redactSensitiveText) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    RedactionStyle.entries.forEach { style ->
+                                        FilterChip(
+                                            selected = redactionStyle == style,
+                                            onClick = { redactionStyle = style },
+                                            enabled = !isRunning,
+                                            label = { Text(style.label) },
+                                            modifier = Modifier.testTag("batch_redact_style_${style.name.lowercase()}"),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // Destination
                     Text("Output Destination", style = MaterialTheme.typography.titleSmall)
                     OutlinedTextField(
@@ -497,6 +549,8 @@ fun BatchImageEditorDialog(
                                     outputFolder = outputFolder,
                                     filenameSuffix = filenameSuffix,
                                     safDestinationTreeUri = safTreeUri,
+                                    redactSensitiveText = redactSensitiveText,
+                                    redactionStyle = redactionStyle,
                                 ),
                             )
                         },

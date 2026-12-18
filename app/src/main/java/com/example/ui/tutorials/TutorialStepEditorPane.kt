@@ -27,9 +27,13 @@ import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PrivacyTip
+import androidx.compose.material.icons.filled.Title
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -54,11 +58,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.capture.OcrAndRedactionEngine
+import com.example.capture.RedactionStyle
 import com.example.data.local.TutorialStepEntity
 import com.example.ui.viewmodel.MobantViewModel
 
@@ -132,6 +140,8 @@ fun TutorialStepEditorPane(
     }
 
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    var redactionStyle by remember { mutableStateOf(RedactionStyle.PIXELATE) }
     val imageFile = remember(step.imageRelativePath) {
         viewModel.tutorialRepository.storageEngine.resolveFile(step.imageRelativePath)
     }
@@ -316,6 +326,16 @@ fun TutorialStepEditorPane(
                             }
                         }
 
+                        OutlinedButton(
+                            onClick = { viewModel.computeAutoFocusForStep(step) },
+                            enabled = step.orderIndex > 0,
+                            modifier = Modifier.testTag("tutorial_auto_focus_button"),
+                        ) {
+                            Icon(Icons.Filled.CenterFocusStrong, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Auto-Focus")
+                        }
+
                         FilterChip(
                             selected = dimmedBackdropPreview,
                             onClick = { dimmedBackdropPreview = !dimmedBackdropPreview },
@@ -364,6 +384,140 @@ fun TutorialStepEditorPane(
                     .fillMaxWidth()
                     .testTag("tutorial_step_instruction_input"),
             )
+
+            // Offline OCR & Privacy Redaction Panel
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DocumentScanner,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text("Offline OCR & Privacy", style = MaterialTheme.typography.titleSmall)
+                        }
+                        if (step.ocrStatus == "DONE") {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                            ) {
+                                Text(
+                                    text = "INDEXED",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    if (step.ocrText.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = step.ocrText.take(280) + if (step.ocrText.length > 280) "…" else "",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(10.dp),
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = if (step.ocrStatus == "EMPTY") {
+                                "No readable text found on this slide."
+                            } else {
+                                "Scan text offline to make this slide searchable, suggest a headline, or blur sensitive data."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        FilledTonalButton(
+                            onClick = { viewModel.scanOcrForStep(step) },
+                            modifier = Modifier.testTag("tutorial_scan_ocr_button"),
+                        ) {
+                            Icon(Icons.Filled.DocumentScanner, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (step.ocrText.isBlank()) "Scan Text" else "Re-scan")
+                        }
+
+                        if (step.ocrText.isNotBlank()) {
+                            val suggested = remember(step.ocrText) {
+                                OcrAndRedactionEngine.suggestHeadlineFromOcr(step.ocrText)
+                            }
+                            if (!suggested.isNullOrBlank()) {
+                                OutlinedButton(
+                                    onClick = { titleDraft = suggested },
+                                    modifier = Modifier.testTag("tutorial_use_ocr_title_button"),
+                                ) {
+                                    Icon(Icons.Filled.Title, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Use as Title")
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(step.ocrText))
+                                    viewModel.emitTutorialSnackbar("Copied OCR text to clipboard")
+                                },
+                                modifier = Modifier.testTag("tutorial_copy_ocr_button"),
+                            ) {
+                                Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Copy Text")
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = { viewModel.redactSensitiveTextOnStep(step, redactionStyle) },
+                            modifier = Modifier.testTag("tutorial_redact_pii_button"),
+                        ) {
+                            Icon(Icons.Filled.PrivacyTip, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Redact PII")
+                        }
+                    }
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        RedactionStyle.entries.forEach { style ->
+                            FilterChip(
+                                selected = redactionStyle == style,
+                                onClick = { redactionStyle = style },
+                                label = { Text(style.label) },
+                                modifier = Modifier.testTag("step_redact_style_${style.name.lowercase()}"),
+                            )
+                        }
+                    }
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

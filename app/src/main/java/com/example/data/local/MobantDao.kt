@@ -92,6 +92,15 @@ interface TutorialDao {
 
     @Query("DELETE FROM tutorial_steps WHERE id = :stepId")
     suspend fun deleteStepById(stepId: Long)
+
+    @Query("DELETE FROM tutorial_steps WHERE id IN (:stepIds)")
+    suspend fun deleteStepsByIds(stepIds: List<Long>)
+
+    @Query("UPDATE tutorial_steps SET isIncluded = :isIncluded WHERE id IN (:stepIds)")
+    suspend fun updateStepsIncluded(stepIds: List<Long>, isIncluded: Boolean)
+
+    @Query("UPDATE tutorial_steps SET ocrText = :ocrText, ocrStatus = :ocrStatus WHERE id = :stepId")
+    suspend fun updateStepOcr(stepId: Long, ocrText: String, ocrStatus: String)
 }
 
 @Dao

@@ -65,6 +65,8 @@ class TutorialCaptureService : Service() {
     private var activeConsentMode: CaptureConsentMode = CaptureConsentMode.USER_CHOICE
     @Volatile
     private var currentSampleIntervalMs: Long = SAMPLE_INTERVAL_MS
+    @Volatile
+    private var smartConfig: SmartCaptureConfig = SmartCaptureConfig()
 
     private var currentWidth: Int = 0
     private var currentHeight: Int = 0
@@ -73,6 +75,10 @@ class TutorialCaptureService : Service() {
     private var latestFrameBitmap: Bitmap? = null
     private var lastFrameCopyTimeMs: Long = 0L
     private var lastAcceptedSignature: PerceptualSignature? = null
+    private var lastRawSignature: PerceptualSignature? = null
+    private var lastAcceptedEpochMs: Long = 0L
+    private var hasCapturedAnyInSession: Boolean = false
+    private val recentSignatures = RollingSignatureWindow(PerceptualFrameHasher.DEFAULT_REVISIT_WINDOW)
 
     private val immediateSnapPending = AtomicBoolean(false)
     private val isCleanedUp = AtomicBoolean(false)
@@ -92,6 +98,7 @@ class TutorialCaptureService : Service() {
             ACTION_SNAP_NOW -> handleSnapNow()
             ACTION_TOGGLE_PAUSE -> handleTogglePause()
             ACTION_UPDATE_INTERVAL -> handleUpdateInterval(intent)
+            ACTION_UPDATE_SMART_CONFIG -> handleUpdateSmartConfig(intent)
             ACTION_STOP_CAPTURE -> cleanupAndStop(fromSystemCallback = false)
         }
         return START_NOT_STICKY
@@ -109,6 +116,7 @@ class TutorialCaptureService : Service() {
             ?: CaptureConsentMode.USER_CHOICE
         currentSampleIntervalMs = intent.getLongExtra(EXTRA_INTERVAL_MS, SAMPLE_INTERVAL_MS)
             .coerceIn(MIN_SAMPLE_INTERVAL_MS, MAX_SAMPLE_INTERVAL_MS)
+        smartConfig = readSmartConfigExtras(intent)
 
         // Android 14+ requires startForeground() with FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         // BEFORE calling MediaProjectionManager.getMediaProjection().
@@ -143,6 +151,10 @@ class TutorialCaptureService : Service() {
         currentHeight = initHeight
         currentDensityDpi = densityDpi
         lastAcceptedSignature = null
+        lastRawSignature = null
+        lastAcceptedEpochMs = System.currentTimeMillis()
+        hasCapturedAnyInSession = false
+        recentSignatures.clear()
 
         val callback = object : MediaProjection.Callback() {
             override fun onStop() {
@@ -189,13 +201,18 @@ class TutorialCaptureService : Service() {
                 tutorialTitle = activeTutorialTitle,
                 consentMode = activeConsentMode,
                 intervalMs = currentSampleIntervalMs,
+                smartConfig = smartConfig,
                 capturedCount = 0,
                 skippedDuplicateCount = 0,
+                skippedRevisitCount = 0,
+                skippedBlankCount = 0,
+                skippedUnstableCount = 0,
                 captureWidth = initWidth,
                 captureHeight = initHeight,
                 isContentVisible = true,
-                lastFrameSummary = "Capturing every $intervalText with duplicate-frame skip",
+                lastFrameSummary = "Capturing every $intervalText with smart duplicate filtering",
                 lastSampleEpochMs = System.currentTimeMillis(),
+                autoPausedReason = null,
             )
         }
         serviceScope.launch {
@@ -307,6 +324,17 @@ class TutorialCaptureService : Service() {
         }
     }
 
+    private fun handleUpdateSmartConfig(intent: Intent) {
+        val updated = readSmartConfigExtras(intent)
+        smartConfig = updated
+        TutorialCaptureController.updateState(applicationContext) { state ->
+            state.copy(
+                smartConfig = updated,
+                lastFrameSummary = "Smart filters updated",
+            )
+        }
+    }
+
     private fun handleSnapNow() {
         if (!TutorialCaptureController.state.value.isActive) return
         serviceScope.launch {
@@ -325,9 +353,13 @@ class TutorialCaptureService : Service() {
         } else {
             LiveCaptureStatus.CAPTURING
         }
+        if (nextStatus == LiveCaptureStatus.CAPTURING) {
+            lastAcceptedEpochMs = System.currentTimeMillis()
+        }
         TutorialCaptureController.updateState(applicationContext) { state ->
             state.copy(
                 status = nextStatus,
+                autoPausedReason = if (nextStatus == LiveCaptureStatus.CAPTURING) null else state.autoPausedReason,
                 lastFrameSummary = if (nextStatus == LiveCaptureStatus.PAUSED) {
                     "Capture paused"
                 } else {
@@ -346,6 +378,23 @@ class TutorialCaptureService : Service() {
         updateNotification()
     }
 
+    private fun autoPauseWithReason(reason: String) {
+        TutorialCaptureController.updateState(applicationContext) { state ->
+            state.copy(
+                status = LiveCaptureStatus.PAUSED,
+                autoPausedReason = reason,
+                lastFrameSummary = reason,
+                lastSampleEpochMs = System.currentTimeMillis(),
+            )
+        }
+        serviceScope.launch {
+            if (activeTutorialId > 0L) {
+                tutorialRepository.setProjectStatus(activeTutorialId, "PAUSED")
+            }
+        }
+        updateNotification()
+    }
+
     private suspend fun captureLatestFrame(forceCapture: Boolean, triggerLabel: String): Boolean {
         return processMutex.withLock {
             if (isCleanedUp.get() || activeTutorialId <= 0L) return@withLock false
@@ -357,19 +406,83 @@ class TutorialCaptureService : Service() {
             }
 
             try {
-                val signature = PerceptualFrameHasher.computeSignature(snapshotCopy)
-                val comparison = PerceptualFrameHasher.compare(lastAcceptedSignature, signature)
+                val cfg = smartConfig
+                val nowMs = System.currentTimeMillis()
+                val signature = PerceptualFrameHasher.computeSignature(
+                    bitmap = snapshotCopy,
+                    ignoreSystemBars = cfg.ignoreSystemBars,
+                )
+                val previousRaw = lastRawSignature
+                lastRawSignature = signature
 
-                if (!forceCapture && !comparison.hasChanged) {
-                    TutorialCaptureController.updateState(applicationContext) { state ->
-                        state.copy(
-                            skippedDuplicateCount = state.skippedDuplicateCount + 1,
-                            lastFrameSummary = "Skipped duplicate frame ($triggerLabel, Δhash=${comparison.hammingDistance})",
-                            lastSampleEpochMs = System.currentTimeMillis(),
-                        )
+                if (!forceCapture) {
+                    // 1. Blank / solid loading frame check
+                    if (cfg.skipBlankFrames && PerceptualFrameHasher.isBlankOrSolidFrame(signature)) {
+                        TutorialCaptureController.updateState(applicationContext) { state ->
+                            state.copy(
+                                skippedBlankCount = state.skippedBlankCount + 1,
+                                lastFrameSummary = "Skipped blank/loading frame ($triggerLabel)",
+                                lastSampleEpochMs = nowMs,
+                            )
+                        }
+                        checkIdleAutoPause(cfg, nowMs)
+                        updateNotification()
+                        return@withLock true
                     }
-                    updateNotification()
-                    return@withLock true
+
+                    // 2. Immediate duplicate vs previous accepted frame
+                    val comparison = PerceptualFrameHasher.compare(lastAcceptedSignature, signature)
+                    if (!comparison.hasChanged) {
+                        TutorialCaptureController.updateState(applicationContext) { state ->
+                            state.copy(
+                                skippedDuplicateCount = state.skippedDuplicateCount + 1,
+                                lastFrameSummary = "Skipped duplicate frame ($triggerLabel, Δhash=${comparison.hammingDistance})",
+                                lastSampleEpochMs = nowMs,
+                            )
+                        }
+                        checkIdleAutoPause(cfg, nowMs)
+                        updateNotification()
+                        return@withLock true
+                    }
+
+                    // 3. Rolling A -> B -> A revisit detection
+                    if (cfg.detectRevisits) {
+                        val revisit = recentSignatures.findMatch(signature)
+                        if (revisit != null) {
+                            TutorialCaptureController.updateState(applicationContext) { state ->
+                                state.copy(
+                                    skippedRevisitCount = state.skippedRevisitCount + 1,
+                                    lastFrameSummary = "Skipped revisited screen (Δhash=${revisit.comparison.hammingDistance})",
+                                    lastSampleEpochMs = nowMs,
+                                )
+                            }
+                            checkIdleAutoPause(cfg, nowMs)
+                            updateNotification()
+                            return@withLock true
+                        }
+                    }
+
+                    // 4. Settle filter: after the first frame, wait for a stable consecutive sample
+                    if (cfg.requireSettleFrame && hasCapturedAnyInSession &&
+                        !PerceptualFrameHasher.isStableTransition(previousRaw, signature)
+                    ) {
+                        TutorialCaptureController.updateState(applicationContext) { state ->
+                            state.copy(
+                                skippedUnstableCount = state.skippedUnstableCount + 1,
+                                lastFrameSummary = "Waiting for screen to settle ($triggerLabel)",
+                                lastSampleEpochMs = nowMs,
+                            )
+                        }
+                        checkIdleAutoPause(cfg, nowMs)
+                        updateNotification()
+                        return@withLock true
+                    }
+                }
+
+                val autoRegion = if (cfg.autoSpotlightDiff && lastAcceptedSignature != null) {
+                    PerceptualFrameHasher.computeChangedRegion(lastAcceptedSignature, signature)
+                } else {
+                    null
                 }
 
                 val note = if (forceCapture) {
@@ -381,19 +494,33 @@ class TutorialCaptureService : Service() {
                     tutorialId = activeTutorialId,
                     bitmap = snapshotCopy,
                     captureNote = note,
+                    focusX = autoRegion?.x,
+                    focusY = autoRegion?.y,
+                    focusWidth = autoRegion?.width,
+                    focusHeight = autoRegion?.height,
                 )
 
                 if (savedStep != null) {
                     lastAcceptedSignature = signature
+                    recentSignatures.record(signature)
+                    lastAcceptedEpochMs = nowMs
+                    hasCapturedAnyInSession = true
+                    var newCapturedCount = 0
                     TutorialCaptureController.updateState(applicationContext) { state ->
+                        newCapturedCount = state.capturedCount + 1
+                        val focusTag = if (autoRegion != null) " • spotlight" else ""
                         state.copy(
-                            capturedCount = state.capturedCount + 1,
+                            capturedCount = newCapturedCount,
                             lastCapturedStepId = savedStep.id,
-                            lastFrameSummary = "Saved ${savedStep.stepTitle} ($triggerLabel)",
-                            lastSampleEpochMs = System.currentTimeMillis(),
+                            lastFrameSummary = "Saved ${savedStep.stepTitle} ($triggerLabel$focusTag)",
+                            lastSampleEpochMs = nowMs,
                         )
                     }
-                    updateNotification()
+                    if (!forceCapture && cfg.maxSessionSteps > 0 && newCapturedCount >= cfg.maxSessionSteps) {
+                        autoPauseWithReason("Auto-paused at ${cfg.maxSessionSteps}-step session cap")
+                    } else {
+                        updateNotification()
+                    }
                     return@withLock true
                 }
                 false
@@ -402,6 +529,14 @@ class TutorialCaptureService : Service() {
                     snapshotCopy.recycle()
                 }
             }
+        }
+    }
+
+    private fun checkIdleAutoPause(cfg: SmartCaptureConfig, nowMs: Long) {
+        if (cfg.idleAutoPauseMs <= 0L) return
+        if (nowMs - lastAcceptedEpochMs >= cfg.idleAutoPauseMs) {
+            val mins = (cfg.idleAutoPauseMs / 60_000L).coerceAtLeast(1L)
+            autoPauseWithReason("Auto-paused after ${mins}m with no new screens")
         }
     }
 
@@ -477,6 +612,8 @@ class TutorialCaptureService : Service() {
             latestFrameBitmap = null
         }
         lastAcceptedSignature = null
+        lastRawSignature = null
+        recentSignatures.clear()
 
         val tutorialIdToReset = activeTutorialId
         if (tutorialIdToReset > 0L) {
@@ -513,7 +650,11 @@ class TutorialCaptureService : Service() {
         val current = TutorialCaptureController.state.value
         notificationManager.notify(
             NOTIFICATION_ID,
-            buildNotification(current.status, current.capturedCount, current.skippedDuplicateCount),
+            buildNotification(
+                status = current.status,
+                capturedCount = current.capturedCount,
+                skippedCount = current.totalSkippedCount,
+            ),
         )
     }
 
@@ -558,7 +699,8 @@ class TutorialCaptureService : Service() {
         } else {
             "Capturing: $activeTutorialTitle"
         }
-        val contentText = "$capturedCount step(s) saved • $skippedCount duplicate(s) skipped"
+        val contentText = TutorialCaptureController.state.value.autoPausedReason
+            ?: "$capturedCount step(s) saved • $skippedCount skipped"
         val pauseResumeLabel = if (status == LiveCaptureStatus.PAUSED) {
             getString(R.string.capture_action_resume)
         } else {
@@ -607,6 +749,7 @@ class TutorialCaptureService : Service() {
         const val ACTION_SNAP_NOW = "com.example.capture.ACTION_SNAP_NOW"
         const val ACTION_TOGGLE_PAUSE = "com.example.capture.ACTION_TOGGLE_PAUSE"
         const val ACTION_UPDATE_INTERVAL = "com.example.capture.ACTION_UPDATE_INTERVAL"
+        const val ACTION_UPDATE_SMART_CONFIG = "com.example.capture.ACTION_UPDATE_SMART_CONFIG"
         const val ACTION_STOP_CAPTURE = "com.example.capture.ACTION_STOP_CAPTURE"
         const val ACTION_OPEN_TUTORIALS_FROM_NOTIFICATION = "com.example.capture.OPEN_TUTORIALS"
 
@@ -617,6 +760,13 @@ class TutorialCaptureService : Service() {
         const val EXTRA_CONSENT_MODE = "extra_consent_mode"
         const val EXTRA_INTERVAL_MS = "extra_interval_ms"
         const val EXTRA_OPEN_TUTORIALS = "extra_open_tutorials"
+        const val EXTRA_IGNORE_SYSTEM_BARS = "extra_ignore_system_bars"
+        const val EXTRA_DETECT_REVISITS = "extra_detect_revisits"
+        const val EXTRA_REQUIRE_SETTLE = "extra_require_settle"
+        const val EXTRA_SKIP_BLANK = "extra_skip_blank"
+        const val EXTRA_AUTO_SPOTLIGHT = "extra_auto_spotlight"
+        const val EXTRA_MAX_SESSION_STEPS = "extra_max_session_steps"
+        const val EXTRA_IDLE_AUTO_PAUSE_MS = "extra_idle_auto_pause_ms"
 
         const val SAMPLE_INTERVAL_MS = 10_000L
         const val MIN_SAMPLE_INTERVAL_MS = 100L
@@ -629,6 +779,26 @@ class TutorialCaptureService : Service() {
         private const val REQ_PAUSE_RESUME = 102
         private const val REQ_STOP = 103
 
+        fun putSmartConfigExtras(intent: Intent, config: SmartCaptureConfig) {
+            intent.putExtra(EXTRA_IGNORE_SYSTEM_BARS, config.ignoreSystemBars)
+            intent.putExtra(EXTRA_DETECT_REVISITS, config.detectRevisits)
+            intent.putExtra(EXTRA_REQUIRE_SETTLE, config.requireSettleFrame)
+            intent.putExtra(EXTRA_SKIP_BLANK, config.skipBlankFrames)
+            intent.putExtra(EXTRA_AUTO_SPOTLIGHT, config.autoSpotlightDiff)
+            intent.putExtra(EXTRA_MAX_SESSION_STEPS, config.maxSessionSteps)
+            intent.putExtra(EXTRA_IDLE_AUTO_PAUSE_MS, config.idleAutoPauseMs)
+        }
+
+        fun readSmartConfigExtras(intent: Intent): SmartCaptureConfig = SmartCaptureConfig(
+            ignoreSystemBars = intent.getBooleanExtra(EXTRA_IGNORE_SYSTEM_BARS, true),
+            detectRevisits = intent.getBooleanExtra(EXTRA_DETECT_REVISITS, true),
+            requireSettleFrame = intent.getBooleanExtra(EXTRA_REQUIRE_SETTLE, true),
+            skipBlankFrames = intent.getBooleanExtra(EXTRA_SKIP_BLANK, true),
+            autoSpotlightDiff = intent.getBooleanExtra(EXTRA_AUTO_SPOTLIGHT, false),
+            maxSessionSteps = intent.getIntExtra(EXTRA_MAX_SESSION_STEPS, SmartCaptureConfig.DEFAULT_MAX_SESSION_STEPS),
+            idleAutoPauseMs = intent.getLongExtra(EXTRA_IDLE_AUTO_PAUSE_MS, SmartCaptureConfig.DEFAULT_IDLE_AUTO_PAUSE_MS),
+        )
+
         fun createStartIntent(
             context: Context,
             resultCode: Int,
@@ -637,6 +807,7 @@ class TutorialCaptureService : Service() {
             tutorialTitle: String,
             consentMode: CaptureConsentMode,
             intervalMs: Long = SAMPLE_INTERVAL_MS,
+            smartConfig: SmartCaptureConfig = SmartCaptureConfig(),
         ): Intent {
             return Intent(context, TutorialCaptureService::class.java).apply {
                 action = ACTION_START_CAPTURE
@@ -646,6 +817,7 @@ class TutorialCaptureService : Service() {
                 putExtra(EXTRA_TUTORIAL_TITLE, tutorialTitle)
                 putExtra(EXTRA_CONSENT_MODE, consentMode.name)
                 putExtra(EXTRA_INTERVAL_MS, intervalMs.coerceIn(MIN_SAMPLE_INTERVAL_MS, MAX_SAMPLE_INTERVAL_MS))
+                putSmartConfigExtras(this, smartConfig)
             }
         }
     }

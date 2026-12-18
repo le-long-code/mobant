@@ -41,16 +41,19 @@ import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.FolderCopy
 import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Title
 import androidx.compose.material.icons.filled.Videocam
@@ -64,6 +67,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -120,6 +124,7 @@ fun TutorialsMiniAppScreen(
     var showTitleCardComposer by remember { mutableStateOf(false) }
     var pendingVideoExtractor by remember { mutableStateOf<Pair<Uri, String>?>(null) }
     var showExportOptionsDialog by remember { mutableStateOf(false) }
+    var showTriageDialog by remember { mutableStateOf(false) }
     var compactShowingDetail by remember { mutableStateOf(false) }
 
     val videoArtifacts = remember(uiState.artifacts) {
@@ -243,6 +248,7 @@ fun TutorialsMiniAppScreen(
             onTogglePause = viewModel::togglePauseLiveCapture,
             onStopCapture = viewModel::stopLiveCapture,
             onPinQuickTile = { viewModel.requestAddQuickSettingsTile(context) },
+            onSmartConfigChange = viewModel::setSmartCaptureConfig,
             modifier = modifier,
         )
     } else {
@@ -280,6 +286,15 @@ fun TutorialsMiniAppScreen(
                         onOpenWorkspacePicker = { showWorkspacePicker = true },
                         onPlaySlideshow = viewModel::openSlideshow,
                         onOpenExportOptions = { showExportOptionsDialog = true },
+                        onOpenTriage = {
+                            showTriageDialog = true
+                            viewModel.runTutorialTriage(selectedProject.id)
+                        },
+                        searchQuery = tutorialState.stepSearchQuery,
+                        onSearchQueryChange = viewModel::setTutorialSearchQuery,
+                        undoExcludedCount = tutorialState.lastExcludedStepIdsForUndo.size,
+                        onUndoBulkExclude = { viewModel.undoLastBulkExclude(selectedProject.id) },
+                        isIndexingOcr = tutorialState.isIndexingOcr,
                         onStartLiveCapture = triggerLiveCaptureFlow,
                         onPinQuickTile = { viewModel.requestAddQuickSettingsTile(context) },
                         onStepSelected = { step ->
@@ -343,6 +358,15 @@ fun TutorialsMiniAppScreen(
                             onOpenWorkspacePicker = { showWorkspacePicker = true },
                             onPlaySlideshow = viewModel::openSlideshow,
                             onOpenExportOptions = { showExportOptionsDialog = true },
+                            onOpenTriage = {
+                                showTriageDialog = true
+                                viewModel.runTutorialTriage(selectedProject.id)
+                            },
+                            searchQuery = tutorialState.stepSearchQuery,
+                            onSearchQueryChange = viewModel::setTutorialSearchQuery,
+                            undoExcludedCount = tutorialState.lastExcludedStepIdsForUndo.size,
+                            onUndoBulkExclude = { viewModel.undoLastBulkExclude(selectedProject.id) },
+                            isIndexingOcr = tutorialState.isIndexingOcr,
                             onStartLiveCapture = triggerLiveCaptureFlow,
                             onPinQuickTile = { viewModel.requestAddQuickSettingsTile(context) },
                             onStepSelected = { step ->
@@ -548,6 +572,29 @@ fun TutorialsMiniAppScreen(
             onDismiss = viewModel::clearExportResult,
         )
     }
+
+    if (showTriageDialog && selectedProject != null) {
+        TutorialTriageDialog(
+            projectTitle = selectedProject.title,
+            steps = steps,
+            report = tutorialState.triageReport,
+            isRunningTriage = tutorialState.isRunningTriage,
+            triageProgressText = tutorialState.triageProgressText,
+            isIndexingOcr = tutorialState.isIndexingOcr,
+            ocrProgressText = tutorialState.ocrProgressText,
+            resolveFile = viewModel.tutorialRepository.storageEngine::resolveFile,
+            onRunTriage = { viewModel.runTutorialTriage(selectedProject.id) },
+            onIndexOcr = { viewModel.indexOcrForProject(selectedProject.id) },
+            onExcludeSelected = { ids -> viewModel.excludeTutorialSteps(selectedProject.id, ids) },
+            onRestoreAllExcluded = { viewModel.restoreAllExcludedSteps(selectedProject.id) },
+            onPurgeExcluded = { viewModel.purgeExcludedSteps(selectedProject.id) },
+            onApplyAutoFocus = { map -> viewModel.applyAutoFocusFromTriage(selectedProject.id, map) },
+            onDismiss = {
+                showTriageDialog = false
+                viewModel.clearTutorialTriageReport()
+            },
+        )
+    }
 }
 
 @Composable
@@ -562,6 +609,7 @@ private fun TutorialsEmptyZeroState(
     onTogglePause: () -> Unit,
     onStopCapture: () -> Unit,
     onPinQuickTile: () -> Unit,
+    onSmartConfigChange: (com.example.capture.SmartCaptureConfig) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -627,6 +675,7 @@ private fun TutorialsEmptyZeroState(
             onTogglePause = onTogglePause,
             onStopCapture = onStopCapture,
             onPinQuickTile = onPinQuickTile,
+            onSmartConfigChange = onSmartConfigChange,
             modifier = Modifier.fillMaxWidth(0.92f),
         )
     }
@@ -654,6 +703,12 @@ private fun TutorialProjectAndFilmstripPane(
     onOpenWorkspacePicker: () -> Unit,
     onPlaySlideshow: () -> Unit,
     onOpenExportOptions: () -> Unit,
+    onOpenTriage: () -> Unit,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    undoExcludedCount: Int,
+    onUndoBulkExclude: () -> Unit,
+    isIndexingOcr: Boolean,
     onStartLiveCapture: () -> Unit,
     onPinQuickTile: () -> Unit,
     onStepSelected: (TutorialStepEntity) -> Unit,
@@ -671,8 +726,21 @@ private fun TutorialProjectAndFilmstripPane(
         actionsExpanded = !liveCapture.isActive
     }
 
-    val displayedSteps = remember(steps, newestFirst) {
-        if (newestFirst) steps.asReversed() else steps
+    val filteredSteps = remember(steps, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) {
+            steps
+        } else {
+            steps.filter { step ->
+                step.stepTitle.lowercase().contains(q) ||
+                    step.actionInstruction.lowercase().contains(q) ||
+                    step.ocrText.lowercase().contains(q)
+            }
+        }
+    }
+
+    val displayedSteps = remember(filteredSteps, newestFirst) {
+        if (newestFirst) filteredSteps.asReversed() else filteredSteps
     }
     val latestStepId = remember(steps, liveCapture.lastCapturedStepId) {
         liveCapture.lastCapturedStepId ?: steps.lastOrNull()?.id
@@ -916,14 +984,73 @@ private fun TutorialProjectAndFilmstripPane(
             }
         }
 
-        // Filmstrip Order & Jump-to-Latest Toolbar
+        // Search OCR + titles + instructions & undo banner
+        if (steps.isNotEmpty()) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchQueryChange,
+                placeholder = { Text("Search slide titles, notes, or OCR text…") },
+                singleLine = true,
+                leadingIcon = {
+                    Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(
+                            onClick = { onSearchQueryChange("") },
+                            modifier = Modifier.testTag("tutorial_search_clear_button"),
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = "Clear search", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("tutorial_search_input"),
+            )
+        }
+
+        if (undoExcludedCount > 0) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "$undoExcludedCount slide(s) excluded from slideshow",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                    TextButton(
+                        onClick = onUndoBulkExclude,
+                        modifier = Modifier.testTag("tutorial_undo_exclude_button"),
+                    ) {
+                        Text("Undo")
+                    }
+                }
+            }
+        }
+
+        // Filmstrip Order, Triage & Jump-to-Latest Toolbar
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Slides (${steps.size})",
+                text = if (searchQuery.isBlank()) {
+                    "Slides (${steps.size})"
+                } else {
+                    "Matches (${displayedSteps.size}/${steps.size})"
+                },
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -931,7 +1058,21 @@ private fun TutorialProjectAndFilmstripPane(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (isAwayFromLatest && displayedSteps.isNotEmpty()) {
+                FilterChip(
+                    selected = false,
+                    onClick = onOpenTriage,
+                    enabled = steps.isNotEmpty(),
+                    label = { Text(if (isIndexingOcr) "OCR…" else "Triage") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.FilterAlt,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                    modifier = Modifier.testTag("tutorial_open_triage_chip"),
+                )
+                if (isAwayFromLatest && displayedSteps.isNotEmpty() && searchQuery.isBlank()) {
                     TextButton(
                         onClick = {
                             coroutineScope.launch {
@@ -941,13 +1082,13 @@ private fun TutorialProjectAndFilmstripPane(
                         },
                         modifier = Modifier.testTag("tutorial_jump_latest_button"),
                     ) {
-                        Text("Jump to #${steps.size}")
+                        Text("Jump #${steps.size}")
                     }
                 }
                 FilterChip(
                     selected = newestFirst,
                     onClick = { newestFirst = !newestFirst },
-                    label = { Text(if (newestFirst) "Newest first" else "Step order") },
+                    label = { Text(if (newestFirst) "Newest" else "Order") },
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Filled.SwapVert,
@@ -1016,6 +1157,7 @@ private fun TutorialProjectAndFilmstripPane(
             onTogglePause = viewModel::togglePauseLiveCapture,
             onStopCapture = viewModel::stopLiveCapture,
             onPinQuickTile = onPinQuickTile,
+            onSmartConfigChange = viewModel::setSmartCaptureConfig,
             compactDocked = true,
         )
     }
@@ -1111,6 +1253,19 @@ private fun TutorialStepFilmstripRow(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                    if (step.ocrStatus == "DONE" && step.ocrText.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                        ) {
+                            Text(
+                                text = "OCR",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                            )
+                        }
                     }
                 }
                 Text(

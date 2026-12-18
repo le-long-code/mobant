@@ -9,6 +9,8 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
+import com.example.capture.OcrAndRedactionEngine
+import com.example.capture.RedactionStyle
 import com.example.core.miniapp.ArtifactKind
 import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.repository.MobantRepository
@@ -41,6 +43,8 @@ data class BatchEditConfig(
     val outputFolder: String = WorkspaceStorageEngine.FOLDER_CAPTURES,
     val filenameSuffix: String = "_batch",
     val safDestinationTreeUri: Uri? = null,
+    val redactSensitiveText: Boolean = false,
+    val redactionStyle: RedactionStyle = RedactionStyle.PIXELATE,
 )
 
 data class BatchEditProgress(
@@ -54,6 +58,7 @@ data class BatchEditResult(
     val failedCount: Int,
     val destinationLabel: String,
     val createdArtifacts: List<WorkspaceArtifactEntity>,
+    val redactedItemCount: Int = 0,
 )
 
 object ImageBatchProcessor {
@@ -69,6 +74,7 @@ object ImageBatchProcessor {
         val total = artifacts.size
         var succeeded = 0
         var failed = 0
+        var totalRedacted = 0
         val created = mutableListOf<WorkspaceArtifactEntity>()
 
         val safParentDoc = config.safDestinationTreeUri?.let { treeUri ->
@@ -109,13 +115,28 @@ object ImageBatchProcessor {
                     )
                 }
 
+                val redactedResult = if (config.redactSensitiveText) {
+                    val res = OcrAndRedactionEngine.detectAndRedact(
+                        source = rendered,
+                        style = config.redactionStyle,
+                    )
+                    if (res.bitmap !== rendered && rendered !== fullRes && !rendered.isRecycled) {
+                        rendered.recycle()
+                    }
+                    res
+                } else {
+                    null
+                }
+                val afterRedaction = redactedResult?.bitmap ?: rendered
+                val imageRedactionCount = redactedResult?.redactedRegions?.size ?: 0
+
                 val watermarked = if (config.watermarkEnabled && config.watermarkText.isNotBlank()) {
-                    val mutable = rendered.copy(Bitmap.Config.ARGB_8888, true)
+                    val mutable = afterRedaction.copy(Bitmap.Config.ARGB_8888, true)
                     drawWatermark(mutable, config)
-                    if (rendered !== fullRes && !rendered.isRecycled) rendered.recycle()
+                    if (afterRedaction !== fullRes && !afterRedaction.isRecycled) afterRedaction.recycle()
                     mutable
                 } else {
-                    rendered
+                    afterRedaction
                 }
 
                 val bytes = ImageProcessingEngine.encodeBitmap(
@@ -135,7 +156,7 @@ object ImageBatchProcessor {
                     .ifEmpty { "image" }
                 val outName = "${baseName}${cleanSuffix}.${config.exportFormat.extension}"
 
-                if (safParentDoc != null) {
+                val createdArt = if (safParentDoc != null) {
                     val createdDoc = safParentDoc.createFile(config.exportFormat.mimeType, outName)
                         ?: error("Could not create $outName in tablet folder")
                     val out = context.contentResolver.openOutputStream(createdDoc.uri)
@@ -153,14 +174,16 @@ object ImageBatchProcessor {
                         folderName = config.outputFolder,
                         kind = ArtifactKind.PHOTO,
                         mimeType = config.exportFormat.mimeType,
-                        summary = buildSummary(artifact.name, config),
-                        tags = buildTags(config),
+                        summary = buildSummary(artifact.name, config, imageRedactionCount),
+                        tags = buildTags(config, imageRedactionCount),
                     )
                 }
+                Pair(createdArt, imageRedactionCount)
             }
 
-            outcome.onSuccess { art ->
+            outcome.onSuccess { (art, redactedCount) ->
                 succeeded++
+                totalRedacted += redactedCount
                 if (art != null) created.add(art)
             }.onFailure {
                 failed++
@@ -173,6 +196,7 @@ object ImageBatchProcessor {
             failedCount = failed,
             destinationLabel = destLabel,
             createdArtifacts = created,
+            redactedItemCount = totalRedacted,
         )
     }
 
@@ -222,17 +246,19 @@ object ImageBatchProcessor {
         canvas.drawText(text, left + padH, top + padV - fm.ascent, textPaint)
     }
 
-    private fun buildSummary(sourceName: String, config: BatchEditConfig): String = buildString {
+    private fun buildSummary(sourceName: String, config: BatchEditConfig, redactedCount: Int): String = buildString {
         append("Batch processed from $sourceName")
         if (config.resizePreset != ExportResizePreset.ORIGINAL) append(" • ${config.resizePreset.label}")
         append(" • ${config.exportFormat.label}")
         if (config.watermarkEnabled && config.watermarkText.isNotBlank()) append(" • Watermarked")
+        if (redactedCount > 0) append(" • Redacted ($redactedCount)")
     }
 
-    private fun buildTags(config: BatchEditConfig): String = buildList {
+    private fun buildTags(config: BatchEditConfig, redactedCount: Int): String = buildList {
         add("batch_edited")
         add(config.exportFormat.extension)
         if (config.watermarkEnabled && config.watermarkText.isNotBlank()) add("watermarked")
         if (config.applyCurrentRecipe) add("recipe_applied")
+        if (redactedCount > 0) add("redacted")
     }.joinToString(",")
 }

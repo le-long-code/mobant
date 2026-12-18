@@ -19,24 +19,47 @@ enum class CaptureConsentMode(val label: String, val description: String) {
     ),
 }
 
+data class SmartCaptureConfig(
+    val ignoreSystemBars: Boolean = true,
+    val detectRevisits: Boolean = true,
+    val requireSettleFrame: Boolean = true,
+    val skipBlankFrames: Boolean = true,
+    val autoSpotlightDiff: Boolean = false,
+    val maxSessionSteps: Int = DEFAULT_MAX_SESSION_STEPS,
+    val idleAutoPauseMs: Long = DEFAULT_IDLE_AUTO_PAUSE_MS,
+) {
+    companion object {
+        const val DEFAULT_MAX_SESSION_STEPS = 100
+        const val DEFAULT_IDLE_AUTO_PAUSE_MS = 180_000L // 3 minutes
+    }
+}
+
 data class LiveCaptureState(
     val status: LiveCaptureStatus = LiveCaptureStatus.IDLE,
     val tutorialId: Long? = null,
     val tutorialTitle: String = "",
     val consentMode: CaptureConsentMode = CaptureConsentMode.USER_CHOICE,
     val intervalMs: Long = 10_000L,
+    val smartConfig: SmartCaptureConfig = SmartCaptureConfig(),
     val capturedCount: Int = 0,
     val skippedDuplicateCount: Int = 0,
+    val skippedRevisitCount: Int = 0,
+    val skippedBlankCount: Int = 0,
+    val skippedUnstableCount: Int = 0,
     val captureWidth: Int = 0,
     val captureHeight: Int = 0,
     val isContentVisible: Boolean = true,
     val lastCapturedStepId: Long? = null,
     val lastFrameSummary: String = "",
     val lastSampleEpochMs: Long = 0L,
+    val autoPausedReason: String? = null,
     val errorMessage: String? = null,
 ) {
     val isActive: Boolean
         get() = status == LiveCaptureStatus.CAPTURING || status == LiveCaptureStatus.PAUSED
+
+    val totalSkippedCount: Int
+        get() = skippedDuplicateCount + skippedRevisitCount + skippedBlankCount + skippedUnstableCount
 
     val intervalLabel: String
         get() = formatCaptureInterval(intervalMs)
@@ -50,4 +73,3 @@ fun formatCaptureInterval(intervalMs: Long): String {
         "${clamped / 1_000L}s"
     }
 }
-

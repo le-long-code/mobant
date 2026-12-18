@@ -1,6 +1,7 @@
 package com.example.ui.viewmodel
 
 import com.example.capture.LiveCaptureState
+import com.example.capture.TutorialTriageReport
 import com.example.data.export.TutorialExportResult
 import com.example.data.export.TutorialPdfExportOptions
 import com.example.data.local.TutorialProjectEntity
@@ -18,4 +19,12 @@ data class TutorialUiState(
     val isExporting: Boolean = false,
     val exportOptions: TutorialPdfExportOptions = TutorialPdfExportOptions(),
     val exportResult: TutorialExportResult? = null,
+    val stepSearchQuery: String = "",
+    val isRunningTriage: Boolean = false,
+    val triageProgressText: String = "",
+    val triageReport: TutorialTriageReport? = null,
+    val isIndexingOcr: Boolean = false,
+    val ocrProgressText: String = "",
+    val lastExcludedStepIdsForUndo: List<Long> = emptyList(),
+    val isRedactingStep: Boolean = false,
 )

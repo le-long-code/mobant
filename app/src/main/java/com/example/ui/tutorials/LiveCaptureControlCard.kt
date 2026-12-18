@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -64,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import com.example.capture.CaptureConsentMode
 import com.example.capture.LiveCaptureState
 import com.example.capture.LiveCaptureStatus
+import com.example.capture.SmartCaptureConfig
 import com.example.capture.formatCaptureInterval
 import com.example.data.local.TutorialProjectEntity
 import kotlin.math.exp
@@ -93,6 +95,7 @@ fun LiveCaptureControlCard(
     onTogglePause: () -> Unit,
     onStopCapture: () -> Unit,
     onPinQuickTile: () -> Unit,
+    onSmartConfigChange: (SmartCaptureConfig) -> Unit = {},
     compactDocked: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -100,7 +103,9 @@ fun LiveCaptureControlCard(
     val isPaused = liveCapture.status == LiveCaptureStatus.PAUSED
     val activeIntervalMs = if (isActive) liveCapture.intervalMs else intervalMs
     val intervalLabel = formatCaptureInterval(activeIntervalMs)
+    val smartConfig = liveCapture.smartConfig
     var showTimerPicker by remember { mutableStateOf(false) }
+    var showSmartFilters by remember { mutableStateOf(false) }
 
     val borderColor by animateColorAsState(
         targetValue = when (liveCapture.status) {
@@ -171,7 +176,10 @@ fun LiveCaptureControlCard(
                 ) {
                     FilterChip(
                         selected = showTimerPicker,
-                        onClick = { showTimerPicker = !showTimerPicker },
+                        onClick = {
+                            showTimerPicker = !showTimerPicker
+                            if (showTimerPicker) showSmartFilters = false
+                        },
                         label = { Text(intervalLabel) },
                         leadingIcon = {
                             Icon(
@@ -188,6 +196,23 @@ fun LiveCaptureControlCard(
                             )
                         },
                         modifier = Modifier.testTag("capture_timer_toggle_chip"),
+                    )
+
+                    FilterChip(
+                        selected = showSmartFilters,
+                        onClick = {
+                            showSmartFilters = !showSmartFilters
+                            if (showSmartFilters) showTimerPicker = false
+                        },
+                        label = { Text("Smart") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Tune,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                        modifier = Modifier.testTag("capture_smart_filters_toggle_chip"),
                     )
 
                     if (!compactDocked) {
@@ -227,6 +252,20 @@ fun LiveCaptureControlCard(
                     CaptureIntervalPicker(
                         intervalMs = activeIntervalMs,
                         onIntervalChange = onIntervalChange,
+                        modifier = Modifier.padding(10.dp),
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = showSmartFilters) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    SmartCaptureFiltersPanel(
+                        config = smartConfig,
+                        onConfigChange = onSmartConfigChange,
                         modifier = Modifier.padding(10.dp),
                     )
                 }
@@ -289,9 +328,21 @@ fun LiveCaptureControlCard(
                         highlighted = true,
                     )
                     CaptureMetricBadge(
-                        label = "Skipped: ${liveCapture.skippedDuplicateCount}",
+                        label = "Skipped: ${liveCapture.totalSkippedCount}",
                         highlighted = false,
                     )
+                    if (liveCapture.skippedRevisitCount > 0) {
+                        CaptureMetricBadge(
+                            label = "Revisit: ${liveCapture.skippedRevisitCount}",
+                            highlighted = false,
+                        )
+                    }
+                    if (liveCapture.skippedBlankCount > 0) {
+                        CaptureMetricBadge(
+                            label = "Blank: ${liveCapture.skippedBlankCount}",
+                            highlighted = false,
+                        )
+                    }
                     if (liveCapture.captureWidth > 0 && liveCapture.captureHeight > 0) {
                         CaptureMetricBadge(
                             label = "${liveCapture.captureWidth}×${liveCapture.captureHeight}",
@@ -302,6 +353,21 @@ fun LiveCaptureControlCard(
                         CaptureMetricBadge(
                             label = "Target Hidden",
                             highlighted = false,
+                        )
+                    }
+                }
+
+                liveCapture.autoPausedReason?.takeIf { it.isNotBlank() }?.let { reason ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = reason,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         )
                     }
                 }
@@ -537,6 +603,86 @@ private fun CaptureStatusDot(status: LiveCaptureStatus) {
             .alpha(if (status == LiveCaptureStatus.CAPTURING) pulseAlpha else 1f)
             .background(dotColor),
     )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SmartCaptureFiltersPanel(
+    config: SmartCaptureConfig,
+    onConfigChange: (SmartCaptureConfig) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("Smart Capture Filters (On-Device)", style = MaterialTheme.typography.labelLarge)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            FilterChip(
+                selected = config.ignoreSystemBars,
+                onClick = { onConfigChange(config.copy(ignoreSystemBars = !config.ignoreSystemBars)) },
+                label = { Text("Mask Status Bar") },
+                modifier = Modifier.testTag("smart_filter_mask_bars"),
+            )
+            FilterChip(
+                selected = config.detectRevisits,
+                onClick = { onConfigChange(config.copy(detectRevisits = !config.detectRevisits)) },
+                label = { Text("Skip Revisits") },
+                modifier = Modifier.testTag("smart_filter_revisits"),
+            )
+            FilterChip(
+                selected = config.requireSettleFrame,
+                onClick = { onConfigChange(config.copy(requireSettleFrame = !config.requireSettleFrame)) },
+                label = { Text("Settle Filter") },
+                modifier = Modifier.testTag("smart_filter_settle"),
+            )
+            FilterChip(
+                selected = config.skipBlankFrames,
+                onClick = { onConfigChange(config.copy(skipBlankFrames = !config.skipBlankFrames)) },
+                label = { Text("Skip Blanks") },
+                modifier = Modifier.testTag("smart_filter_blank"),
+            )
+            FilterChip(
+                selected = config.autoSpotlightDiff,
+                onClick = { onConfigChange(config.copy(autoSpotlightDiff = !config.autoSpotlightDiff)) },
+                label = { Text("Auto-Spotlight") },
+                modifier = Modifier.testTag("smart_filter_auto_spotlight"),
+            )
+        }
+
+        Text("Soft Step Cap", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            listOf(50 to "50", 100 to "100", 200 to "200", 0 to "Off").forEach { (cap, label) ->
+                FilterChip(
+                    selected = config.maxSessionSteps == cap,
+                    onClick = { onConfigChange(config.copy(maxSessionSteps = cap)) },
+                    label = { Text(label) },
+                    modifier = Modifier.testTag("smart_cap_$cap"),
+                )
+            }
+        }
+
+        Text("Idle Auto-Pause", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            listOf(120_000L to "2m", 180_000L to "3m", 300_000L to "5m", 0L to "Off").forEach { (ms, label) ->
+                FilterChip(
+                    selected = config.idleAutoPauseMs == ms,
+                    onClick = { onConfigChange(config.copy(idleAutoPauseMs = ms)) },
+                    label = { Text(label) },
+                    modifier = Modifier.testTag("smart_idle_$ms"),
+                )
+            }
+        }
+    }
 }
 
 @Composable

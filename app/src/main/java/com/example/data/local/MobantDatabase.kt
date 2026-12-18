@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TutorialStepEntity::class,
         ImageEditRecipeEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class MobantDatabase : RoomDatabase() {
@@ -95,6 +95,17 @@ abstract class MobantDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `tutorial_steps` ADD COLUMN `ocrText` TEXT NOT NULL DEFAULT ''",
+                )
+                db.execSQL(
+                    "ALTER TABLE `tutorial_steps` ADD COLUMN `ocrStatus` TEXT NOT NULL DEFAULT ''",
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: MobantDatabase? = null
 
@@ -105,7 +116,7 @@ abstract class MobantDatabase : RoomDatabase() {
                     MobantDatabase::class.java,
                     "mobant_workspace.db",
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }

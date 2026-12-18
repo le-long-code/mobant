@@ -84,6 +84,8 @@ data class TutorialStepEntity(
     val focusWidth: Float? = null,
     val focusHeight: Float? = null,
     val isIncluded: Boolean = true,
+    val ocrText: String = "",
+    val ocrStatus: String = "",
     val createdAtEpochMs: Long = System.currentTimeMillis(),
 )
 
