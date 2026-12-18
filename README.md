@@ -18,7 +18,7 @@
 ## CI/CD & Build Toolchain
 
 - **Android Toolchain:** AGP `9.1.1`, Kotlin `2.4.21`, KSP `2.3.14`, Compose BOM `2026.06.01`, `compileSdk = 37`, `targetSdk = 37`, `minSdk = 24`.
-- **GitHub Actions (`.github/workflows/build-apk.yml`):** Upgraded to Node.js 24-native actions (`actions/checkout@v7`, `actions/setup-java@v6`, `actions/cache@v6`, `gradle/actions/setup-gradle@v6`, `actions/upload-artifact@v7`) running **Gradle `9.9.4`** (`cache-provider: basic`). The workflow signs `mobant.apk` consistently with `debug.keystore.base64` and publishes directly to **GitHub Releases** for in-place tablet updates.
+- **GitHub Actions (`.github/workflows/build-apk.yml`):** Upgraded to Node.js 24-native actions (`actions/checkout@v7`, `actions/setup-java@v6`, `actions/cache@v6`, `gradle/actions/setup-gradle@v6`, `actions/upload-artifact@v7`) running **Gradle `9.9.4`**. The workflow signs `mobant.apk` consistently with `debug.keystore.base64` and publishes directly to **GitHub Releases** for in-place tablet updates.
 - **Local Wrapper Note:** `gradle/wrapper/gradle-wrapper.properties` remains pinned to `9.3.1` for AI Studio container cache compatibility; run `./gradlew :wrapper --gradle-version=9.9.4` if you want local wrapper parity outside AI Studio.
 
 ## Documentation Suite

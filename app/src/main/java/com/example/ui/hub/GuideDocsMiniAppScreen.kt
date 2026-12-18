@@ -177,7 +177,7 @@ private fun DeveloperGuideSection() {
             "Adaptive UI: NavigationSuiteScaffold + BoxWithConstraints split-pane layouts (>=720dp) support Android 17+ unrestricted resizability.",
             "MediaProjection & QS Tile: TutorialCaptureService starts foreground with FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION before getMediaProjection() and handles dynamic content resize.",
             "Persistence (Room v3 + KSP): workspace_artifacts, pinned_folders, handoff_events, tutorial_projects (with captureIntervalMs), and tutorial_steps (CASCADE FK).",
-            "CI/CD: .github/workflows/build-apk.yml runs actions/checkout@v7, setup-java@v6, cache@v6, setup-gradle@v6 (Gradle 9.9.4, basic cache), and upload-artifact@v7.",
+            "CI/CD: .github/workflows/build-apk.yml runs actions/checkout@v7, setup-java@v6, cache@v6, setup-gradle@v6 (Gradle 9.9.4), and upload-artifact@v7.",
             "Full documentation: See docs/DEVELOPER_GUIDE.md in the repository.",
         ),
     )

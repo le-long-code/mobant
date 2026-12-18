@@ -22,31 +22,39 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Resolve Android SDK path
+      - name: Resolve Android SDK path & check pre-installed components
         id: sdk-path
-        run: echo "dir=${ANDROID_HOME:-$ANDROID_SDK_ROOT}" >> "$GITHUB_OUTPUT"
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "dir=$SDK_ROOT" >> "$GITHUB_OUTPUT"
+          if [ -d "$SDK_ROOT/platforms/android-37.0" ]; then
+            echo "has-platform=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has-platform=false" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Cache Android 17 (API 37.0) SDK
+      - name: Cache Android 17 (API 37.0) platform
         id: sdk-cache
+        if: steps.sdk-path.outputs.has-platform != 'true'
         uses: actions/cache@v6
         with:
-          path: |
-            ${{ steps.sdk-path.outputs.dir }}/platforms/android-37.0
-            ${{ steps.sdk-path.outputs.dir }}/build-tools/36.0.0
-            ${{ steps.sdk-path.outputs.dir }}/licenses
-          key: android-sdk-37.0-bt-36.0.0
+          path: ${{ steps.sdk-path.outputs.dir }}/platforms/android-37.0
+          key: android-sdk-platform-37.0-${{ runner.os }}-v2
 
-      - name: Install Android 17 (API 37.0) SDK & Accept Licenses
-        if: steps.sdk-cache.outputs.cache-hit != 'true'
+      - name: Install missing Android 17 (API 37.0) SDK packages
         run: |
           SDK_ROOT="${{ steps.sdk-path.outputs.dir }}"
-          SDK_MGR="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          if [ ! -x "$SDK_MGR" ]; then
-            SDK_MGR="$(command -v sdkmanager)"
+          PACKAGES=""
+          [ ! -d "$SDK_ROOT/platforms/android-37.0" ] && PACKAGES="$PACKAGES platforms;android-37.0"
+          [ ! -d "$SDK_ROOT/build-tools/36.0.0" ] && PACKAGES="$PACKAGES build-tools;36.0.0"
+          if [ -n "$PACKAGES" ]; then
+            SDK_MGR="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+            if [ ! -x "$SDK_MGR" ]; then
+              SDK_MGR="$(command -v sdkmanager)"
+            fi
+            yes | "$SDK_MGR" --licenses > /dev/null || true
+            "$SDK_MGR" "platform-tools" $PACKAGES
           fi
-          yes | "$SDK_MGR" --licenses > /dev/null || true
-          "$SDK_MGR" --update || true
-          "$SDK_MGR" "platform-tools" "platforms;android-37.0" "build-tools;36.0.0"
 
       - name: Ensure API 37 SDK symlink
         run: |
@@ -70,7 +78,6 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "9.9.4"
-          cache-provider: basic
 
       - name: Build Debug APK
         run: gradle :app:assembleDebug --no-daemon

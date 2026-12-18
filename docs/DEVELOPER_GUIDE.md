@@ -10,7 +10,7 @@ This document describes the architecture, Android 17+ (API 37) engineering stand
 - **SDK Targets:** `compileSdk = 37` (`minorApiLevel = 0`), `targetSdk = 37` (Android 17+), `minSdk = 24`
 - **Build System:**
   - AGP `9.1.1` (with built-in Kotlin support), Version Catalog (`gradle/libs.versions.toml`), KSP `2.3.14`
-  - **CI Gradle Version:** Gradle **`9.9.4`** via `gradle/actions/setup-gradle@v6` (`cache-provider: basic`)
+  - **CI Gradle Version:** Gradle **`9.9.4`** via `gradle/actions/setup-gradle@v6` (default enhanced caching)
   - **Local Wrapper:** `gradle/wrapper/gradle-wrapper.properties` currently stays at `9.3.1` for AI Studio container cache compatibility; run `./gradlew :wrapper --gradle-version=9.9.4` when you want local wrapper parity outside AI Studio.
 - **Application ID vs Namespace:**
   - `namespace = "com.example"` (keeps `R` class and directory layout intact)
@@ -105,7 +105,7 @@ All actions run natively on **Node.js 24** (no Node.js 20 deprecation warnings):
 | Checkout | `actions/checkout` | `@v7` |
 | JDK 21 (Temurin) | `actions/setup-java` | `@v6` |
 | Android 17 SDK Cache | `actions/cache` | `@v6` |
-| Gradle Setup & Cache | `gradle/actions/setup-gradle` | `@v6` (`gradle-version: "9.9.4"`, `cache-provider: basic`) |
+| Gradle Setup & Cache | `gradle/actions/setup-gradle` | `@v6` (`gradle-version: "9.9.4"`) |
 | APK Artifact Upload | `actions/upload-artifact` | `@v7` |
 | Release Publish | GitHub CLI (`gh release`) | Runner pre-installed |
 
