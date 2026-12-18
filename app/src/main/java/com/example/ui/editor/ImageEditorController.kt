@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.core.content.FileProvider
 import com.example.core.miniapp.ArtifactKind
+import com.example.data.local.ImageEditRecipeEntity
 import com.example.data.local.TutorialStepEntity
 import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.repository.MobantRepository
@@ -50,9 +51,11 @@ class ImageEditorController(
 
     private var basePreviewBitmap: Bitmap? = null
     private var renderJob: Job? = null
+    private var autoSaveRecipeJob: Job? = null
     private var nextOverlayId = System.currentTimeMillis()
 
-    fun openSource(source: ImageEditorSource, fromMiniApp: String) {
+    fun openSource(source: ImageEditorSource, fromMiniApp: String, restoreSavedRecipe: Boolean = true) {
+        autoSaveRecipeJob?.cancel()
         scope.launch {
             _stateFlow.update {
                 it.copy(
@@ -63,6 +66,8 @@ class ImageEditorController(
                     undoStack = emptyList(),
                     redoStack = emptyList(),
                     compareOriginal = false,
+                    hasSavedRecipe = false,
+                    recipeSavedAtEpochMs = null,
                 )
             }
             val (origDims, loaded) = withContext(Dispatchers.IO) {
@@ -85,21 +90,43 @@ class ImageEditorController(
                 return@launch
             }
 
+            val savedEntity = if (restoreSavedRecipe) {
+                repository.getImageEditRecipe(sourceKeyFor(source))
+            } else {
+                null
+            }
+            val restoredRecipe = savedEntity?.let { ImageEditRecipeCodec.decode(it.recipeJson) } ?: ImageEditRecipe()
+            val inferredFormat = savedEntity?.exportFormat
+                ?.let { name -> ImageExportFormat.entries.firstOrNull { it.name == name } }
+                ?: inferFormat(source.displayName)
+            val restoredQuality = savedEntity?.exportQuality?.coerceIn(10, 100) ?: 92
+            val restoredResize = savedEntity?.exportResize
+                ?.let { name -> ExportResizePreset.entries.firstOrNull { it.name == name } }
+                ?: ExportResizePreset.ORIGINAL
+
             basePreviewBitmap = loaded
-            val inferredFormat = inferFormat(source.displayName)
             _stateFlow.update {
                 it.copy(
                     originalWidth = if (origDims.first > 0) origDims.first else loaded.width,
                     originalHeight = if (origDims.second > 0) origDims.second else loaded.height,
                     outputWidth = if (origDims.first > 0) origDims.first else loaded.width,
                     outputHeight = if (origDims.second > 0) origDims.second else loaded.height,
+                    recipe = restoredRecipe,
                     exportFormat = inferredFormat,
+                    exportQuality = restoredQuality,
+                    exportResize = restoredResize,
                     isLoadingSource = false,
                     errorMessage = null,
+                    hasSavedRecipe = savedEntity != null && !restoredRecipe.isPristine,
+                    recipeSavedAtEpochMs = savedEntity?.updatedAtEpochMs,
                 )
             }
             generateFilterThumbnails(loaded)
             scheduleRender(debounceMs = 0L)
+
+            if (savedEntity != null && !restoredRecipe.isPristine) {
+                emitMessage(UiMessage.Snackbar("Restored saved edits for ${source.displayName}"))
+            }
 
             if (fromMiniApp.isNotBlank()) {
                 repository.recordHandoff(
@@ -144,14 +171,17 @@ class ImageEditorController(
 
     fun setExportFormat(format: ImageExportFormat) {
         _stateFlow.update { it.copy(exportFormat = format) }
+        scheduleAutoSaveRecipe()
     }
 
     fun setExportQuality(quality: Int) {
         _stateFlow.update { it.copy(exportQuality = quality.coerceIn(10, 100)) }
+        scheduleAutoSaveRecipe()
     }
 
     fun setExportResize(preset: ExportResizePreset) {
         _stateFlow.update { it.copy(exportResize = preset) }
+        scheduleAutoSaveRecipe()
     }
 
     fun updateAdjustments(transform: (ImageAdjustments) -> ImageAdjustments, pushUndo: Boolean = false) {
@@ -321,6 +351,7 @@ class ImageEditorController(
             )
         }
         scheduleRender(debounceMs = 0L)
+        scheduleAutoSaveRecipe()
     }
 
     fun redo() {
@@ -334,10 +365,35 @@ class ImageEditorController(
             )
         }
         scheduleRender(debounceMs = 0L)
+        scheduleAutoSaveRecipe()
     }
 
     fun resetAll() {
         updateRecipe(pushUndo = true) { ImageEditRecipe() }
+        clearSavedRecipe(showSnackbar = false)
+    }
+
+    fun saveRecipeOnly(showSnackbar: Boolean = true) {
+        val state = _stateFlow.value
+        val source = state.source ?: return
+        scope.launch {
+            persistRecipeNow(source, state)
+            if (showSnackbar) {
+                emitMessage(UiMessage.Snackbar("Saved non-destructive recipe for ${source.displayName}"))
+            }
+        }
+    }
+
+    fun clearSavedRecipe(showSnackbar: Boolean = true) {
+        val source = _stateFlow.value.source ?: return
+        autoSaveRecipeJob?.cancel()
+        scope.launch {
+            repository.deleteImageEditRecipe(sourceKeyFor(source))
+            _stateFlow.update { it.copy(hasSavedRecipe = false, recipeSavedAtEpochMs = null) }
+            if (showSnackbar) {
+                emitMessage(UiMessage.Snackbar("Cleared saved recipe for ${source.displayName}"))
+            }
+        }
     }
 
     fun saveAsNewWorkspaceCopy(
@@ -446,8 +502,9 @@ class ImageEditorController(
                 )
             }
             outcome.onSuccess {
-                // Reload base preview so further edits stack cleanly from saved image
-                openSource(source, fromMiniApp = "")
+                // Baked into the source image, so clear the stored recipe to avoid double-applying edits later
+                repository.deleteImageEditRecipe(sourceKeyFor(source))
+                openSource(source, fromMiniApp = "", restoreSavedRecipe = false)
                 emitMessage(UiMessage.Snackbar("Updated ${source.displayName}"))
                 onComplete?.invoke()
             }.onFailure { err ->
@@ -548,6 +605,39 @@ class ImageEditorController(
             )
         }
         scheduleRender(debounceMs = if (pushUndo) 0L else 45L)
+        scheduleAutoSaveRecipe()
+    }
+
+    private fun scheduleAutoSaveRecipe() {
+        val state = _stateFlow.value
+        val source = state.source ?: return
+        autoSaveRecipeJob?.cancel()
+        autoSaveRecipeJob = scope.launch {
+            delay(700L)
+            persistRecipeNow(source, _stateFlow.value)
+        }
+    }
+
+    private suspend fun persistRecipeNow(source: ImageEditorSource, state: ImageEditorUiState) {
+        val key = sourceKeyFor(source)
+        if (state.recipe.isPristine) {
+            repository.deleteImageEditRecipe(key)
+            _stateFlow.update { it.copy(hasSavedRecipe = false, recipeSavedAtEpochMs = null) }
+            return
+        }
+        val now = System.currentTimeMillis()
+        repository.saveImageEditRecipe(
+            ImageEditRecipeEntity(
+                sourceKey = key,
+                displayName = source.displayName,
+                recipeJson = ImageEditRecipeCodec.encode(state.recipe),
+                exportFormat = state.exportFormat.name,
+                exportQuality = state.exportQuality,
+                exportResize = state.exportResize.name,
+                updatedAtEpochMs = now,
+            ),
+        )
+        _stateFlow.update { it.copy(hasSavedRecipe = true, recipeSavedAtEpochMs = now) }
     }
 
     private fun scheduleRender(debounceMs: Long) {
@@ -644,5 +734,13 @@ class ImageEditorController(
 
     companion object {
         private const val MAX_UNDO_STEPS = 30
+
+        fun sourceKeyFor(source: ImageEditorSource): String = when (source) {
+            is ImageEditorSource.WorkspaceArtifact -> "artifact:${source.artifact.id}"
+            is ImageEditorSource.TutorialStep -> "step:${source.step.id}"
+            is ImageEditorSource.SafImage -> "saf:${source.entry.uriString}"
+            is ImageEditorSource.ExternalUri -> "uri:${source.uri}"
+            is ImageEditorSource.LocalFile -> "file:${source.file.absolutePath}"
+        }
     }
 }

@@ -12,6 +12,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.BuildConfig
 import com.example.core.miniapp.ArtifactKind
 import com.example.data.local.HandoffEventEntity
+import com.example.data.local.ImageEditRecipeEntity
 import com.example.data.local.MobantDatabase
 import com.example.data.local.PinnedFolderEntity
 import com.example.data.local.WorkspaceArtifactEntity
@@ -36,6 +37,7 @@ class MobantRepository(private val context: Context) {
     private val artifactDao = database.artifactDao()
     private val pinnedFolderDao = database.pinnedFolderDao()
     private val handoffEventDao = database.handoffEventDao()
+    private val imageEditRecipeDao = database.imageEditRecipeDao()
 
     val storageEngine = WorkspaceStorageEngine(context)
     val safFolderManager = SafFolderManager(context)
@@ -43,6 +45,9 @@ class MobantRepository(private val context: Context) {
     val artifacts: Flow<List<WorkspaceArtifactEntity>> = artifactDao.observeAll()
     val pinnedFolders: Flow<List<PinnedFolderEntity>> = pinnedFolderDao.observeAll()
     val recentHandoffs: Flow<List<HandoffEventEntity>> = handoffEventDao.observeRecent()
+    val editedRecipeKeys: Flow<Set<String>> = imageEditRecipeDao.observeAll().map { list ->
+        list.mapTo(HashSet()) { it.sourceKey }
+    }
 
     val activeTargetFolder: Flow<String> = context.mobantPrefsDataStore.data.map { prefs ->
         prefs[KEY_ACTIVE_TARGET_FOLDER] ?: WorkspaceStorageEngine.FOLDER_CAPTURES
@@ -448,37 +453,50 @@ class MobantRepository(private val context: Context) {
         )
     }
 
-    suspend fun inspectZipFromUri(zipUri: Uri): ZipArchiveSummary? = withContext(Dispatchers.IO) {
-        runCatching {
-            context.contentResolver.openInputStream(zipUri)?.use { input ->
-                ZipArchiveExtractor.inspectArchive(input)
-            }
-        }.getOrNull()
+    suspend fun getImageEditRecipe(sourceKey: String): ImageEditRecipeEntity? = withContext(Dispatchers.IO) {
+        imageEditRecipeDao.getBySourceKey(sourceKey)
     }
 
-    suspend fun inspectWorkspaceZip(artifact: WorkspaceArtifactEntity): ZipArchiveSummary? =
+    suspend fun saveImageEditRecipe(entity: ImageEditRecipeEntity) = withContext(Dispatchers.IO) {
+        imageEditRecipeDao.upsert(entity)
+    }
+
+    suspend fun deleteImageEditRecipe(sourceKey: String) = withContext(Dispatchers.IO) {
+        imageEditRecipeDao.deleteBySourceKey(sourceKey)
+    }
+
+    suspend fun inspectZipFromUri(zipUri: Uri, archiveFileName: String = "archive.zip"): ZipArchiveSummary? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                context.contentResolver.openInputStream(zipUri)?.use { input ->
+                    ZipArchiveExtractor.inspectArchive(input, archiveFileName)
+                }
+            }.getOrNull()
+        }
+
+    suspend fun inspectWorkspaceZip(artifact: WorkspaceArtifactEntity, password: String? = null): ZipArchiveSummary? =
         withContext(Dispatchers.IO) {
             runCatching {
                 val file = storageEngine.resolveFile(artifact.relativePath)
                 if (!file.exists()) return@withContext null
-                file.inputStream().use { ZipArchiveExtractor.inspectArchive(it) }
+                ZipArchiveExtractor.inspectArchiveFile(file, artifact.name, password)
             }.getOrNull()
         }
 
     suspend fun unzipWorkspaceArtifact(
         artifact: WorkspaceArtifactEntity,
+        password: String? = null,
         onProgress: ((Int, String) -> Unit)? = null,
     ): ZipExtractionResult = withContext(Dispatchers.IO) {
-        val zipFile = storageEngine.resolveFile(artifact.relativePath)
+        val archiveFile = storageEngine.resolveFile(artifact.relativePath)
         val parentDir = File(storageEngine.rootDir, artifact.folderName).apply { if (!exists()) mkdirs() }
-        val result = zipFile.inputStream().use { input ->
-            ZipArchiveExtractor.extractStreamToDirectory(
-                inputStream = input,
-                parentDir = parentDir,
-                archiveFileName = artifact.name,
-                onProgress = onProgress,
-            )
-        }
+        val result = ZipArchiveExtractor.extractFileToDirectory(
+            archiveFile = archiveFile,
+            parentDir = parentDir,
+            archiveFileName = artifact.name,
+            password = password,
+            onProgress = onProgress,
+        )
         registerExtractedWorkspaceFiles(result, artifact.folderName, artifact.name, "FILES")
         result
     }
@@ -487,17 +505,20 @@ class MobantRepository(private val context: Context) {
         zipUri: Uri,
         archiveFileName: String,
         targetFolderName: String,
+        password: String? = null,
         onProgress: ((Int, String) -> Unit)? = null,
     ): ZipExtractionResult = withContext(Dispatchers.IO) {
         val safeFolder = storageEngine.createFolder(targetFolderName)
         val parentDir = File(storageEngine.rootDir, safeFolder)
         val input = context.contentResolver.openInputStream(zipUri)
-            ?: throw java.io.IOException("Unable to open selected ZIP archive.")
+            ?: throw java.io.IOException("Unable to open selected archive.")
         val result = input.use { rawIn ->
             ZipArchiveExtractor.extractStreamToDirectory(
                 inputStream = rawIn,
                 parentDir = parentDir,
                 archiveFileName = archiveFileName,
+                password = password,
+                cacheDir = context.cacheDir,
                 onProgress = onProgress,
             )
         }
@@ -509,6 +530,7 @@ class MobantRepository(private val context: Context) {
         zipUri: Uri,
         archiveFileName: String,
         destinationTreeUri: Uri,
+        password: String? = null,
         onProgress: ((Int, String) -> Unit)? = null,
     ): ZipExtractionResult = withContext(Dispatchers.IO) {
         ZipArchiveExtractor.extractUriToSafFolder(
@@ -516,6 +538,7 @@ class MobantRepository(private val context: Context) {
             zipUri = zipUri,
             archiveFileName = archiveFileName,
             destinationTreeUri = destinationTreeUri,
+            password = password,
             onProgress = onProgress,
         )
     }

@@ -29,8 +29,12 @@ import com.example.data.local.TutorialStepEntity
 import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.repository.MobantRepository
 import com.example.data.repository.TutorialRepository
+import com.example.data.storage.ArchivePasswordRequiredException
 import com.example.data.storage.SafEntry
 import com.example.data.storage.WorkspaceStorageEngine
+import com.example.ui.editor.BatchEditConfig
+import com.example.ui.editor.BatchEditProgress
+import com.example.ui.editor.ImageBatchProcessor
 import com.example.ui.editor.ImageEditorController
 import com.example.ui.editor.ImageEditorSource
 import com.example.ui.tutorials.NormalizedFocusRect
@@ -97,6 +101,23 @@ data class MobantUiState(
     val isUnzipping: Boolean = false,
     val unzipStatusLabel: String = "",
     val imageCacheBustToken: Long = 0L,
+    val editedRecipeKeys: Set<String> = emptySet(),
+    val archivePasswordRequest: ArchivePasswordRequest? = null,
+    val isBatchProcessing: Boolean = false,
+    val batchProgress: BatchEditProgress? = null,
+)
+
+sealed interface ArchivePasswordTarget {
+    data class WorkspaceToWorkspace(val artifact: WorkspaceArtifactEntity) : ArchivePasswordTarget
+    data class WorkspaceToSaf(val artifact: WorkspaceArtifactEntity, val destinationTreeUri: Uri) : ArchivePasswordTarget
+    data class UriToSaf(val zipUri: Uri, val archiveName: String, val destinationTreeUri: Uri) : ArchivePasswordTarget
+    data class UriToWorkspace(val zipUri: Uri, val archiveName: String, val targetFolderName: String) : ArchivePasswordTarget
+}
+
+data class ArchivePasswordRequest(
+    val archiveName: String,
+    val target: ArchivePasswordTarget,
+    val errorMessage: String? = null,
 )
 
 sealed interface UiMessage {
@@ -132,6 +153,9 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
     private val _isSafLoading = MutableStateFlow(false)
     private val _isUnzipping = MutableStateFlow(false)
     private val _unzipStatusLabel = MutableStateFlow("")
+    private val _archivePasswordRequest = MutableStateFlow<ArchivePasswordRequest?>(null)
+    private val _isBatchProcessing = MutableStateFlow(false)
+    private val _batchProgress = MutableStateFlow<BatchEditProgress?>(null)
 
     private val _lastCapturedArtifact = MutableStateFlow<WorkspaceArtifactEntity?>(null)
     private val _latestQrDetection = MutableStateFlow<QrDetectionState?>(null)
@@ -219,8 +243,19 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         emitMessage = { _messages.tryEmit(it) },
     )
 
-    private val unzipStateFlow = combine(_isUnzipping, _unzipStatusLabel) { busy, label ->
-        busy to label
+    private val unzipStateFlow = combine(
+        _isUnzipping,
+        _unzipStatusLabel,
+        _archivePasswordRequest,
+    ) { busy, label, pwdReq ->
+        Triple(busy, label, pwdReq)
+    }
+
+    private val batchStateFlow = combine(
+        _isBatchProcessing,
+        _batchProgress,
+    ) { running, prog ->
+        running to prog
     }
 
     val videoQualityPreference: StateFlow<com.example.core.camera.VideoQualityOption> =
@@ -276,6 +311,8 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         updaterController.stateFlow,
         unzipStateFlow,
         imageEditorController.stateFlow,
+        repository.editedRecipeKeys,
+        batchStateFlow,
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val miniApp = values[0] as MiniAppId
@@ -309,8 +346,12 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         val tutorialState = values[22] as TutorialUiState
         val updaterState = values[23] as UpdaterUiState
         @Suppress("UNCHECKED_CAST")
-        val unzipPair = values[24] as Pair<Boolean, String>
+        val unzipTriple = values[24] as Triple<Boolean, String, ArchivePasswordRequest?>
         val editorState = values[25] as com.example.ui.editor.ImageEditorUiState
+        @Suppress("UNCHECKED_CAST")
+        val editedKeys = values[26] as Set<String>
+        @Suppress("UNCHECKED_CAST")
+        val batchPair = values[27] as Pair<Boolean, BatchEditProgress?>
 
         val filtered = allArtifacts.filter { item ->
             val matchesFolder = folderFilter == null || item.folderName == folderFilter
@@ -356,9 +397,13 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
             darkThemeOverride = darkPref,
             tutorials = tutorialState,
             updater = updaterState,
-            isUnzipping = unzipPair.first,
-            unzipStatusLabel = unzipPair.second,
+            isUnzipping = unzipTriple.first,
+            unzipStatusLabel = unzipTriple.second,
             imageCacheBustToken = editorState.cacheBustToken,
+            editedRecipeKeys = editedKeys,
+            archivePasswordRequest = unzipTriple.third,
+            isBatchProcessing = batchPair.first,
+            batchProgress = batchPair.second,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -586,23 +631,24 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         _currentMiniApp.value = MiniAppId.IMAGE_EDITOR
     }
 
-    fun unzipWorkspaceArtifact(artifact: WorkspaceArtifactEntity) {
+    fun unzipWorkspaceArtifact(artifact: WorkspaceArtifactEntity, password: String? = null) {
         if (_isUnzipping.value) return
         viewModelScope.launch {
             _isUnzipping.value = true
             _unzipStatusLabel.value = "Extracting ${artifact.name}…"
             val outcome = runCatching {
-                repository.unzipWorkspaceArtifact(artifact) { count, entry ->
+                repository.unzipWorkspaceArtifact(artifact, password = password) { count, entry ->
                     _unzipStatusLabel.value = "Extracted $count: $entry"
                 }
             }
             _isUnzipping.value = false
             _unzipStatusLabel.value = ""
             outcome.onSuccess { res ->
+                _archivePasswordRequest.value = null
                 repository.recordHandoff(
                     fromMiniApp = "File Manager",
                     toMiniApp = "File Manager",
-                    actionLabel = "Unzip (${res.extractedFileCount} files)",
+                    actionLabel = "Extract ${res.format.label} (${res.extractedFileCount} files)",
                     artifactName = artifact.name,
                 )
                 _messages.tryEmit(
@@ -611,12 +657,25 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
                     ),
                 )
             }.onFailure { err ->
-                _messages.tryEmit(UiMessage.Snackbar("Unzip failed: ${err.message ?: "invalid archive"}"))
+                if (err is ArchivePasswordRequiredException) {
+                    _archivePasswordRequest.value = ArchivePasswordRequest(
+                        archiveName = artifact.name,
+                        target = ArchivePasswordTarget.WorkspaceToWorkspace(artifact),
+                        errorMessage = if (err.isInvalidPassword) "Incorrect password. Please try again." else null,
+                    )
+                } else {
+                    _archivePasswordRequest.value = null
+                    _messages.tryEmit(UiMessage.Snackbar("Extract failed: ${err.message ?: "invalid archive"}"))
+                }
             }
         }
     }
 
-    fun unzipWorkspaceArtifactToSafFolder(artifact: WorkspaceArtifactEntity, destinationTreeUri: Uri) {
+    fun unzipWorkspaceArtifactToSafFolder(
+        artifact: WorkspaceArtifactEntity,
+        destinationTreeUri: Uri,
+        password: String? = null,
+    ) {
         if (_isUnzipping.value) return
         viewModelScope.launch {
             _isUnzipping.value = true
@@ -627,6 +686,7 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
                     zipUri = Uri.fromFile(file),
                     archiveFileName = artifact.name,
                     destinationTreeUri = destinationTreeUri,
+                    password = password,
                 ) { count, entry ->
                     _unzipStatusLabel.value = "Extracted $count: $entry"
                 }
@@ -634,12 +694,22 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
             _isUnzipping.value = false
             _unzipStatusLabel.value = ""
             outcome.onSuccess { res ->
+                _archivePasswordRequest.value = null
                 refreshCurrentSafDirectoryIfMatches(destinationTreeUri)
                 _messages.tryEmit(
-                    UiMessage.Snackbar("Unzipped ${res.extractedFileCount} file(s) to ${res.destinationLabel}/"),
+                    UiMessage.Snackbar("Extracted ${res.extractedFileCount} file(s) to ${res.destinationLabel}/"),
                 )
             }.onFailure { err ->
-                _messages.tryEmit(UiMessage.Snackbar("Unzip failed: ${err.message ?: "error"}"))
+                if (err is ArchivePasswordRequiredException) {
+                    _archivePasswordRequest.value = ArchivePasswordRequest(
+                        archiveName = artifact.name,
+                        target = ArchivePasswordTarget.WorkspaceToSaf(artifact, destinationTreeUri),
+                        errorMessage = if (err.isInvalidPassword) "Incorrect password. Please try again." else null,
+                    )
+                } else {
+                    _archivePasswordRequest.value = null
+                    _messages.tryEmit(UiMessage.Snackbar("Extract failed: ${err.message ?: "error"}"))
+                }
             }
         }
     }
@@ -654,16 +724,22 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
-    fun unzipUriToSafFolder(zipUri: Uri, archiveName: String, destinationTreeUri: Uri) {
+    fun unzipUriToSafFolder(
+        zipUri: Uri,
+        archiveName: String,
+        destinationTreeUri: Uri,
+        password: String? = null,
+    ) {
         if (_isUnzipping.value) return
         viewModelScope.launch {
             _isUnzipping.value = true
-            _unzipStatusLabel.value = "Unzipping $archiveName to tablet storage…"
+            _unzipStatusLabel.value = "Extracting $archiveName to tablet storage…"
             val outcome = runCatching {
                 repository.unzipUriToSafFolder(
                     zipUri = zipUri,
                     archiveFileName = archiveName,
                     destinationTreeUri = destinationTreeUri,
+                    password = password,
                 ) { count, currentEntry ->
                     _unzipStatusLabel.value = "Extracted $count: $currentEntry"
                 }
@@ -671,33 +747,49 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
             _isUnzipping.value = false
             _unzipStatusLabel.value = ""
             outcome.onSuccess { res ->
+                _archivePasswordRequest.value = null
                 refreshCurrentSafDirectoryIfMatches(destinationTreeUri)
                 repository.recordHandoff(
                     fromMiniApp = "Tablet Storage",
                     toMiniApp = "Tablet Storage",
-                    actionLabel = "Unzip (${res.extractedFileCount} files)",
+                    actionLabel = "Extract ${res.format.label} (${res.extractedFileCount} files)",
                     artifactName = archiveName,
                 )
                 _messages.tryEmit(
-                    UiMessage.Snackbar("Unzipped ${res.extractedFileCount} file(s) into ${res.destinationLabel}/"),
+                    UiMessage.Snackbar("Extracted ${res.extractedFileCount} file(s) into ${res.destinationLabel}/"),
                 )
             }.onFailure { err ->
-                _messages.tryEmit(UiMessage.Snackbar("Unzip failed: ${err.message ?: "error"}"))
+                if (err is ArchivePasswordRequiredException) {
+                    _archivePasswordRequest.value = ArchivePasswordRequest(
+                        archiveName = archiveName,
+                        target = ArchivePasswordTarget.UriToSaf(zipUri, archiveName, destinationTreeUri),
+                        errorMessage = if (err.isInvalidPassword) "Incorrect password. Please try again." else null,
+                    )
+                } else {
+                    _archivePasswordRequest.value = null
+                    _messages.tryEmit(UiMessage.Snackbar("Extract failed: ${err.message ?: "error"}"))
+                }
             }
         }
     }
 
-    fun unzipUriToWorkspace(zipUri: Uri, archiveName: String, targetFolderName: String? = null) {
+    fun unzipUriToWorkspace(
+        zipUri: Uri,
+        archiveName: String,
+        targetFolderName: String? = null,
+        password: String? = null,
+    ) {
         if (_isUnzipping.value) return
         val folder = targetFolderName ?: uiState.value.selectedWorkspaceFolderFilter ?: WorkspaceStorageEngine.FOLDER_IMPORTS
         viewModelScope.launch {
             _isUnzipping.value = true
-            _unzipStatusLabel.value = "Unzipping $archiveName into /$folder…"
+            _unzipStatusLabel.value = "Extracting $archiveName into /$folder…"
             val outcome = runCatching {
                 repository.unzipUriToWorkspace(
                     zipUri = zipUri,
                     archiveFileName = archiveName,
                     targetFolderName = folder,
+                    password = password,
                 ) { count, currentEntry ->
                     _unzipStatusLabel.value = "Extracted $count: $currentEntry"
                 }
@@ -705,21 +797,93 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
             _isUnzipping.value = false
             _unzipStatusLabel.value = ""
             outcome.onSuccess { res ->
+                _archivePasswordRequest.value = null
                 _fileSourceMode.value = FileSourceMode.WORKSPACE
                 _selectedFolderFilter.value = folder
                 repository.recordHandoff(
                     fromMiniApp = "Tablet Storage",
                     toMiniApp = "File Manager",
-                    actionLabel = "Unzip to /$folder (${res.extractedFileCount} files)",
+                    actionLabel = "Extract ${res.format.label} to /$folder (${res.extractedFileCount} files)",
                     artifactName = archiveName,
                 )
                 _messages.tryEmit(
-                    UiMessage.Snackbar("Unzipped ${res.extractedFileCount} file(s) into /$folder/${res.extractedFolderName}/"),
+                    UiMessage.Snackbar("Extracted ${res.extractedFileCount} file(s) into /$folder/${res.extractedFolderName}/"),
                 )
             }.onFailure { err ->
-                _messages.tryEmit(UiMessage.Snackbar("Unzip failed: ${err.message ?: "error"}"))
+                if (err is ArchivePasswordRequiredException) {
+                    _archivePasswordRequest.value = ArchivePasswordRequest(
+                        archiveName = archiveName,
+                        target = ArchivePasswordTarget.UriToWorkspace(zipUri, archiveName, folder),
+                        errorMessage = if (err.isInvalidPassword) "Incorrect password. Please try again." else null,
+                    )
+                } else {
+                    _archivePasswordRequest.value = null
+                    _messages.tryEmit(UiMessage.Snackbar("Extract failed: ${err.message ?: "error"}"))
+                }
             }
         }
+    }
+
+    fun submitArchivePassword(password: String) {
+        val req = _archivePasswordRequest.value ?: return
+        _archivePasswordRequest.value = null
+        when (val target = req.target) {
+            is ArchivePasswordTarget.WorkspaceToWorkspace -> unzipWorkspaceArtifact(target.artifact, password)
+            is ArchivePasswordTarget.WorkspaceToSaf -> unzipWorkspaceArtifactToSafFolder(target.artifact, target.destinationTreeUri, password)
+            is ArchivePasswordTarget.UriToSaf -> unzipUriToSafFolder(target.zipUri, target.archiveName, target.destinationTreeUri, password)
+            is ArchivePasswordTarget.UriToWorkspace -> unzipUriToWorkspace(target.zipUri, target.archiveName, target.targetFolderName, password)
+        }
+    }
+
+    fun dismissArchivePasswordRequest() {
+        _archivePasswordRequest.value = null
+    }
+
+    fun runBatchImageEdit(
+        artifacts: List<WorkspaceArtifactEntity>,
+        config: BatchEditConfig,
+        fromMiniApp: String = "Image Editor",
+        onComplete: (() -> Unit)? = null,
+    ) {
+        if (_isBatchProcessing.value || artifacts.isEmpty()) return
+        viewModelScope.launch {
+            _isBatchProcessing.value = true
+            _batchProgress.value = BatchEditProgress(0, artifacts.size, artifacts.first().name)
+            val activeRecipe = if (config.applyCurrentRecipe) imageEditorController.stateFlow.value.recipe else null
+            val outcome = runCatching {
+                ImageBatchProcessor.processBatch(
+                    context = getApplication(),
+                    repository = repository,
+                    artifacts = artifacts,
+                    config = config,
+                    currentRecipe = activeRecipe,
+                    onProgress = { prog -> _batchProgress.value = prog },
+                )
+            }
+            _isBatchProcessing.value = false
+            _batchProgress.value = null
+            outcome.onSuccess { res ->
+                repository.recordHandoff(
+                    fromMiniApp = fromMiniApp,
+                    toMiniApp = if (config.safDestinationTreeUri != null) "Tablet Storage" else "File Manager",
+                    actionLabel = "Batch edit (${res.succeededCount} images)",
+                    artifactName = res.destinationLabel,
+                )
+                val summary = if (res.failedCount > 0) {
+                    "Batch done: ${res.succeededCount} saved, ${res.failedCount} failed → ${res.destinationLabel}"
+                } else {
+                    "Batch saved ${res.succeededCount} image(s) → ${res.destinationLabel}"
+                }
+                _messages.tryEmit(UiMessage.Snackbar(summary))
+                onComplete?.invoke()
+            }.onFailure { err ->
+                _messages.tryEmit(UiMessage.Snackbar("Batch edit failed: ${err.message ?: "error"}"))
+            }
+        }
+    }
+
+    fun emitSnackbarMessage(text: String) {
+        _messages.tryEmit(UiMessage.Snackbar(text))
     }
 
     private fun refreshCurrentSafDirectoryIfMatches(destinationTreeUri: Uri) {

@@ -94,3 +94,19 @@ interface TutorialDao {
     suspend fun deleteStepById(stepId: Long)
 }
 
+@Dao
+interface ImageEditRecipeDao {
+    @Query("SELECT * FROM image_edit_recipes WHERE sourceKey = :sourceKey LIMIT 1")
+    suspend fun getBySourceKey(sourceKey: String): ImageEditRecipeEntity?
+
+    @Query("SELECT * FROM image_edit_recipes ORDER BY updatedAtEpochMs DESC")
+    fun observeAll(): Flow<List<ImageEditRecipeEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: ImageEditRecipeEntity)
+
+    @Query("DELETE FROM image_edit_recipes WHERE sourceKey = :sourceKey")
+    suspend fun deleteBySourceKey(sourceKey: String)
+}
+
+

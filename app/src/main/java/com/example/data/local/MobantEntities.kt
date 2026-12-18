@@ -87,3 +87,15 @@ data class TutorialStepEntity(
     val createdAtEpochMs: Long = System.currentTimeMillis(),
 )
 
+@Entity(tableName = "image_edit_recipes")
+data class ImageEditRecipeEntity(
+    @PrimaryKey val sourceKey: String,
+    val displayName: String,
+    val recipeJson: String,
+    val exportFormat: String = "PNG",
+    val exportQuality: Int = 92,
+    val exportResize: String = "ORIGINAL",
+    val updatedAtEpochMs: Long = System.currentTimeMillis(),
+)
+
+

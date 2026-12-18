@@ -31,6 +31,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesomeMotion
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
@@ -41,12 +42,15 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Unarchive
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -77,6 +81,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -87,6 +93,7 @@ import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.storage.SafEntry
 import com.example.data.storage.WorkspaceStorageEngine
 import com.example.data.storage.ZipArchiveExtractor
+import com.example.ui.editor.BatchImageEditorDialog
 import com.example.ui.editor.isEditableImageFile
 import com.example.ui.viewmodel.ArtifactFilter
 import com.example.ui.viewmodel.FileSourceMode
@@ -104,6 +111,7 @@ fun FileManagerMiniAppScreen(
     var showNewNoteDialog by remember { mutableStateOf(false) }
     var compactShowingDetail by remember { mutableStateOf(false) }
     var pendingZipToExtract by remember { mutableStateOf<Pair<Uri, String>?>(null) }
+    var showBatchEditor by remember { mutableStateOf(false) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10),
@@ -131,7 +139,12 @@ fun FileManagerMiniAppScreen(
                     if (c.moveToFirst()) c.getString(0) else null
                 }
             }.getOrNull() ?: "archive.zip"
-            pendingZipToExtract = zipUri to name
+            val mime = context.contentResolver.getType(zipUri).orEmpty()
+            if (ZipArchiveExtractor.isSupportedArchive(mime, name)) {
+                pendingZipToExtract = zipUri to name
+            } else {
+                viewModel.emitSnackbarMessage("Unsupported archive. Choose .zip, .tar, .tar.gz, .tgz, or .7z.")
+            }
         }
     }
 
@@ -171,8 +184,9 @@ fun FileManagerMiniAppScreen(
                     onOpenNewFolder = { showNewFolderDialog = true },
                     onOpenNewNote = { showNewNoteDialog = true },
                     onPickZipArchive = {
-                        pickZipArchiveLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+                        pickZipArchiveLauncher.launch(arrayOf("*/*"))
                     },
+                    onOpenBatchEdit = { showBatchEditor = true },
                     onItemClicked = { compactShowingDetail = true },
                     modifier = Modifier
                         .weight(0.46f)
@@ -234,8 +248,9 @@ fun FileManagerMiniAppScreen(
                         onOpenNewFolder = { showNewFolderDialog = true },
                         onOpenNewNote = { showNewNoteDialog = true },
                         onPickZipArchive = {
-                            pickZipArchiveLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+                            pickZipArchiveLauncher.launch(arrayOf("*/*"))
                         },
+                        onOpenBatchEdit = { showBatchEditor = true },
                         onItemClicked = { compactShowingDetail = true },
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -322,14 +337,15 @@ fun FileManagerMiniAppScreen(
 
     pendingZipToExtract?.let { (zipUri, archiveName) ->
         val targetWorkspaceFolder = uiState.selectedWorkspaceFolderFilter ?: WorkspaceStorageEngine.FOLDER_IMPORTS
+        val formatLabel = ZipArchiveExtractor.detectFormat("", archiveName)?.label ?: "Archive"
         AlertDialog(
             onDismissRequest = { pendingZipToExtract = null },
             icon = { Icon(Icons.Filled.FolderZip, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
-            title = { Text("Unzip $archiveName") },
+            title = { Text("Extract $archiveName") },
             text = {
                 Text(
-                    "Choose where to extract ${ZipArchiveExtractor.folderNameForArchive(archiveName)}/. " +
-                        "Zip-Slip traversal paths and macOS metadata files are automatically filtered out.",
+                    "Choose where to extract this $formatLabel archive into ${ZipArchiveExtractor.folderNameForArchive(archiveName)}/. " +
+                        "Path-traversal entries and macOS metadata files are automatically filtered out. Password-protected ZIP/7Z files will prompt for a password.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             },
@@ -361,6 +377,87 @@ fun FileManagerMiniAppScreen(
             },
         )
     }
+
+    uiState.archivePasswordRequest?.let { req ->
+        var password by remember(req) { mutableStateOf("") }
+        var showPassword by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = viewModel::dismissArchivePasswordRequest,
+            icon = { Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            title = { Text("Password Required") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Enter the password to extract ${req.archiveName}.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    if (req.errorMessage != null) {
+                        Text(
+                            text = req.errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        singleLine = true,
+                        label = { Text("Archive password") },
+                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showPassword = !showPassword }) {
+                                Icon(
+                                    imageVector = if (showPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                    contentDescription = if (showPassword) "Hide password" else "Show password",
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("archive_password_input"),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.submitArchivePassword(password) },
+                    enabled = password.isNotEmpty(),
+                    modifier = Modifier.testTag("archive_password_confirm_button"),
+                ) {
+                    Text("Extract")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissArchivePasswordRequest) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    if (showBatchEditor) {
+        val workspaceImages = remember(uiState.artifacts) {
+            uiState.artifacts.filter { isEditableImageFile(it.mimeType, it.name) }
+        }
+        BatchImageEditorDialog(
+            images = workspaceImages,
+            workspaceFolders = uiState.workspaceFolders,
+            defaultOutputFolder = uiState.selectedWorkspaceFolderFilter ?: uiState.activeTargetFolder,
+            hasActiveEditorRecipe = false,
+            isRunning = uiState.isBatchProcessing,
+            progress = uiState.batchProgress,
+            resolveFile = viewModel.repository.storageEngine::resolveFile,
+            onStartBatch = { selected, config ->
+                viewModel.runBatchImageEdit(
+                    artifacts = selected,
+                    config = config,
+                    fromMiniApp = "File Manager",
+                    onComplete = { showBatchEditor = false },
+                )
+            },
+            onDismiss = { showBatchEditor = false },
+        )
+    }
 }
 
 @Composable
@@ -372,6 +469,7 @@ private fun FileBrowserPane(
     onOpenNewFolder: () -> Unit,
     onOpenNewNote: () -> Unit,
     onPickZipArchive: () -> Unit,
+    onOpenBatchEdit: () -> Unit,
     onItemClicked: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -469,7 +567,17 @@ private fun FileBrowserPane(
             ) {
                 Icon(Icons.Filled.Unarchive, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Unzip Archive")
+                Text("Extract Archive")
+            }
+
+            OutlinedButton(
+                onClick = onOpenBatchEdit,
+                enabled = !uiState.isBatchProcessing,
+                modifier = Modifier.testTag("files_batch_edit_button"),
+            ) {
+                Icon(Icons.Filled.AutoAwesomeMotion, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Batch Edit")
             }
         }
 
@@ -570,6 +678,7 @@ private fun FileBrowserPane(
                             isSelected = uiState.selectedArtifact?.id == artifact.id,
                             sizeFormatted = Formatter.formatShortFileSize(context, artifact.sizeBytes),
                             cacheBustToken = uiState.imageCacheBustToken,
+                            hasSavedRecipe = "artifact:${artifact.id}" in uiState.editedRecipeKeys,
                             resolveFile = viewModel.repository.storageEngine::resolveFile,
                             onClick = {
                                 viewModel.selectWorkspaceArtifact(artifact)
@@ -689,6 +798,7 @@ private fun WorkspaceArtifactRow(
     isSelected: Boolean,
     sizeFormatted: String,
     cacheBustToken: Long,
+    hasSavedRecipe: Boolean,
     resolveFile: (String) -> java.io.File,
     onClick: () -> Unit,
     onEditImage: () -> Unit,
@@ -757,9 +867,12 @@ private fun WorkspaceArtifactRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "/${artifact.folderName} • $sizeFormatted • ${artifact.sourceMiniApp}",
+                    text = buildString {
+                        append("/${artifact.folderName} • $sizeFormatted • ${artifact.sourceMiniApp}")
+                        if (hasSavedRecipe) append(" • Recipe saved")
+                    },
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (hasSavedRecipe) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                 )
             }

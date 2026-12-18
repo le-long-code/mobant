@@ -30,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.AutoAwesomeMotion
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Brush
@@ -93,6 +94,7 @@ fun ImageEditorMiniAppScreen(
 
     var showWorkspacePicker by remember { mutableStateOf(false) }
     var showAddTextDialog by remember { mutableStateOf(false) }
+    var showBatchEditor by remember { mutableStateOf(false) }
     var pendingUndoSnapshot by remember { mutableStateOf<ImageEditRecipe?>(null) }
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
@@ -136,6 +138,7 @@ fun ImageEditorMiniAppScreen(
             onPickPhoto = launchPhotoPicker,
             onBrowseWorkspace = { showWorkspacePicker = true },
             onOpenCamera = { viewModel.navigateTo(MiniAppId.CAMERA) },
+            onOpenBatch = { showBatchEditor = true },
             modifier = modifier,
         )
     } else {
@@ -144,6 +147,7 @@ fun ImageEditorMiniAppScreen(
                 editorState = editorState,
                 onPickNew = launchPhotoPicker,
                 onOpenWorkspace = { showWorkspacePicker = true },
+                onOpenBatch = { showBatchEditor = true },
                 onUndo = controller::undo,
                 onRedo = controller::redo,
                 onToggleCompare = { controller.setCompareOriginal(!editorState.compareOriginal) },
@@ -332,6 +336,27 @@ fun ImageEditorMiniAppScreen(
             onDismiss = { showAddTextDialog = false },
         )
     }
+
+    if (showBatchEditor) {
+        BatchImageEditorDialog(
+            images = workspaceImages,
+            workspaceFolders = uiState.workspaceFolders,
+            defaultOutputFolder = uiState.activeTargetFolder,
+            hasActiveEditorRecipe = editorState.source != null && !editorState.recipe.isPristine,
+            isRunning = uiState.isBatchProcessing,
+            progress = uiState.batchProgress,
+            resolveFile = viewModel.repository.storageEngine::resolveFile,
+            onStartBatch = { selected, config ->
+                viewModel.runBatchImageEdit(
+                    artifacts = selected,
+                    config = config,
+                    fromMiniApp = "Image Editor",
+                    onComplete = { showBatchEditor = false },
+                )
+            },
+            onDismiss = { showBatchEditor = false },
+        )
+    }
 }
 
 @Composable
@@ -339,6 +364,7 @@ private fun EditorTopActionBar(
     editorState: ImageEditorUiState,
     onPickNew: () -> Unit,
     onOpenWorkspace: () -> Unit,
+    onOpenBatch: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onToggleCompare: () -> Unit,
@@ -368,10 +394,18 @@ private fun EditorTopActionBar(
                 Text(
                     text = buildString {
                         append(editorState.source?.originLabel.orEmpty())
-                        if (editorState.isDirty) append(" • Modified")
+                        if (editorState.hasSavedRecipe) {
+                            append(" • Recipe saved")
+                        } else if (editorState.isDirty) {
+                            append(" • Modified")
+                        }
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (editorState.isDirty) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = when {
+                        editorState.hasSavedRecipe -> MaterialTheme.colorScheme.primary
+                        editorState.isDirty -> MaterialTheme.colorScheme.secondary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     maxLines = 1,
                 )
             }
@@ -385,6 +419,9 @@ private fun EditorTopActionBar(
                 }
                 IconButton(onClick = onOpenWorkspace, modifier = Modifier.testTag("editor_open_workspace_button")) {
                     Icon(Icons.Filled.FolderCopy, contentDescription = "Open workspace image")
+                }
+                IconButton(onClick = onOpenBatch, modifier = Modifier.testTag("editor_open_batch_button")) {
+                    Icon(Icons.Filled.AutoAwesomeMotion, contentDescription = "Batch edit images")
                 }
                 IconButton(
                     onClick = onUndo,
@@ -590,6 +627,7 @@ private fun ImageEditorEmptyState(
     onPickPhoto: () -> Unit,
     onBrowseWorkspace: () -> Unit,
     onOpenCamera: () -> Unit,
+    onOpenBatch: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Box(
@@ -667,6 +705,16 @@ private fun ImageEditorEmptyState(
                         Spacer(Modifier.width(6.dp))
                         Text("Camera")
                     }
+                }
+                OutlinedButton(
+                    onClick = onOpenBatch,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("editor_empty_batch_button"),
+                ) {
+                    Icon(Icons.Filled.AutoAwesomeMotion, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Batch Edit Workspace Images")
                 }
             }
         }

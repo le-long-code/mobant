@@ -286,6 +286,8 @@ data class ImageEditorUiState(
     val errorMessage: String? = null,
     val histogram: ImageHistogram? = null,
     val cacheBustToken: Long = 0L,
+    val hasSavedRecipe: Boolean = false,
+    val recipeSavedAtEpochMs: Long? = null,
 ) {
     val canUndo: Boolean get() = undoStack.isNotEmpty()
     val canRedo: Boolean get() = redoStack.isNotEmpty()

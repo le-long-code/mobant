@@ -8,14 +8,33 @@ import java.io.BufferedInputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
-import java.util.zip.ZipEntry
-import java.util.zip.ZipInputStream
+import java.util.zip.GZIPInputStream
+import net.lingala.zip4j.ZipFile as Zip4jFile
+import net.lingala.zip4j.exception.ZipException
+import org.apache.commons.compress.PasswordRequiredException
+import org.apache.commons.compress.archivers.sevenz.SevenZFile
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.tukaani.xz.CorruptedInputException
+
+enum class ArchiveFormat(val label: String) {
+    ZIP("ZIP"),
+    TAR("TAR"),
+    TAR_GZ("TAR.GZ"),
+    SEVEN_Z("7Z"),
+}
+
+class ArchivePasswordRequiredException(
+    message: String,
+    val isInvalidPassword: Boolean = false,
+) : IOException(message)
 
 data class ZipArchiveSummary(
     val fileCount: Int,
     val directoryCount: Int,
     val totalUncompressedBytes: Long,
     val sampleEntries: List<String>,
+    val format: ArchiveFormat = ArchiveFormat.ZIP,
+    val isEncrypted: Boolean = false,
 )
 
 data class ExtractedWorkspaceFile(
@@ -33,17 +52,19 @@ data class ZipExtractionResult(
     val extractedDirCount: Int,
     val totalBytesExtracted: Long,
     val skippedCount: Int,
+    val format: ArchiveFormat = ArchiveFormat.ZIP,
     val workspaceFiles: List<ExtractedWorkspaceFile> = emptyList(),
 )
 
 /**
- * Security-hardened ZIP extractor supporting both scoped MOBANT workspace folders
- * and Android Storage Access Framework (SAF) tablet directories.
+ * Security-hardened multi-format archive extractor supporting:
+ * - ZIP (including ZipCrypto & AES-256 password-protected archives via Zip4j)
+ * - TAR
+ * - TAR.GZ / TGZ
+ * - 7Z (including encrypted archives via Commons Compress + XZ)
  *
- * Protects against:
- * - Zip Slip (path traversal via `../` or absolute paths)
- * - Zip bombs (entry count, single-file size, and total uncompressed byte caps)
- * - Empty/corrupt entries and macOS metadata noise (`__MACOSX/`, `._*`)
+ * Works against both scoped MOBANT workspace folders and Android SAF tablet directories.
+ * Protects against Zip Slip, Zip bombs, and macOS metadata noise (`__MACOSX/`, `._*`).
  */
 object ZipArchiveExtractor {
 
@@ -52,19 +73,37 @@ object ZipArchiveExtractor {
     const val MAX_TOTAL_BYTES = 512L * 1024L * 1024L // 512 MB
     private const val BUFFER_SIZE = 16 * 1024
 
-    fun isZipArchive(mimeType: String, name: String): Boolean {
+    fun detectFormat(mimeType: String, name: String): ArchiveFormat? {
         val lowerName = name.lowercase()
         val lowerMime = mimeType.lowercase()
-        return lowerName.endsWith(".zip") ||
+        return when {
+            lowerName.endsWith(".tar.gz") || lowerName.endsWith(".tgz") -> ArchiveFormat.TAR_GZ
+            lowerName.endsWith(".tar") -> ArchiveFormat.TAR
+            lowerName.endsWith(".7z") -> ArchiveFormat.SEVEN_Z
+            lowerName.endsWith(".zip") -> ArchiveFormat.ZIP
+            lowerMime == "application/x-7z-compressed" -> ArchiveFormat.SEVEN_Z
+            lowerMime == "application/gzip" || lowerMime == "application/x-gzip" -> ArchiveFormat.TAR_GZ
+            lowerMime == "application/x-tar" || lowerMime == "application/tar" -> ArchiveFormat.TAR
             lowerMime == "application/zip" ||
-            lowerMime == "application/x-zip-compressed" ||
-            lowerMime == "application/x-zip"
+                lowerMime == "application/x-zip-compressed" ||
+                lowerMime == "application/x-zip" -> ArchiveFormat.ZIP
+            else -> null
+        }
     }
 
+    fun isSupportedArchive(mimeType: String, name: String): Boolean =
+        detectFormat(mimeType, name) != null
+
+    fun isZipArchive(mimeType: String, name: String): Boolean =
+        isSupportedArchive(mimeType, name)
+
     fun folderNameForArchive(archiveFileName: String): String {
-        val stripped = archiveFileName
-            .substringBeforeLast('.', archiveFileName)
-            .ifBlank { "extracted_archive" }
+        val lower = archiveFileName.lowercase()
+        val stripped = when {
+            lower.endsWith(".tar.gz") -> archiveFileName.dropLast(7)
+            lower.endsWith(".tgz") -> archiveFileName.dropLast(4)
+            else -> archiveFileName.substringBeforeLast('.', archiveFileName)
+        }.ifBlank { "extracted_archive" }
         return stripped
             .trim()
             .replace(Regex("[^a-zA-Z0-9._\\- ]"), "_")
@@ -88,12 +127,15 @@ object ZipArchiveExtractor {
             "mp4" -> "video/mp4"
             "pdf" -> "application/pdf"
             "zip" -> "application/zip"
+            "tar" -> "application/x-tar"
+            "gz", "tgz" -> "application/gzip"
+            "7z" -> "application/x-7z-compressed"
             else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
         }
     }
 
     /**
-     * Normalizes a raw ZIP entry path into safe relative segments, or returns null
+     * Normalizes a raw archive entry path into safe relative segments, or returns null
      * if the entry should be rejected (traversal attempt) or ignored (macOS metadata).
      */
     fun sanitizeEntrySegments(rawEntryName: String, skipMacOsMetadata: Boolean = true): List<String>? {
@@ -116,41 +158,155 @@ object ZipArchiveExtractor {
         }.takeIf { parts -> parts.all { it.isNotEmpty() && it != "." && it != ".." } }
     }
 
-    fun inspectArchive(inputStream: InputStream): ZipArchiveSummary {
+    fun inspectArchiveFile(file: File, archiveFileName: String, password: String? = null): ZipArchiveSummary {
+        val format = detectFormat("", archiveFileName) ?: ArchiveFormat.ZIP
+        val samples = mutableListOf<String>()
         var fileCount = 0
         var dirCount = 0
         var totalBytes = 0L
-        val samples = mutableListOf<String>()
+        var encrypted = false
 
-        ZipInputStream(BufferedInputStream(inputStream)).use { zis ->
-            var entry: ZipEntry? = zis.nextEntry
-            var inspected = 0
-            while (entry != null && inspected < MAX_ENTRIES) {
-                inspected++
-                val segments = sanitizeEntrySegments(entry.name)
-                if (segments != null) {
-                    val cleanPath = segments.joinToString("/")
-                    if (entry.isDirectory) {
+        when (format) {
+            ArchiveFormat.ZIP -> {
+                val zf = createZip4jFile(file, password)
+                encrypted = runCatching { zf.isEncrypted }.getOrDefault(false)
+                val headers = zf.fileHeaders
+                for (header in headers.take(MAX_ENTRIES)) {
+                    val segments = sanitizeEntrySegments(header.fileName) ?: continue
+                    if (header.isDirectory) {
                         dirCount++
                     } else {
                         fileCount++
-                        if (entry.size > 0L) {
-                            totalBytes += entry.size
-                        }
-                        if (samples.size < 12) {
-                            samples.add(cleanPath)
+                        if (header.uncompressedSize > 0L) totalBytes += header.uncompressedSize
+                        if (samples.size < 12) samples.add(segments.joinToString("/"))
+                    }
+                }
+            }
+            ArchiveFormat.TAR, ArchiveFormat.TAR_GZ -> {
+                file.inputStream().use { rawIn ->
+                    val stream = wrapTarStream(rawIn, format)
+                    stream.use { tis ->
+                        var entry = tis.nextTarEntry
+                        var inspected = 0
+                        while (entry != null && inspected < MAX_ENTRIES) {
+                            inspected++
+                            val segments = sanitizeEntrySegments(entry.name)
+                            if (segments != null) {
+                                if (entry.isDirectory) {
+                                    dirCount++
+                                } else {
+                                    fileCount++
+                                    if (entry.size > 0L) totalBytes += entry.size
+                                    if (samples.size < 12) samples.add(segments.joinToString("/"))
+                                }
+                            }
+                            entry = tis.nextTarEntry
                         }
                     }
                 }
-                zis.closeEntry()
-                entry = zis.nextEntry
+            }
+            ArchiveFormat.SEVEN_Z -> {
+                try {
+                    openSevenZ(file, password).use { sevenZ ->
+                        var entry = sevenZ.nextEntry
+                        var inspected = 0
+                        while (entry != null && inspected < MAX_ENTRIES) {
+                            inspected++
+                            val segments = sanitizeEntrySegments(entry.name)
+                            if (segments != null) {
+                                if (entry.isDirectory) {
+                                    dirCount++
+                                } else {
+                                    fileCount++
+                                    if (entry.size > 0L) totalBytes += entry.size
+                                    if (samples.size < 12) samples.add(segments.joinToString("/"))
+                                }
+                            }
+                            entry = sevenZ.nextEntry
+                        }
+                    }
+                } catch (_: PasswordRequiredException) {
+                    encrypted = true
+                }
             }
         }
+
         return ZipArchiveSummary(
             fileCount = fileCount,
             directoryCount = dirCount,
             totalUncompressedBytes = totalBytes,
             sampleEntries = samples,
+            format = format,
+            isEncrypted = encrypted,
+        )
+    }
+
+    fun inspectArchive(inputStream: InputStream, archiveFileName: String = "archive.zip"): ZipArchiveSummary {
+        val format = detectFormat("", archiveFileName) ?: ArchiveFormat.ZIP
+        if (format == ArchiveFormat.TAR || format == ArchiveFormat.TAR_GZ) {
+            var fileCount = 0
+            var dirCount = 0
+            var totalBytes = 0L
+            val samples = mutableListOf<String>()
+            wrapTarStream(inputStream, format).use { tis ->
+                var entry = tis.nextTarEntry
+                var inspected = 0
+                while (entry != null && inspected < MAX_ENTRIES) {
+                    inspected++
+                    val segments = sanitizeEntrySegments(entry.name)
+                    if (segments != null) {
+                        if (entry.isDirectory) {
+                            dirCount++
+                        } else {
+                            fileCount++
+                            if (entry.size > 0L) totalBytes += entry.size
+                            if (samples.size < 12) samples.add(segments.joinToString("/"))
+                        }
+                    }
+                    entry = tis.nextTarEntry
+                }
+            }
+            return ZipArchiveSummary(fileCount, dirCount, totalBytes, samples, format = format)
+        }
+
+        val tmp = copyStreamToTempFile(null, inputStream, archiveFileName)
+        return try {
+            inspectArchiveFile(tmp, archiveFileName)
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    fun extractFileToDirectory(
+        archiveFile: File,
+        parentDir: File,
+        archiveFileName: String,
+        password: String? = null,
+        onProgress: ((extractedFiles: Int, currentEntry: String) -> Unit)? = null,
+    ): ZipExtractionResult {
+        val format = detectFormat("", archiveFileName)
+            ?: throw IOException("Unsupported archive format: $archiveFileName")
+        if (!parentDir.exists()) parentDir.mkdirs()
+
+        val targetRoot = allocateUniqueDir(parentDir, folderNameForArchive(archiveFileName))
+        val sink = LocalDirectorySink(targetRoot)
+        val stats = extractArchiveFileToSink(
+            archiveFile = archiveFile,
+            format = format,
+            sink = sink,
+            archiveFileName = archiveFileName,
+            password = password,
+            onProgress = onProgress,
+        )
+        return ZipExtractionResult(
+            destinationLabel = targetRoot.name,
+            extractedFolderName = targetRoot.name,
+            extractedFileCount = stats.fileCount,
+            extractedDirCount = stats.dirCount,
+            totalBytesExtracted = stats.totalBytes,
+            skippedCount = stats.skipped,
+            format = format,
+            workspaceFiles = sink.extractedFiles,
         )
     }
 
@@ -158,116 +314,57 @@ object ZipArchiveExtractor {
         inputStream: InputStream,
         parentDir: File,
         archiveFileName: String,
+        password: String? = null,
+        cacheDir: File? = null,
         onProgress: ((extractedFiles: Int, currentEntry: String) -> Unit)? = null,
     ): ZipExtractionResult {
+        val format = detectFormat("", archiveFileName)
+            ?: throw IOException("Unsupported archive format: $archiveFileName")
         if (!parentDir.exists()) parentDir.mkdirs()
-        val baseFolderName = folderNameForArchive(archiveFileName)
-        var targetRoot = File(parentDir, baseFolderName)
-        if (targetRoot.exists()) {
-            var counter = 1
-            while (File(parentDir, "${baseFolderName}_$counter").exists()) {
-                counter++
-            }
-            targetRoot = File(parentDir, "${baseFolderName}_$counter")
-        }
-        targetRoot.mkdirs()
-        val canonicalRoot = targetRoot.canonicalFile
-        val rootPrefix = canonicalRoot.path + File.separator
 
-        val extractedFiles = mutableListOf<ExtractedWorkspaceFile>()
-        var dirCount = 0
-        var totalBytes = 0L
-        var skipped = 0
-        var entryCounter = 0
-        val buffer = ByteArray(BUFFER_SIZE)
-
-        ZipInputStream(BufferedInputStream(inputStream)).use { zis ->
-            var entry: ZipEntry? = zis.nextEntry
-            while (entry != null) {
-                entryCounter++
-                if (entryCounter > MAX_ENTRIES) {
-                    throw IOException("Archive exceeds safety limit of $MAX_ENTRIES entries.")
-                }
-
-                val segments = sanitizeEntrySegments(entry.name)
-                if (segments == null) {
-                    skipped++
-                    zis.closeEntry()
-                    entry = zis.nextEntry
-                    continue
-                }
-
-                val targetFile = File(canonicalRoot, segments.joinToString(File.separator)).canonicalFile
-                val isInsideRoot = targetFile.path == canonicalRoot.path || targetFile.path.startsWith(rootPrefix)
-                if (!isInsideRoot) {
-                    throw SecurityException("Blocked unsafe ZIP path traversal: ${entry.name}")
-                }
-
-                if (entry.isDirectory) {
-                    if (!targetFile.exists() && targetFile.mkdirs()) {
-                        dirCount++
-                    }
-                } else {
-                    targetFile.parentFile?.mkdirs()
-                    var entryBytes = 0L
-                    targetFile.outputStream().buffered().use { out ->
-                        while (true) {
-                            val read = zis.read(buffer)
-                            if (read <= 0) break
-                            entryBytes += read
-                            totalBytes += read
-                            if (entryBytes > MAX_SINGLE_FILE_BYTES) {
-                                throw IOException("Entry '${entry.name}' exceeds single-file limit (128 MB).")
-                            }
-                            if (totalBytes > MAX_TOTAL_BYTES) {
-                                throw IOException("Archive exceeds maximum extracted size limit (512 MB).")
-                            }
-                            out.write(buffer, 0, read)
-                        }
-                    }
-                    val displayName = targetFile.name
-                    val relFromDest = segments.joinToString("/")
-                    extractedFiles.add(
-                        ExtractedWorkspaceFile(
-                            file = targetFile,
-                            relativePathFromDest = relFromDest,
-                            displayName = displayName,
-                            mimeType = guessMimeType(displayName),
-                            sizeBytes = entryBytes,
-                        ),
-                    )
-                    onProgress?.invoke(extractedFiles.size, relFromDest)
-                }
-
-                zis.closeEntry()
-                entry = zis.nextEntry
-            }
+        if (format == ArchiveFormat.TAR || format == ArchiveFormat.TAR_GZ) {
+            val targetRoot = allocateUniqueDir(parentDir, folderNameForArchive(archiveFileName))
+            val sink = LocalDirectorySink(targetRoot)
+            val stats = extractTarStreamToSink(inputStream, format, sink, onProgress)
+            return ZipExtractionResult(
+                destinationLabel = targetRoot.name,
+                extractedFolderName = targetRoot.name,
+                extractedFileCount = stats.fileCount,
+                extractedDirCount = stats.dirCount,
+                totalBytesExtracted = stats.totalBytes,
+                skippedCount = stats.skipped,
+                format = format,
+                workspaceFiles = sink.extractedFiles,
+            )
         }
 
-        return ZipExtractionResult(
-            destinationLabel = targetRoot.name,
-            extractedFolderName = targetRoot.name,
-            extractedFileCount = extractedFiles.size,
-            extractedDirCount = dirCount,
-            totalBytesExtracted = totalBytes,
-            skippedCount = skipped,
-            workspaceFiles = extractedFiles,
-        )
+        val tmp = copyStreamToTempFile(cacheDir ?: parentDir, inputStream, archiveFileName)
+        return try {
+            extractFileToDirectory(
+                archiveFile = tmp,
+                parentDir = parentDir,
+                archiveFileName = archiveFileName,
+                password = password,
+                onProgress = onProgress,
+            )
+        } finally {
+            tmp.delete()
+        }
     }
 
     /**
-     * Extracts a ZIP archive (from any SAF/content URI or local File URI) directly into a
-     * writable Android tablet SAF folder ([destinationTreeUri]), creating a subfolder named
-     * after the archive.
+     * Extracts a ZIP, TAR, TAR.GZ/TGZ, or 7Z archive directly into a writable Android SAF folder.
      */
     fun extractUriToSafFolder(
         context: Context,
         zipUri: Uri,
         archiveFileName: String,
         destinationTreeUri: Uri,
+        password: String? = null,
         onProgress: ((extractedFiles: Int, currentEntry: String) -> Unit)? = null,
     ): ZipExtractionResult {
-        val resolver = context.contentResolver
+        val format = detectFormat("", archiveFileName)
+            ?: throw IOException("Unsupported archive format: $archiveFileName")
         val parentDoc = DocumentFile.fromTreeUri(context, destinationTreeUri)
             ?: throw IOException("Cannot access selected tablet folder.")
         if (!parentDoc.exists() || !parentDoc.isDirectory) {
@@ -277,51 +374,419 @@ object ZipArchiveExtractor {
             throw IOException("Selected tablet folder is read-only. Choose a writable folder.")
         }
 
-        val inputStream = resolver.openInputStream(zipUri)
+        val inputStream = context.contentResolver.openInputStream(zipUri)
             ?: throw IOException("Unable to open archive '$archiveFileName'.")
 
         return inputStream.use { rawIn ->
-            extractStreamToSafDocument(
-                context = context,
-                inputStream = rawIn,
-                parentDoc = parentDoc,
-                archiveFileName = archiveFileName,
-                onProgress = onProgress,
-            )
+            if (format == ArchiveFormat.TAR || format == ArchiveFormat.TAR_GZ) {
+                val sink = SafDirectorySink(context, parentDoc, folderNameForArchive(archiveFileName))
+                val stats = try {
+                    extractTarStreamToSink(rawIn, format, sink, onProgress)
+                } catch (e: Exception) {
+                    sink.cleanupOnFailure()
+                    throw e
+                }
+                val parentName = parentDoc.name ?: "Tablet Folder"
+                ZipExtractionResult(
+                    destinationLabel = "$parentName/${sink.rootFolderName}",
+                    extractedFolderName = sink.rootFolderName,
+                    extractedFileCount = stats.fileCount,
+                    extractedDirCount = stats.dirCount,
+                    totalBytesExtracted = stats.totalBytes,
+                    skippedCount = stats.skipped,
+                    format = format,
+                )
+            } else {
+                val tmp = copyStreamToTempFile(context.cacheDir, rawIn, archiveFileName)
+                val sink = SafDirectorySink(context, parentDoc, folderNameForArchive(archiveFileName))
+                try {
+                    val stats = extractArchiveFileToSink(
+                        archiveFile = tmp,
+                        format = format,
+                        sink = sink,
+                        archiveFileName = archiveFileName,
+                        password = password,
+                        onProgress = onProgress,
+                    )
+                    val parentName = parentDoc.name ?: "Tablet Folder"
+                    ZipExtractionResult(
+                        destinationLabel = "$parentName/${sink.rootFolderName}",
+                        extractedFolderName = sink.rootFolderName,
+                        extractedFileCount = stats.fileCount,
+                        extractedDirCount = stats.dirCount,
+                        totalBytesExtracted = stats.totalBytes,
+                        skippedCount = stats.skipped,
+                        format = format,
+                    )
+                } catch (e: Exception) {
+                    sink.cleanupOnFailure()
+                    throw e
+                } finally {
+                    tmp.delete()
+                }
+            }
         }
     }
 
-    fun extractStreamToSafDocument(
-        context: Context,
-        inputStream: InputStream,
-        parentDoc: DocumentFile,
+    private data class ExtractionStats(
+        val fileCount: Int,
+        val dirCount: Int,
+        val totalBytes: Long,
+        val skipped: Int,
+    )
+
+    private fun extractArchiveFileToSink(
+        archiveFile: File,
+        format: ArchiveFormat,
+        sink: ExtractionSink,
         archiveFileName: String,
-        onProgress: ((extractedFiles: Int, currentEntry: String) -> Unit)? = null,
-    ): ZipExtractionResult {
-        val baseFolderName = folderNameForArchive(archiveFileName)
-        var folderName = baseFolderName
-        var counter = 1
-        while (parentDoc.findFile(folderName) != null) {
-            folderName = "${baseFolderName}_$counter"
-            counter++
+        password: String?,
+        onProgress: ((Int, String) -> Unit)?,
+    ): ExtractionStats {
+        return when (format) {
+            ArchiveFormat.ZIP -> extractZip4jToSink(archiveFile, sink, archiveFileName, password, onProgress)
+            ArchiveFormat.SEVEN_Z -> extractSevenZToSink(archiveFile, sink, archiveFileName, password, onProgress)
+            ArchiveFormat.TAR, ArchiveFormat.TAR_GZ -> archiveFile.inputStream().use { input ->
+                extractTarStreamToSink(input, format, sink, onProgress)
+            }
+        }
+    }
+
+    private fun extractZip4jToSink(
+        archiveFile: File,
+        sink: ExtractionSink,
+        archiveFileName: String,
+        password: String?,
+        onProgress: ((Int, String) -> Unit)?,
+    ): ExtractionStats {
+        val zf = createZip4jFile(archiveFile, password)
+        val headers = try {
+            zf.fileHeaders
+        } catch (e: ZipException) {
+            if (e.type == ZipException.Type.WRONG_PASSWORD) {
+                throw ArchivePasswordRequiredException("Incorrect password for '$archiveFileName'.", isInvalidPassword = true)
+            }
+            throw IOException("Could not read ZIP archive: ${e.message}", e)
         }
 
-        val targetRootDoc = parentDoc.createDirectory(folderName)
-            ?: throw IOException("Could not create folder '$folderName' in tablet storage.")
+        if (headers.any { it.isEncrypted } && password.isNullOrEmpty()) {
+            throw ArchivePasswordRequiredException("'$archiveFileName' is password-protected.")
+        }
 
-        val dirCache = mutableMapOf<String, DocumentFile>("" to targetRootDoc)
-        val resolver = context.contentResolver
         var fileCount = 0
         var dirCount = 0
         var totalBytes = 0L
         var skipped = 0
         var entryCounter = 0
-        val buffer = ByteArray(BUFFER_SIZE)
 
-        fun ensureSafDirectory(segments: List<String>): DocumentFile {
-            if (segments.isEmpty()) return targetRootDoc
+        for (header in headers) {
+            entryCounter++
+            if (entryCounter > MAX_ENTRIES) {
+                throw IOException("Archive exceeds safety limit of $MAX_ENTRIES entries.")
+            }
+            val segments = sanitizeEntrySegments(header.fileName)
+            if (segments == null) {
+                skipped++
+                continue
+            }
+            if (header.isDirectory) {
+                if (sink.ensureDirectory(segments)) dirCount++
+            } else {
+                try {
+                    zf.getInputStream(header).use { entryStream ->
+                        val bytesWritten = sink.writeFile(segments, entryStream, totalBytes)
+                        totalBytes += bytesWritten
+                    }
+                    fileCount++
+                    onProgress?.invoke(fileCount, segments.joinToString("/"))
+                } catch (e: ZipException) {
+                    if (e.type == ZipException.Type.WRONG_PASSWORD ||
+                        e.message?.contains("password", ignoreCase = true) == true
+                    ) {
+                        throw ArchivePasswordRequiredException(
+                            message = if (password.isNullOrEmpty()) {
+                                "'$archiveFileName' is password-protected."
+                            } else {
+                                "Incorrect password for '$archiveFileName'."
+                            },
+                            isInvalidPassword = !password.isNullOrEmpty(),
+                        )
+                    }
+                    throw IOException("Failed extracting '${header.fileName}': ${e.message}", e)
+                }
+            }
+        }
+        return ExtractionStats(fileCount, dirCount, totalBytes, skipped)
+    }
+
+    private fun extractSevenZToSink(
+        archiveFile: File,
+        sink: ExtractionSink,
+        archiveFileName: String,
+        password: String?,
+        onProgress: ((Int, String) -> Unit)?,
+    ): ExtractionStats {
+        var fileCount = 0
+        var dirCount = 0
+        var totalBytes = 0L
+        var skipped = 0
+        var entryCounter = 0
+
+        try {
+            openSevenZ(archiveFile, password).use { sevenZ ->
+                var entry = sevenZ.nextEntry
+                while (entry != null) {
+                    entryCounter++
+                    if (entryCounter > MAX_ENTRIES) {
+                        throw IOException("Archive exceeds safety limit of $MAX_ENTRIES entries.")
+                    }
+                    val segments = sanitizeEntrySegments(entry.name)
+                    if (segments == null) {
+                        skipped++
+                        entry = sevenZ.nextEntry
+                        continue
+                    }
+                    if (entry.isDirectory) {
+                        if (sink.ensureDirectory(segments)) dirCount++
+                    } else {
+                        val stream = object : InputStream() {
+                            override fun read(): Int = sevenZ.read()
+                            override fun read(b: ByteArray, off: Int, len: Int): Int = sevenZ.read(b, off, len)
+                        }
+                        val bytesWritten = sink.writeFile(segments, stream, totalBytes)
+                        totalBytes += bytesWritten
+                        fileCount++
+                        onProgress?.invoke(fileCount, segments.joinToString("/"))
+                    }
+                    entry = sevenZ.nextEntry
+                }
+            }
+        } catch (_: PasswordRequiredException) {
+            throw ArchivePasswordRequiredException(
+                message = if (password.isNullOrEmpty()) {
+                    "'$archiveFileName' is password-protected."
+                } else {
+                    "Incorrect password for '$archiveFileName'."
+                },
+                isInvalidPassword = !password.isNullOrEmpty(),
+            )
+        } catch (e: CorruptedInputException) {
+            if (!password.isNullOrEmpty()) {
+                throw ArchivePasswordRequiredException(
+                    "Incorrect password or corrupted 7Z archive '$archiveFileName'.",
+                    isInvalidPassword = true,
+                )
+            }
+            throw IOException("Corrupted 7Z archive: ${e.message}", e)
+        } catch (e: IOException) {
+            if (e is ArchivePasswordRequiredException) throw e
+            if (e.message?.contains("password", ignoreCase = true) == true ||
+                e.message?.contains("corrupt", ignoreCase = true) == true && !password.isNullOrEmpty()
+            ) {
+                throw ArchivePasswordRequiredException(
+                    message = if (password.isNullOrEmpty()) {
+                        "'$archiveFileName' is password-protected."
+                    } else {
+                        "Incorrect password for '$archiveFileName'."
+                    },
+                    isInvalidPassword = !password.isNullOrEmpty(),
+                )
+            }
+            throw e
+        }
+        return ExtractionStats(fileCount, dirCount, totalBytes, skipped)
+    }
+
+    private fun extractTarStreamToSink(
+        rawIn: InputStream,
+        format: ArchiveFormat,
+        sink: ExtractionSink,
+        onProgress: ((Int, String) -> Unit)?,
+    ): ExtractionStats {
+        var fileCount = 0
+        var dirCount = 0
+        var totalBytes = 0L
+        var skipped = 0
+        var entryCounter = 0
+
+        wrapTarStream(rawIn, format).use { tis ->
+            var entry = tis.nextTarEntry
+            while (entry != null) {
+                entryCounter++
+                if (entryCounter > MAX_ENTRIES) {
+                    throw IOException("Archive exceeds safety limit of $MAX_ENTRIES entries.")
+                }
+                // Skip symlinks and hardlinks for security
+                if (entry.isSymbolicLink || entry.isLink) {
+                    skipped++
+                    entry = tis.nextTarEntry
+                    continue
+                }
+                val segments = sanitizeEntrySegments(entry.name)
+                if (segments == null) {
+                    skipped++
+                    entry = tis.nextTarEntry
+                    continue
+                }
+                if (entry.isDirectory) {
+                    if (sink.ensureDirectory(segments)) dirCount++
+                } else {
+                    val bytesWritten = sink.writeFile(segments, tis, totalBytes)
+                    totalBytes += bytesWritten
+                    fileCount++
+                    onProgress?.invoke(fileCount, segments.joinToString("/"))
+                }
+                entry = tis.nextTarEntry
+            }
+        }
+        return ExtractionStats(fileCount, dirCount, totalBytes, skipped)
+    }
+
+    private fun wrapTarStream(rawIn: InputStream, format: ArchiveFormat): TarArchiveInputStream {
+        val buffered = BufferedInputStream(rawIn)
+        val decoded = if (format == ArchiveFormat.TAR_GZ) GZIPInputStream(buffered) else buffered
+        return TarArchiveInputStream(decoded)
+    }
+
+    private fun createZip4jFile(file: File, password: String?): Zip4jFile {
+        return if (!password.isNullOrEmpty()) {
+            Zip4jFile(file, password.toCharArray())
+        } else {
+            Zip4jFile(file)
+        }
+    }
+
+    private fun openSevenZ(file: File, password: String?): SevenZFile {
+        return if (!password.isNullOrEmpty()) {
+            SevenZFile(file, password.toCharArray())
+        } else {
+            SevenZFile(file)
+        }
+    }
+
+    private fun copyStreamToTempFile(cacheDir: File?, inputStream: InputStream, archiveFileName: String): File {
+        val dir = File(cacheDir ?: File(System.getProperty("java.io.tmpdir") ?: "."), "archive_tmp").apply {
+            if (!exists()) mkdirs()
+        }
+        val ext = archiveFileName.substringAfterLast('.', "tmp").take(8).replace(Regex("[^a-zA-Z0-9]"), "")
+        val tmpFile = File.createTempFile("mobant_arc_", ".$ext", dir)
+        val buffer = ByteArray(BUFFER_SIZE)
+        var total = 0L
+        try {
+            tmpFile.outputStream().buffered().use { out ->
+                while (true) {
+                    val read = inputStream.read(buffer)
+                    if (read <= 0) break
+                    total += read
+                    if (total > MAX_TOTAL_BYTES) {
+                        throw IOException("Archive file exceeds maximum supported size (512 MB).")
+                    }
+                    out.write(buffer, 0, read)
+                }
+            }
+        } catch (e: Exception) {
+            tmpFile.delete()
+            throw e
+        }
+        return tmpFile
+    }
+
+    private fun allocateUniqueDir(parentDir: File, baseFolderName: String): File {
+        var candidate = File(parentDir, baseFolderName)
+        var counter = 1
+        while (candidate.exists()) {
+            candidate = File(parentDir, "${baseFolderName}_$counter")
+            counter++
+        }
+        candidate.mkdirs()
+        return candidate
+    }
+
+    private interface ExtractionSink {
+        fun ensureDirectory(segments: List<String>): Boolean
+        fun writeFile(segments: List<String>, inputStream: InputStream, currentTotalBytes: Long): Long
+    }
+
+    private class LocalDirectorySink(targetRoot: File) : ExtractionSink {
+        private val canonicalRoot = targetRoot.canonicalFile
+        private val rootPrefix = canonicalRoot.path + File.separator
+        private val buffer = ByteArray(BUFFER_SIZE)
+        val extractedFiles = mutableListOf<ExtractedWorkspaceFile>()
+
+        override fun ensureDirectory(segments: List<String>): Boolean {
+            val target = resolveSafe(segments)
+            return !target.exists() && target.mkdirs()
+        }
+
+        override fun writeFile(segments: List<String>, inputStream: InputStream, currentTotalBytes: Long): Long {
+            val target = resolveSafe(segments)
+            target.parentFile?.mkdirs()
+            var entryBytes = 0L
+            target.outputStream().buffered().use { out ->
+                while (true) {
+                    val read = inputStream.read(buffer)
+                    if (read <= 0) break
+                    entryBytes += read
+                    if (entryBytes > MAX_SINGLE_FILE_BYTES) {
+                        throw IOException("Entry '${segments.joinToString("/")}' exceeds single-file limit (128 MB).")
+                    }
+                    if (currentTotalBytes + entryBytes > MAX_TOTAL_BYTES) {
+                        throw IOException("Archive exceeds maximum extracted size limit (512 MB).")
+                    }
+                    out.write(buffer, 0, read)
+                }
+            }
+            extractedFiles.add(
+                ExtractedWorkspaceFile(
+                    file = target,
+                    relativePathFromDest = segments.joinToString("/"),
+                    displayName = target.name,
+                    mimeType = guessMimeType(target.name),
+                    sizeBytes = entryBytes,
+                ),
+            )
+            return entryBytes
+        }
+
+        private fun resolveSafe(segments: List<String>): File {
+            val candidate = File(canonicalRoot, segments.joinToString(File.separator)).canonicalFile
+            val inside = candidate.path == canonicalRoot.path || candidate.path.startsWith(rootPrefix)
+            if (!inside) {
+                throw SecurityException("Blocked unsafe archive path traversal: ${segments.joinToString("/")}")
+            }
+            return candidate
+        }
+    }
+
+    private class SafDirectorySink(
+        private val context: Context,
+        parentDoc: DocumentFile,
+        baseFolderName: String,
+    ) : ExtractionSink {
+        val rootFolderName: String
+        private val targetRootDoc: DocumentFile
+        private val dirCache = mutableMapOf<String, DocumentFile>()
+        private val buffer = ByteArray(BUFFER_SIZE)
+        private var createdAnyFile = false
+
+        init {
+            var folderName = baseFolderName
+            var counter = 1
+            while (parentDoc.findFile(folderName) != null) {
+                folderName = "${baseFolderName}_$counter"
+                counter++
+            }
+            rootFolderName = folderName
+            targetRootDoc = parentDoc.createDirectory(folderName)
+                ?: throw IOException("Could not create folder '$folderName' in tablet storage.")
+            dirCache[""] = targetRootDoc
+        }
+
+        override fun ensureDirectory(segments: List<String>): Boolean {
+            if (segments.isEmpty()) return false
             var currentPath = ""
             var currentDoc = targetRootDoc
+            var createdAny = false
             for (segment in segments) {
                 currentPath = if (currentPath.isEmpty()) segment else "$currentPath/$segment"
                 val cached = dirCache[currentPath]
@@ -331,82 +796,54 @@ object ZipArchiveExtractor {
                     val existing = currentDoc.findFile(segment)?.takeIf { it.isDirectory }
                     val created = existing ?: currentDoc.createDirectory(segment)
                         ?: throw IOException("Could not create subfolder '$currentPath'")
-                    if (existing == null) dirCount++
+                    if (existing == null) createdAny = true
                     dirCache[currentPath] = created
                     currentDoc = created
                 }
             }
-            return currentDoc
+            return createdAny
         }
 
-        ZipInputStream(BufferedInputStream(inputStream)).use { zis ->
-            var entry: ZipEntry? = zis.nextEntry
-            while (entry != null) {
-                entryCounter++
-                if (entryCounter > MAX_ENTRIES) {
-                    throw IOException("Archive exceeds safety limit of $MAX_ENTRIES entries.")
-                }
+        override fun writeFile(segments: List<String>, inputStream: InputStream, currentTotalBytes: Long): Long {
+            val parentSegments = segments.dropLast(1)
+            val fileName = segments.last()
+            ensureDirectory(parentSegments)
+            val parentDoc = dirCache[parentSegments.joinToString("/")] ?: targetRootDoc
+            val mimeType = guessMimeType(fileName)
 
-                val segments = sanitizeEntrySegments(entry.name)
-                if (segments == null) {
-                    skipped++
-                    zis.closeEntry()
-                    entry = zis.nextEntry
-                    continue
-                }
+            val createdFile = parentDoc.createFile(mimeType, fileName)
+                ?: throw IOException("Could not create file '${segments.joinToString("/")}'")
 
-                if (entry.isDirectory) {
-                    ensureSafDirectory(segments)
-                } else {
-                    val parentSegments = segments.dropLast(1)
-                    val fileName = segments.last()
-                    val parentDirDoc = ensureSafDirectory(parentSegments)
-                    val mimeType = guessMimeType(fileName)
-
-                    val createdFile = parentDirDoc.createFile(mimeType, fileName)
-                        ?: throw IOException("Could not create file '${segments.joinToString("/")}'")
-
-                    var entryBytes = 0L
-                    try {
-                        val out = resolver.openOutputStream(createdFile.uri)
-                            ?: throw IOException("Unable to write to '$fileName'")
-                        out.buffered().use { bufferedOut ->
-                            while (true) {
-                                val read = zis.read(buffer)
-                                if (read <= 0) break
-                                entryBytes += read
-                                totalBytes += read
-                                if (entryBytes > MAX_SINGLE_FILE_BYTES) {
-                                    throw IOException("Entry '${entry.name}' exceeds single-file limit (128 MB).")
-                                }
-                                if (totalBytes > MAX_TOTAL_BYTES) {
-                                    throw IOException("Archive exceeds maximum extracted size limit (512 MB).")
-                                }
-                                bufferedOut.write(buffer, 0, read)
-                            }
+            var entryBytes = 0L
+            try {
+                val out = context.contentResolver.openOutputStream(createdFile.uri)
+                    ?: throw IOException("Unable to write to '$fileName'")
+                out.buffered().use { bufferedOut ->
+                    while (true) {
+                        val read = inputStream.read(buffer)
+                        if (read <= 0) break
+                        entryBytes += read
+                        if (entryBytes > MAX_SINGLE_FILE_BYTES) {
+                            throw IOException("Entry '${segments.joinToString("/")}' exceeds single-file limit (128 MB).")
                         }
-                    } catch (e: Exception) {
-                        createdFile.delete()
-                        throw e
+                        if (currentTotalBytes + entryBytes > MAX_TOTAL_BYTES) {
+                            throw IOException("Archive exceeds maximum extracted size limit (512 MB).")
+                        }
+                        bufferedOut.write(buffer, 0, read)
                     }
-
-                    fileCount++
-                    onProgress?.invoke(fileCount, segments.joinToString("/"))
                 }
+                createdAnyFile = true
+            } catch (e: Exception) {
+                createdFile.delete()
+                throw e
+            }
+            return entryBytes
+        }
 
-                zis.closeEntry()
-                entry = zis.nextEntry
+        fun cleanupOnFailure() {
+            if (!createdAnyFile) {
+                runCatching { targetRootDoc.delete() }
             }
         }
-
-        val parentName = parentDoc.name ?: "Tablet Folder"
-        return ZipExtractionResult(
-            destinationLabel = "$parentName/$folderName",
-            extractedFolderName = folderName,
-            extractedFileCount = fileCount,
-            extractedDirCount = dirCount,
-            totalBytesExtracted = totalBytes,
-            skippedCount = skipped,
-        )
     }
 }

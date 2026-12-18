@@ -14,8 +14,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         HandoffEventEntity::class,
         TutorialProjectEntity::class,
         TutorialStepEntity::class,
+        ImageEditRecipeEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class MobantDatabase : RoomDatabase() {
@@ -23,6 +24,7 @@ abstract class MobantDatabase : RoomDatabase() {
     abstract fun pinnedFolderDao(): PinnedFolderDao
     abstract fun handoffEventDao(): HandoffEventDao
     abstract fun tutorialDao(): TutorialDao
+    abstract fun imageEditRecipeDao(): ImageEditRecipeDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -74,6 +76,25 @@ abstract class MobantDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `image_edit_recipes` (
+                        `sourceKey` TEXT NOT NULL,
+                        `displayName` TEXT NOT NULL,
+                        `recipeJson` TEXT NOT NULL,
+                        `exportFormat` TEXT NOT NULL,
+                        `exportQuality` INTEGER NOT NULL,
+                        `exportResize` TEXT NOT NULL,
+                        `updatedAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`sourceKey`)
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: MobantDatabase? = null
 
@@ -84,7 +105,7 @@ abstract class MobantDatabase : RoomDatabase() {
                     MobantDatabase::class.java,
                     "mobant_workspace.db",
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

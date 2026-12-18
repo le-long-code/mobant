@@ -173,7 +173,7 @@ fun WorkspaceArtifactInspector(
                         artifact.kind == ArtifactKind.PHOTO.name -> Icons.Filled.Image
                         artifact.kind == ArtifactKind.VIDEO.name -> Icons.Filled.PlayCircle
                         artifact.kind == ArtifactKind.QR_ARTIFACT.name -> Icons.Filled.QrCode2
-                        artifact.mimeType == "application/zip" || artifact.name.endsWith(".zip", ignoreCase = true) ->
+                        ZipArchiveExtractor.isSupportedArchive(artifact.mimeType, artifact.name) ->
                             Icons.Filled.FolderZip
                         else -> Icons.Filled.Description
                     },
@@ -363,9 +363,10 @@ fun WorkspaceArtifactInspector(
                                 tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier.size(56.dp),
                             )
-                            Text("ZIP archive ready", style = MaterialTheme.typography.titleMedium)
+                            val fmtLabel = ZipArchiveExtractor.detectFormat(artifact.mimeType, artifact.name)?.label ?: "Archive"
+                            Text("$fmtLabel archive ready", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = "Extracts safely into subfolder ${ZipArchiveExtractor.folderNameForArchive(artifact.name)}/ with path-traversal protection.",
+                                text = "Extracts safely into subfolder ${ZipArchiveExtractor.folderNameForArchive(artifact.name)}/ (supports ZIP/7Z passwords & path-traversal protection).",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                             )
@@ -645,9 +646,10 @@ fun SafEntryInspector(
                             tint = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.size(52.dp),
                         )
-                        Text("Tablet Storage ZIP Archive", style = MaterialTheme.typography.titleMedium)
+                        val fmtLabel = ZipArchiveExtractor.detectFormat(entry.mimeType, entry.name)?.label ?: "Archive"
+                        Text("Tablet Storage $fmtLabel Archive", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = "Unzip safely into subfolder ${ZipArchiveExtractor.folderNameForArchive(entry.name)}/ directly on tablet storage or into MOBANT Workspace.",
+                            text = "Extract safely into subfolder ${ZipArchiveExtractor.folderNameForArchive(entry.name)}/ directly on tablet storage or into MOBANT Workspace (password-protected ZIP/7Z supported).",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
