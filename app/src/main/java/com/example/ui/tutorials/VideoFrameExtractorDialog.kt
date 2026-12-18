@@ -2,9 +2,9 @@ package com.example.ui.tutorials
 
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -67,9 +68,14 @@ import com.example.capture.VideoAutoExtractProgress
 import com.example.capture.VideoFrameExtractor
 import com.example.capture.VideoSourceMetadata
 import com.example.capture.formatVideoTimestamp
+import com.example.core.camera.FrameOutputFormat
+import com.example.core.camera.FrameSensitivity
+import com.example.core.camera.VideoExtractorSettings
+import com.example.core.camera.VideoMaxResolution
 import kotlinx.coroutines.launch
 
 private val AUTO_EXTRACT_INTERVALS_MS = listOf(1_000L, 2_000L, 5_000L, 10_000L)
+private val MAX_FRAME_CAPS = listOf(15, 30, 60)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -77,7 +83,7 @@ fun VideoFrameExtractorDialog(
     videoUri: Uri,
     videoName: String,
     projectTitle: String,
-    onSaveFrame: suspend (bitmap: Bitmap, timestampMs: Long) -> Boolean,
+    onSaveFrame: suspend (bitmap: Bitmap, timestampMs: Long, outputFormat: FrameOutputFormat) -> Boolean,
     onDone: (savedCount: Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -88,12 +94,13 @@ fun VideoFrameExtractorDialog(
     var isLoadingMeta by remember(videoUri) { mutableStateOf(true) }
     var loadError by remember(videoUri) { mutableStateOf<String?>(null) }
 
+    var settings by remember { mutableStateOf(VideoExtractorSettings()) }
+    var showSettings by remember { mutableStateOf(false) }
     var positionMs by remember(videoUri) { mutableLongStateOf(0L) }
     var previewBitmap by remember(videoUri) { mutableStateOf<Bitmap?>(null) }
     var isLoadingFrame by remember(videoUri) { mutableStateOf(false) }
     var isGrabbing by remember { mutableStateOf(false) }
     var isAutoExtracting by remember { mutableStateOf(false) }
-    var autoIntervalMs by remember { mutableLongStateOf(2_000L) }
     var autoProgress by remember { mutableStateOf<VideoAutoExtractProgress?>(null) }
     var savedCount by remember { mutableIntStateOf(0) }
     var statusText by remember { mutableStateOf("Scrub the timeline to grab exact frames or auto-extract unique steps.") }
@@ -140,7 +147,7 @@ fun VideoFrameExtractorDialog(
         Surface(
             modifier = Modifier
                 .fillMaxWidth(0.95f)
-                .heightIn(max = 760.dp)
+                .heightIn(max = 780.dp)
                 .testTag("video_frame_extractor_dialog"),
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.background,
@@ -152,7 +159,6 @@ fun VideoFrameExtractorDialog(
                     .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                // Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -177,6 +183,7 @@ fun VideoFrameExtractorDialog(
                                     metadata?.let {
                                         append(" • ${it.durationLabel} • ${it.resolutionLabel}")
                                     }
+                                    append(" • ${settings.summaryLabel}")
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -185,7 +192,15 @@ fun VideoFrameExtractorDialog(
                             )
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FilterChip(
+                            selected = showSettings,
+                            onClick = { showSettings = !showSettings },
+                            label = { Text("Settings") },
+                            leadingIcon = { Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            enabled = !isAutoExtracting,
+                            modifier = Modifier.testTag("video_extractor_settings_chip"),
+                        )
                         Button(
                             onClick = { onDone(savedCount) },
                             enabled = !isAutoExtracting,
@@ -198,6 +213,86 @@ fun VideoFrameExtractorDialog(
                             enabled = !isAutoExtracting,
                         ) {
                             Icon(Icons.Filled.Close, contentDescription = "Close video frame extractor")
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = showSettings) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("video_extractor_settings_panel"),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Output Max Resolution", style = MaterialTheme.typography.labelLarge)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    VideoMaxResolution.entries.forEach { res ->
+                                        FilterChip(
+                                            selected = settings.maxResolution == res,
+                                            onClick = { settings = settings.copy(maxResolution = res) },
+                                            label = { Text(res.label) },
+                                            modifier = Modifier.testTag("video_res_${res.name}"),
+                                        )
+                                    }
+                                }
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Saved Frame Format", style = MaterialTheme.typography.labelLarge)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    FrameOutputFormat.entries.forEach { fmt ->
+                                        FilterChip(
+                                            selected = settings.outputFormat == fmt,
+                                            onClick = { settings = settings.copy(outputFormat = fmt) },
+                                            label = { Text(fmt.label) },
+                                            modifier = Modifier.testTag("video_fmt_${fmt.name}"),
+                                        )
+                                    }
+                                }
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Duplicate-Skip Sensitivity", style = MaterialTheme.typography.labelLarge)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    FrameSensitivity.entries.forEach { sens ->
+                                        FilterChip(
+                                            selected = settings.sensitivity == sens,
+                                            onClick = { settings = settings.copy(sensitivity = sens) },
+                                            label = { Text(sens.label) },
+                                            modifier = Modifier.testTag("video_sens_${sens.name}"),
+                                        )
+                                    }
+                                }
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Auto-Extract Frame Cap", style = MaterialTheme.typography.labelLarge)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    MAX_FRAME_CAPS.forEach { cap ->
+                                        FilterChip(
+                                            selected = settings.maxFrames == cap,
+                                            onClick = { settings = settings.copy(maxFrames = cap) },
+                                            label = { Text("Max $cap") },
+                                            modifier = Modifier.testTag("video_cap_$cap"),
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -313,13 +408,14 @@ fun VideoFrameExtractorDialog(
                                         uri = videoUri,
                                         positionMs = positionMs,
                                         highPrecision = true,
+                                        maxDimension = settings.maxResolution.maxDimensionPx,
                                     )
                                     if (fullFrame != null) {
                                         try {
-                                            val ok = onSaveFrame(fullFrame, positionMs)
+                                            val ok = onSaveFrame(fullFrame, positionMs, settings.outputFormat)
                                             if (ok) {
                                                 savedCount++
-                                                statusText = "Saved frame at ${formatVideoTimestamp(positionMs)} to \"$projectTitle\"."
+                                                statusText = "Saved ${settings.outputFormat.extension.uppercase()} frame at ${formatVideoTimestamp(positionMs)} to \"$projectTitle\"."
                                             } else {
                                                 statusText = "Could not save frame at ${formatVideoTimestamp(positionMs)}."
                                             }
@@ -341,7 +437,6 @@ fun VideoFrameExtractorDialog(
                         }
                     }
 
-                    // Auto-extract panel
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -353,7 +448,7 @@ fun VideoFrameExtractorDialog(
                         ) {
                             Text("Auto-Extract Unique Steps", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                text = "Samples frames every ${autoIntervalMs / 1_000L}s and skips near-identical frames automatically.",
+                                text = "Samples every ${settings.intervalMs / 1_000L}s (max ${settings.maxFrames}, ${settings.sensitivity.label} filter, ${settings.maxResolution.label}).",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -363,8 +458,8 @@ fun VideoFrameExtractorDialog(
                             ) {
                                 AUTO_EXTRACT_INTERVALS_MS.forEach { preset ->
                                     FilterChip(
-                                        selected = autoIntervalMs == preset,
-                                        onClick = { autoIntervalMs = preset },
+                                        selected = settings.intervalMs == preset,
+                                        onClick = { settings = settings.copy(intervalMs = preset) },
                                         enabled = !isAutoExtracting,
                                         label = { Text("${preset / 1_000L}s") },
                                         modifier = Modifier.testTag("video_auto_interval_$preset"),
@@ -379,10 +474,15 @@ fun VideoFrameExtractorDialog(
                                                 context = context,
                                                 uri = videoUri,
                                                 durationMs = meta.durationMs,
-                                                intervalMs = autoIntervalMs,
+                                                intervalMs = settings.intervalMs,
+                                                maxFrames = settings.maxFrames,
+                                                maxDimension = settings.maxResolution.maxDimensionPx,
+                                                dHashThreshold = settings.sensitivity.dHashThreshold,
+                                                cellRatioThreshold = settings.sensitivity.cellRatioThreshold,
+                                                meanLumaThreshold = settings.sensitivity.meanLumaThreshold,
                                                 onProgress = { prog -> autoProgress = prog },
                                                 onFrameAccepted = { ts, bmp ->
-                                                    val ok = onSaveFrame(bmp, ts)
+                                                    val ok = onSaveFrame(bmp, ts, settings.outputFormat)
                                                     if (ok) savedCount++
                                                     ok
                                                 },

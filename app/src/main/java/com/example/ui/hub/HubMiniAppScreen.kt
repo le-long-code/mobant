@@ -388,13 +388,7 @@ private fun MiniAppTile(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(
-                        imageVector = when (descriptor.id) {
-                            MiniAppId.CAMERA -> Icons.Filled.CameraAlt
-                            MiniAppId.FILES -> Icons.Filled.Folder
-                            MiniAppId.TUTORIALS -> Icons.Filled.AutoStories
-                            MiniAppId.UPDATES -> Icons.Filled.SystemUpdate
-                            else -> Icons.Filled.MenuBook
-                        },
+                        imageVector = MiniAppRegistry.moduleFor(descriptor.id).selectedIcon,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                     )

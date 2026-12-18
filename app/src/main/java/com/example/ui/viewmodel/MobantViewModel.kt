@@ -204,6 +204,32 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         emitMessage = { _messages.tryEmit(it) },
     )
 
+    val videoQualityPreference: StateFlow<com.example.core.camera.VideoQualityOption> =
+        repository.videoQualityPreference.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = com.example.core.camera.VideoQualityOption.FHD,
+        )
+
+    val cameraStreamSettingsPreference: StateFlow<com.example.core.camera.CameraStreamSettings> =
+        repository.cameraStreamSettingsPreference.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = com.example.core.camera.CameraStreamSettings(),
+        )
+
+    fun setVideoQuality(option: com.example.core.camera.VideoQualityOption) {
+        viewModelScope.launch {
+            repository.setVideoQuality(option)
+        }
+    }
+
+    fun setCameraStreamSettings(settings: com.example.core.camera.CameraStreamSettings) {
+        viewModelScope.launch {
+            repository.setCameraStreamSettings(settings)
+        }
+    }
+
     val uiState: StateFlow<MobantUiState> = combine(
         _currentMiniApp,
         _workspaceFolders,
@@ -814,6 +840,7 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         tutorialId: Long,
         bitmap: android.graphics.Bitmap,
         note: String,
+        outputFormat: com.example.core.camera.FrameOutputFormat = com.example.core.camera.FrameOutputFormat.PNG,
     ): TutorialStepEntity? {
         val added = tutorialRepository.addCapturedFrameStep(
             tutorialId = tutorialId,
@@ -821,8 +848,9 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
             captureNote = note,
             sourceMiniApp = "CAMERA_STREAM",
             sourceTag = "camera_video_frame",
-            metadataLabel = "CameraX live stream frame",
+            metadataLabel = "CameraX live stream frame (${outputFormat.extension.uppercase()})",
             filePrefix = "cam",
+            outputFormat = outputFormat,
         )
         if (added != null) {
             _selectedTutorialStepId.value = added.id
@@ -835,6 +863,7 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         bitmap: android.graphics.Bitmap,
         timestampMs: Long,
         videoName: String,
+        outputFormat: com.example.core.camera.FrameOutputFormat = com.example.core.camera.FrameOutputFormat.PNG,
     ): TutorialStepEntity? {
         val timestampLabel = com.example.capture.formatVideoTimestamp(timestampMs)
         val added = tutorialRepository.addCapturedFrameStep(
@@ -843,8 +872,9 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
             captureNote = "Extracted from $videoName at $timestampLabel",
             sourceMiniApp = "VIDEO_FRAME",
             sourceTag = "video_frame",
-            metadataLabel = "Video frame ($timestampLabel)",
+            metadataLabel = "Video frame ($timestampLabel, ${outputFormat.extension.uppercase()})",
             filePrefix = "vframe",
+            outputFormat = outputFormat,
         )
         if (added != null) {
             _selectedTutorialStepId.value = added.id

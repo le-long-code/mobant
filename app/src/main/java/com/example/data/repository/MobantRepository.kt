@@ -61,6 +61,26 @@ class MobantRepository(private val context: Context) {
         prefs[KEY_LAST_UPDATE_CHECK_MS]
     }
 
+    val videoQualityPreference: Flow<com.example.core.camera.VideoQualityOption> =
+        context.mobantPrefsDataStore.data.map { prefs ->
+            com.example.core.camera.VideoQualityOption.fromStored(prefs[KEY_CAMERA_VIDEO_QUALITY])
+        }
+
+    val cameraStreamSettingsPreference: Flow<com.example.core.camera.CameraStreamSettings> =
+        context.mobantPrefsDataStore.data.map { prefs ->
+            com.example.core.camera.CameraStreamSettings(
+                resolution = prefs[KEY_STREAM_RESOLUTION]?.let { raw ->
+                    com.example.core.camera.StreamResolutionPreset.entries.firstOrNull { it.name == raw }
+                } ?: com.example.core.camera.StreamResolutionPreset.HD_720P,
+                aspectRatio = prefs[KEY_STREAM_ASPECT_RATIO]?.let { raw ->
+                    com.example.core.camera.StreamAspectRatio.entries.firstOrNull { it.name == raw }
+                } ?: com.example.core.camera.StreamAspectRatio.RATIO_16_9,
+                sensitivity = com.example.core.camera.FrameSensitivity.fromStored(prefs[KEY_STREAM_SENSITIVITY]),
+                outputFormat = com.example.core.camera.FrameOutputFormat.fromStored(prefs[KEY_STREAM_FORMAT]),
+                mirrorFrontCamera = prefs[KEY_STREAM_MIRROR_FRONT] ?: true,
+            )
+        }
+
     suspend fun initializeWorkspaceIfNeeded(): List<String> = withContext(Dispatchers.IO) {
         val folders = storageEngine.ensureDefaultFolders()
         val prefs = context.mobantPrefsDataStore.data.first()
@@ -167,6 +187,22 @@ class MobantRepository(private val context: Context) {
     suspend fun setLastUpdateCheckAtMs(epochMs: Long) {
         context.mobantPrefsDataStore.edit { prefs ->
             prefs[KEY_LAST_UPDATE_CHECK_MS] = epochMs
+        }
+    }
+
+    suspend fun setVideoQuality(option: com.example.core.camera.VideoQualityOption) {
+        context.mobantPrefsDataStore.edit { prefs ->
+            prefs[KEY_CAMERA_VIDEO_QUALITY] = option.name
+        }
+    }
+
+    suspend fun setCameraStreamSettings(settings: com.example.core.camera.CameraStreamSettings) {
+        context.mobantPrefsDataStore.edit { prefs ->
+            prefs[KEY_STREAM_RESOLUTION] = settings.resolution.name
+            prefs[KEY_STREAM_ASPECT_RATIO] = settings.aspectRatio.name
+            prefs[KEY_STREAM_SENSITIVITY] = settings.sensitivity.name
+            prefs[KEY_STREAM_FORMAT] = settings.outputFormat.name
+            prefs[KEY_STREAM_MIRROR_FRONT] = settings.mirrorFrontCamera
         }
     }
 
@@ -410,5 +446,11 @@ class MobantRepository(private val context: Context) {
         private val KEY_GITHUB_REPO_SLUG = stringPreferencesKey("github_repo_slug")
         private val KEY_AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         private val KEY_LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
+        private val KEY_CAMERA_VIDEO_QUALITY = stringPreferencesKey("camera_video_quality")
+        private val KEY_STREAM_RESOLUTION = stringPreferencesKey("stream_resolution")
+        private val KEY_STREAM_ASPECT_RATIO = stringPreferencesKey("stream_aspect_ratio")
+        private val KEY_STREAM_SENSITIVITY = stringPreferencesKey("stream_sensitivity")
+        private val KEY_STREAM_FORMAT = stringPreferencesKey("stream_format")
+        private val KEY_STREAM_MIRROR_FRONT = booleanPreferencesKey("stream_mirror_front")
     }
 }

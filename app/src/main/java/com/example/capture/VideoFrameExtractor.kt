@@ -108,6 +108,10 @@ object VideoFrameExtractor {
         durationMs: Long,
         intervalMs: Long,
         maxFrames: Int = 30,
+        maxDimension: Int = MAX_AUTO_EXTRACT_DIM,
+        dHashThreshold: Int = PerceptualFrameHasher.CAMERA_DHASH_THRESHOLD,
+        cellRatioThreshold: Double = PerceptualFrameHasher.CAMERA_CELL_RATIO_THRESHOLD,
+        meanLumaThreshold: Double = PerceptualFrameHasher.CAMERA_MEAN_LUMA_THRESHOLD,
         onProgress: (VideoAutoExtractProgress) -> Unit = {},
         onFrameAccepted: suspend (timestampMs: Long, bitmap: Bitmap) -> Boolean,
     ): VideoAutoExtractProgress = withContext(Dispatchers.IO) {
@@ -134,15 +138,15 @@ object VideoFrameExtractor {
                     onProgress(VideoAutoExtractProgress(sampled, timestamps.size, saved, skipped))
                     continue
                 }
-                val scaled = scaleDownIfNeeded(raw, MAX_AUTO_EXTRACT_DIM)
+                val scaled = scaleDownIfNeeded(raw, maxDimension)
                 try {
                     val sig = PerceptualFrameHasher.computeSignature(scaled)
                     val diff = PerceptualFrameHasher.compare(
                         previous = previousSignature,
                         current = sig,
-                        dHashThreshold = PerceptualFrameHasher.CAMERA_DHASH_THRESHOLD,
-                        cellRatioThreshold = PerceptualFrameHasher.CAMERA_CELL_RATIO_THRESHOLD,
-                        meanLumaThreshold = PerceptualFrameHasher.CAMERA_MEAN_LUMA_THRESHOLD,
+                        dHashThreshold = dHashThreshold,
+                        cellRatioThreshold = cellRatioThreshold,
+                        meanLumaThreshold = meanLumaThreshold,
                     )
                     if (!diff.hasChanged) {
                         skipped++

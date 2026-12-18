@@ -21,6 +21,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -33,12 +34,15 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Camera
 import androidx.compose.material.icons.filled.Cameraswitch
@@ -48,6 +52,7 @@ import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -65,6 +70,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,8 +81,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -86,20 +94,29 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.capture.PerceptualFrameHasher
 import com.example.capture.PerceptualSignature
 import com.example.capture.formatCaptureInterval
+import com.example.core.camera.CameraStreamSettings
+import com.example.core.camera.FrameOutputFormat
+import com.example.ui.camera.CameraStreamSettingsPanel
+import com.example.ui.camera.CameraZoomAndExposurePanel
+import com.example.ui.camera.attachTapToFocus
+import com.example.ui.camera.readExposureMeta
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CameraTutorialCaptureDialog(
     projectTitle: String,
     initialIntervalMs: Long,
-    onSaveFrame: suspend (bitmap: Bitmap, note: String) -> Boolean,
+    initialSettings: CameraStreamSettings = CameraStreamSettings(),
+    onSettingsChange: (CameraStreamSettings) -> Unit = {},
+    onSaveFrame: suspend (bitmap: Bitmap, note: String, outputFormat: FrameOutputFormat) -> Boolean,
     onDone: (capturedCount: Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -186,6 +203,8 @@ fun CameraTutorialCaptureDialog(
                 CameraStreamCaptureContent(
                     projectTitle = projectTitle,
                     initialIntervalMs = initialIntervalMs,
+                    initialSettings = initialSettings,
+                    onSettingsChange = onSettingsChange,
                     onSaveFrame = onSaveFrame,
                     onDone = onDone,
                     onDismiss = onDismiss,
@@ -195,12 +214,13 @@ fun CameraTutorialCaptureDialog(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CameraStreamCaptureContent(
     projectTitle: String,
     initialIntervalMs: Long,
-    onSaveFrame: suspend (bitmap: Bitmap, note: String) -> Boolean,
+    initialSettings: CameraStreamSettings,
+    onSettingsChange: (CameraStreamSettings) -> Unit,
+    onSaveFrame: suspend (bitmap: Bitmap, note: String, outputFormat: FrameOutputFormat) -> Boolean,
     onDone: (capturedCount: Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -223,18 +243,30 @@ private fun CameraStreamCaptureContent(
     val lastSignatureRef = remember { arrayOfNulls<PerceptualSignature>(1) }
     val snapRequested = remember { AtomicBoolean(false) }
 
+    var streamSettings by remember(initialSettings) { mutableStateOf(initialSettings) }
     var activeCamera by remember { mutableStateOf<Camera?>(null) }
     var useFrontCamera by remember { mutableStateOf(false) }
     var torchEnabled by remember { mutableStateOf(false) }
+    var linearZoom by remember { mutableFloatStateOf(0f) }
+    var zoomRatio by remember { mutableFloatStateOf(1f) }
+    var exposureIndex by remember { mutableIntStateOf(0) }
+    var focusRingPoint by remember { mutableStateOf<Pair<Float, Float>?>(null) }
+
     var autoCaptureEnabled by remember { mutableStateOf(false) }
     var intervalMs by remember { mutableStateOf(initialIntervalMs.coerceIn(500L, 60_000L)) }
     var showTimerPicker by remember { mutableStateOf(false) }
+    var showSettingsPanel by remember { mutableStateOf(false) }
     var capturedCount by remember { mutableIntStateOf(0) }
     var skippedCount by remember { mutableIntStateOf(0) }
     var shutterFlash by remember { mutableStateOf(false) }
-    var statusText by remember { mutableStateOf("Live preview ready • Tap Snap Frame or enable Auto-Capture") }
+    var statusText by remember { mutableStateOf("Tap preview to focus • Snap Frame or enable Auto-Capture") }
     var lastFrameDims by remember { mutableStateOf("") }
     var cameraError by remember { mutableStateOf<String?>(null) }
+
+    val updateSettings: (CameraStreamSettings) -> Unit = { updated ->
+        streamSettings = updated
+        onSettingsChange(updated)
+    }
 
     suspend fun processLatestFrame(forceCapture: Boolean, triggerLabel: String) {
         processMutex.withLock {
@@ -245,25 +277,27 @@ private fun CameraStreamCaptureContent(
             }
             try {
                 lastFrameDims = "${copy.width}×${copy.height}"
+                val sensitivity = streamSettings.sensitivity
                 val signature = PerceptualFrameHasher.computeSignature(copy)
                 val diff = PerceptualFrameHasher.compare(
                     previous = lastSignatureRef[0],
                     current = signature,
-                    dHashThreshold = PerceptualFrameHasher.CAMERA_DHASH_THRESHOLD,
-                    cellRatioThreshold = PerceptualFrameHasher.CAMERA_CELL_RATIO_THRESHOLD,
-                    meanLumaThreshold = PerceptualFrameHasher.CAMERA_MEAN_LUMA_THRESHOLD,
+                    dHashThreshold = sensitivity.dHashThreshold,
+                    cellRatioThreshold = sensitivity.cellRatioThreshold,
+                    meanLumaThreshold = sensitivity.meanLumaThreshold,
                 )
                 if (!forceCapture && !diff.hasChanged) {
                     skippedCount++
                     statusText = "Skipped similar frame ($triggerLabel, Δhash=${diff.hammingDistance})"
                     return@withLock
                 }
+                val fmt = streamSettings.outputFormat
                 val note = if (forceCapture) {
-                    "Camera video frame snapshot (${copy.width}×${copy.height})"
+                    "Camera snapshot (${copy.width}×${copy.height}, ${fmt.extension.uppercase()})"
                 } else {
-                    "Auto-captured from camera stream (${copy.width}×${copy.height})"
+                    "Auto-captured (${copy.width}×${copy.height}, ${fmt.extension.uppercase()})"
                 }
-                if (onSaveFrame(copy, note)) {
+                if (onSaveFrame(copy, note, fmt)) {
                     lastSignatureRef[0] = signature
                     capturedCount++
                     shutterFlash = true
@@ -279,6 +313,21 @@ private fun CameraStreamCaptureContent(
         }
     }
 
+    LaunchedEffect(previewView) {
+        attachTapToFocus(
+            previewView = previewView,
+            cameraControlProvider = { activeCamera?.cameraControl },
+            onFocusTriggered = { x, y -> focusRingPoint = x to y },
+        )
+    }
+
+    LaunchedEffect(focusRingPoint) {
+        if (focusRingPoint != null) {
+            delay(900L)
+            focusRingPoint = null
+        }
+    }
+
     LaunchedEffect(shutterFlash) {
         if (shutterFlash) {
             delay(140L)
@@ -287,29 +336,55 @@ private fun CameraStreamCaptureContent(
     }
 
     LaunchedEffect(torchEnabled, activeCamera) {
+        runCatching { activeCamera?.cameraControl?.enableTorch(torchEnabled) }
+    }
+
+    LaunchedEffect(linearZoom, activeCamera) {
+        val cam = activeCamera ?: return@LaunchedEffect
         runCatching {
-            activeCamera?.cameraControl?.enableTorch(torchEnabled)
+            cam.cameraControl.setLinearZoom(linearZoom.coerceIn(0f, 1f))
+            val zState = cam.cameraInfo.zoomState.value
+            if (zState != null) {
+                zoomRatio = zState.zoomRatio
+            }
         }
     }
 
-    LaunchedEffect(autoCaptureEnabled, intervalMs) {
+    LaunchedEffect(exposureIndex, activeCamera) {
+        val cam = activeCamera ?: return@LaunchedEffect
+        if (cam.cameraInfo.exposureState.isExposureCompensationSupported) {
+            runCatching { cam.cameraControl.setExposureCompensationIndex(exposureIndex) }
+        }
+    }
+
+    LaunchedEffect(autoCaptureEnabled, intervalMs, streamSettings.sensitivity) {
         if (!autoCaptureEnabled) return@LaunchedEffect
-        statusText = "Auto-capture active every ${formatCaptureInterval(intervalMs)} (camera noise filter on)"
+        statusText = "Auto-capture active every ${formatCaptureInterval(intervalMs)} (${streamSettings.sensitivity.label} filter)"
         while (isActive && autoCaptureEnabled) {
             processLatestFrame(forceCapture = false, triggerLabel = "${formatCaptureInterval(intervalMs)} timer")
             delay(intervalMs)
         }
     }
 
-    DisposableEffect(lifecycleOwner, useFrontCamera) {
+    // Rebind Preview + ImageAnalysis whenever camera lens, resolution preset, or aspect ratio changes.
+    DisposableEffect(
+        lifecycleOwner,
+        useFrontCamera,
+        streamSettings.resolution,
+        streamSettings.aspectRatio,
+    ) {
         val providerFuture = ProcessCameraProvider.getInstance(context)
         val listener = Runnable {
             runCatching {
                 val cameraProvider = providerFuture.get()
-                val preview = Preview.Builder().build().also {
-                    it.surfaceProvider = previewView.surfaceProvider
-                }
+                val resolutionSelector = streamSettings.resolution.toResolutionSelector(streamSettings.aspectRatio)
+                val preview = Preview.Builder()
+                    .setResolutionSelector(resolutionSelector)
+                    .build()
+                    .also { it.surfaceProvider = previewView.surfaceProvider }
+
                 val imageAnalysis = ImageAnalysis.Builder()
+                    .setResolutionSelector(resolutionSelector)
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
@@ -320,8 +395,10 @@ private fun CameraStreamCaptureContent(
                         val needImmediate = snapRequested.get()
                         val hasCached = synchronized(frameLock) { latestFrameRef[0] != null }
                         if (!hasCached || needImmediate || now - lastCacheTimeRef[0] >= 250L) {
-                            val rotated = imageProxyToRotatedBitmap(imageProxy, mirrorHorizontal = useFrontCamera)
+                            val shouldMirror = useFrontCamera && streamSettings.mirrorFrontCamera
+                            val rotated = imageProxyToRotatedBitmap(imageProxy, mirrorHorizontal = shouldMirror)
                             if (rotated != null) {
+                                lastFrameDims = "${rotated.width}×${rotated.height}"
                                 synchronized(frameLock) {
                                     latestFrameRef[0]?.let { old -> if (!old.isRecycled) old.recycle() }
                                     latestFrameRef[0] = rotated
@@ -345,12 +422,16 @@ private fun CameraStreamCaptureContent(
                     CameraSelector.DEFAULT_BACK_CAMERA
                 }
                 cameraProvider.unbindAll()
-                activeCamera = cameraProvider.bindToLifecycle(
+                val cam = cameraProvider.bindToLifecycle(
                     lifecycleOwner,
                     selector,
                     preview,
                     imageAnalysis,
                 )
+                activeCamera = cam
+                exposureIndex = cam.cameraInfo.exposureState.exposureCompensationIndex
+                linearZoom = cam.cameraInfo.zoomState.value?.linearZoom ?: 0f
+                zoomRatio = cam.cameraInfo.zoomState.value?.zoomRatio ?: 1f
                 cameraError = null
             }.onFailure { err ->
                 cameraError = err.message ?: "Unable to start CameraX preview"
@@ -380,13 +461,15 @@ private fun CameraStreamCaptureContent(
         }
     }
 
+    val (exposureSupported, exposureRange, exposureStep) = readExposureMeta(activeCamera?.cameraInfo)
+    val zoomLabel = String.format(Locale.US, "%.1fx", zoomRatio.coerceAtLeast(1f))
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Header bar
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -395,7 +478,8 @@ private fun CameraStreamCaptureContent(
             Column(modifier = Modifier.weight(1f)) {
                 Text("Camera Video Stream Capture", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    text = "Target: $projectTitle • Live RGBA frames via CameraX",
+                    text = "$projectTitle • ${streamSettings.summaryLabel}" +
+                        if (lastFrameDims.isNotBlank()) " ($lastFrameDims)" else "",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -420,6 +504,18 @@ private fun CameraStreamCaptureContent(
 
         BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
             val isWide = maxWidth >= 720.dp
+            val triggerSnap = {
+                scope.launch {
+                    val hasCached = synchronized(frameLock) { latestFrameRef[0] != null }
+                    if (hasCached) {
+                        processLatestFrame(forceCapture = true, triggerLabel = "Manual Snap")
+                    } else {
+                        snapRequested.set(true)
+                    }
+                }
+                Unit
+            }
+
             if (isWide) {
                 Row(
                     modifier = Modifier.fillMaxSize(),
@@ -429,11 +525,15 @@ private fun CameraStreamCaptureContent(
                         previewView = previewView,
                         autoCaptureEnabled = autoCaptureEnabled,
                         intervalMs = intervalMs,
+                        dimsLabel = lastFrameDims,
+                        focusRingPoint = focusRingPoint,
                         shutterFlash = shutterFlash,
                         cameraError = cameraError,
-                        modifier = Modifier.weight(1.35f).fillMaxHeight(),
+                        modifier = Modifier.weight(1.3f).fillMaxHeight(),
                     )
                     CameraStreamControlsColumn(
+                        settings = streamSettings,
+                        onSettingsChange = updateSettings,
                         useFrontCamera = useFrontCamera,
                         onToggleCamera = {
                             useFrontCamera = !useFrontCamera
@@ -447,37 +547,41 @@ private fun CameraStreamCaptureContent(
                         onIntervalChange = { intervalMs = it.coerceIn(500L, 60_000L) },
                         showTimerPicker = showTimerPicker,
                         onToggleTimerPicker = { showTimerPicker = !showTimerPicker },
+                        showSettingsPanel = showSettingsPanel,
+                        onToggleSettingsPanel = { showSettingsPanel = !showSettingsPanel },
+                        linearZoom = linearZoom,
+                        zoomRatioLabel = zoomLabel,
+                        onLinearZoomChange = { linearZoom = it },
+                        exposureSupported = exposureSupported,
+                        exposureIndex = exposureIndex,
+                        exposureRange = exposureRange,
+                        exposureStep = exposureStep,
+                        onExposureIndexChange = { exposureIndex = it },
                         capturedCount = capturedCount,
                         skippedCount = skippedCount,
-                        lastFrameDims = lastFrameDims,
                         statusText = statusText,
-                        onSnapNow = {
-                            scope.launch {
-                                val hasCached = synchronized(frameLock) { latestFrameRef[0] != null }
-                                if (hasCached) {
-                                    processLatestFrame(forceCapture = true, triggerLabel = "Manual Snap")
-                                } else {
-                                    snapRequested.set(true)
-                                }
-                            }
-                        },
-                        modifier = Modifier.weight(0.85f).fillMaxHeight(),
+                        onSnapNow = triggerSnap,
+                        modifier = Modifier.weight(0.9f).fillMaxHeight(),
                     )
                 }
             } else {
                 Column(
                     modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     CameraStreamPreviewBox(
                         previewView = previewView,
                         autoCaptureEnabled = autoCaptureEnabled,
                         intervalMs = intervalMs,
+                        dimsLabel = lastFrameDims,
+                        focusRingPoint = focusRingPoint,
                         shutterFlash = shutterFlash,
                         cameraError = cameraError,
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                     )
                     CameraStreamControlsColumn(
+                        settings = streamSettings,
+                        onSettingsChange = updateSettings,
                         useFrontCamera = useFrontCamera,
                         onToggleCamera = {
                             useFrontCamera = !useFrontCamera
@@ -491,21 +595,21 @@ private fun CameraStreamCaptureContent(
                         onIntervalChange = { intervalMs = it.coerceIn(500L, 60_000L) },
                         showTimerPicker = showTimerPicker,
                         onToggleTimerPicker = { showTimerPicker = !showTimerPicker },
+                        showSettingsPanel = showSettingsPanel,
+                        onToggleSettingsPanel = { showSettingsPanel = !showSettingsPanel },
+                        linearZoom = linearZoom,
+                        zoomRatioLabel = zoomLabel,
+                        onLinearZoomChange = { linearZoom = it },
+                        exposureSupported = exposureSupported,
+                        exposureIndex = exposureIndex,
+                        exposureRange = exposureRange,
+                        exposureStep = exposureStep,
+                        onExposureIndexChange = { exposureIndex = it },
                         capturedCount = capturedCount,
                         skippedCount = skippedCount,
-                        lastFrameDims = lastFrameDims,
                         statusText = statusText,
-                        onSnapNow = {
-                            scope.launch {
-                                val hasCached = synchronized(frameLock) { latestFrameRef[0] != null }
-                                if (hasCached) {
-                                    processLatestFrame(forceCapture = true, triggerLabel = "Manual Snap")
-                                } else {
-                                    snapRequested.set(true)
-                                }
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
+                        onSnapNow = triggerSnap,
+                        modifier = Modifier.fillMaxWidth().height(if (showSettingsPanel || showTimerPicker) 320.dp else 240.dp),
                     )
                 }
             }
@@ -518,10 +622,13 @@ private fun CameraStreamPreviewBox(
     previewView: PreviewView,
     autoCaptureEnabled: Boolean,
     intervalMs: Long,
+    dimsLabel: String,
+    focusRingPoint: Pair<Float, Float>?,
     shutterFlash: Boolean,
     cameraError: String?,
     modifier: Modifier = Modifier,
 ) {
+    val density = LocalDensity.current
     Surface(
         modifier = modifier.clip(RoundedCornerShape(20.dp)),
         shape = RoundedCornerShape(20.dp),
@@ -555,15 +662,34 @@ private fun CameraStreamPreviewBox(
                             ),
                     )
                     Text(
-                        text = if (autoCaptureEnabled) {
-                            "AUTO ${formatCaptureInterval(intervalMs)} • STREAM LIVE"
-                        } else {
-                            "STREAM LIVE • READY"
+                        text = buildString {
+                            if (autoCaptureEnabled) {
+                                append("AUTO ${formatCaptureInterval(intervalMs)}")
+                            } else {
+                                append("STREAM LIVE")
+                            }
+                            if (dimsLabel.isNotBlank()) {
+                                append(" • $dimsLabel")
+                            }
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = Color.White,
                     )
                 }
+            }
+            focusRingPoint?.let { (fx, fy) ->
+                val ringPx = with(density) { 56.dp.toPx() }
+                Box(
+                    modifier = Modifier
+                        .offset {
+                            IntOffset(
+                                x = (fx - ringPx / 2f).roundToInt(),
+                                y = (fy - ringPx / 2f).roundToInt(),
+                            )
+                        }
+                        .size(56.dp)
+                        .border(2.dp, MaterialTheme.colorScheme.secondary, CircleShape),
+                )
             }
             cameraError?.let { err ->
                 Surface(
@@ -595,6 +721,8 @@ private fun CameraStreamPreviewBox(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CameraStreamControlsColumn(
+    settings: CameraStreamSettings,
+    onSettingsChange: (CameraStreamSettings) -> Unit,
     useFrontCamera: Boolean,
     onToggleCamera: () -> Unit,
     torchEnabled: Boolean,
@@ -605,9 +733,18 @@ private fun CameraStreamControlsColumn(
     onIntervalChange: (Long) -> Unit,
     showTimerPicker: Boolean,
     onToggleTimerPicker: () -> Unit,
+    showSettingsPanel: Boolean,
+    onToggleSettingsPanel: () -> Unit,
+    linearZoom: Float,
+    zoomRatioLabel: String,
+    onLinearZoomChange: (Float) -> Unit,
+    exposureSupported: Boolean,
+    exposureIndex: Int,
+    exposureRange: ClosedFloatingPointRange<Float>?,
+    exposureStep: Float,
+    onExposureIndexChange: (Int) -> Unit,
     capturedCount: Int,
     skippedCount: Int,
-    lastFrameDims: String,
     statusText: String,
     onSnapNow: () -> Unit,
     modifier: Modifier = Modifier,
@@ -619,8 +756,11 @@ private fun CameraStreamControlsColumn(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -630,7 +770,7 @@ private fun CameraStreamControlsColumn(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Auto-Capture Steps", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "Skips unchanged frames (camera-tuned hash)",
+                        "${settings.sensitivity.label} duplicate filter",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -643,9 +783,16 @@ private fun CameraStreamControlsColumn(
             }
 
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                FilterChip(
+                    selected = showSettingsPanel,
+                    onClick = onToggleSettingsPanel,
+                    label = { Text("Settings (${settings.resolution.shortLabel})") },
+                    leadingIcon = { Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    modifier = Modifier.testTag("camera_stream_settings_chip"),
+                )
                 FilterChip(
                     selected = showTimerPicker,
                     onClick = onToggleTimerPicker,
@@ -673,6 +820,25 @@ private fun CameraStreamControlsColumn(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(if (torchEnabled) "Flash On" else "Flash")
+                }
+            }
+
+            AnimatedVisibility(visible = showSettingsPanel) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CameraStreamSettingsPanel(
+                        settings = settings,
+                        onSettingsChange = onSettingsChange,
+                    )
+                    CameraZoomAndExposurePanel(
+                        linearZoom = linearZoom,
+                        zoomRatioLabel = zoomRatioLabel,
+                        onLinearZoomChange = onLinearZoomChange,
+                        exposureSupported = exposureSupported,
+                        exposureIndex = exposureIndex,
+                        exposureRange = exposureRange,
+                        exposureStep = exposureStep,
+                        onExposureIndexChange = onExposureIndexChange,
+                    )
                 }
             }
 
@@ -715,19 +881,6 @@ private fun CameraStreamControlsColumn(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     )
-                }
-                if (lastFrameDims.isNotBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                    ) {
-                        Text(
-                            text = lastFrameDims,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        )
-                    }
                 }
             }
 

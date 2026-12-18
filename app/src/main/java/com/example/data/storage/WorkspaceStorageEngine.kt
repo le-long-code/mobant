@@ -180,19 +180,22 @@ class WorkspaceStorageEngine(private val context: Context) {
         bitmap: Bitmap,
         sessionSlug: String,
         desiredName: String = "frame_${System.currentTimeMillis()}.png",
+        compressFormat: Bitmap.CompressFormat = Bitmap.CompressFormat.PNG,
+        quality: Int = 100,
+        mimeType: String = "image/png",
     ): CopiedFileResult? {
         val safeName = sanitizeFileName(desiredName)
         val sessionDir = ensureTutorialSessionDir(sessionSlug)
         var target = File(sessionDir, safeName)
         if (target.exists()) {
             val base = safeName.substringBeforeLast('.', safeName)
-            val ext = safeName.substringAfterLast('.', "png")
+            val ext = safeName.substringAfterLast('.', if (mimeType == "image/jpeg") "jpg" else "png")
             val suffix = System.currentTimeMillis().toString().takeLast(4)
             target = File(sessionDir, "${base}_$suffix.$ext")
         }
         return try {
             target.outputStream().use { out ->
-                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                if (!bitmap.compress(compressFormat, quality.coerceIn(10, 100), out)) {
                     target.delete()
                     return null
                 }
@@ -201,7 +204,7 @@ class WorkspaceStorageEngine(private val context: Context) {
                 file = target,
                 relativePath = relativePathFor(target),
                 displayName = target.name,
-                mimeType = "image/png",
+                mimeType = mimeType,
                 sizeBytes = target.length(),
             )
         } catch (_: IOException) {

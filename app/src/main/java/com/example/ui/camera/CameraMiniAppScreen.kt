@@ -97,12 +97,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.camera.VideoQualityOption
 import com.example.R
 import com.example.ui.theme.StatusError
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.viewmodel.MobantUiState
 import com.example.ui.viewmodel.MobantViewModel
+import java.util.Locale
 import java.util.concurrent.Executors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -160,9 +168,10 @@ fun CameraMiniAppScreen(
         return
     }
 
-    val lifecycleOwner = LocalLifecycleOwner.current
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
+    val selectedVideoQuality by viewModel.videoQualityPreference.collectAsStateWithLifecycle()
 
     var captureMode by rememberSaveable { mutableStateOf(CameraCaptureMode.PHOTO) }
     var useFrontCamera by rememberSaveable { mutableStateOf(false) }
@@ -173,12 +182,20 @@ fun CameraMiniAppScreen(
     var activeRecording by remember { mutableStateOf<Recording?>(null) }
     var shutterFlash by remember { mutableStateOf(false) }
     var folderMenuExpanded by remember { mutableStateOf(false) }
+    var showCameraSettings by remember { mutableStateOf(false) }
+    var linearZoom by remember { mutableFloatStateOf(0f) }
+    var zoomRatio by remember { mutableFloatStateOf(1f) }
+    var exposureIndex by remember { mutableIntStateOf(0) }
 
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     val cameraController = remember {
         LifecycleCameraController(context).apply {
             setEnabledUseCases(CameraController.IMAGE_CAPTURE)
         }
+    }
+
+    LaunchedEffect(selectedVideoQuality) {
+        cameraController.videoCaptureQualitySelector = selectedVideoQuality.toQualitySelector()
     }
 
     LaunchedEffect(useFrontCamera) {
@@ -192,6 +209,20 @@ fun CameraMiniAppScreen(
 
     LaunchedEffect(torchEnabled) {
         cameraController.enableTorch(torchEnabled)
+    }
+
+    LaunchedEffect(linearZoom) {
+        runCatching {
+            cameraController.setLinearZoom(linearZoom.coerceIn(0f, 1f))
+            zoomRatio = cameraController.zoomState.value?.zoomRatio ?: (1f + linearZoom * 3f)
+        }
+    }
+
+    LaunchedEffect(exposureIndex) {
+        val info = cameraController.cameraInfo
+        if (info?.exposureState?.isExposureCompensationSupported == true) {
+            runCatching { cameraController.cameraControl?.setExposureCompensationIndex(exposureIndex) }
+        }
     }
 
     LaunchedEffect(captureMode) {
@@ -331,6 +362,16 @@ fun CameraMiniAppScreen(
                     uiState = uiState,
                     captureMode = captureMode,
                     onModeChange = { captureMode = it },
+                    selectedVideoQuality = selectedVideoQuality,
+                    onVideoQualityChange = viewModel::setVideoQuality,
+                    showCameraSettings = showCameraSettings,
+                    onToggleCameraSettings = { showCameraSettings = !showCameraSettings },
+                    linearZoom = linearZoom,
+                    zoomRatioLabel = String.format(Locale.US, "%.1fx", zoomRatio.coerceAtLeast(1f)),
+                    onLinearZoomChange = { linearZoom = it },
+                    cameraController = cameraController,
+                    exposureIndex = exposureIndex,
+                    onExposureIndexChange = { exposureIndex = it },
                     useFrontCamera = useFrontCamera,
                     onFlipCamera = { useFrontCamera = !useFrontCamera },
                     torchEnabled = torchEnabled,
@@ -397,6 +438,16 @@ fun CameraMiniAppScreen(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         IconButton(
+                            onClick = { showCameraSettings = !showCameraSettings },
+                            modifier = Modifier.testTag("camera_settings_toggle_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Tune,
+                                contentDescription = "Camera settings",
+                                tint = if (showCameraSettings) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        IconButton(
                             onClick = { torchEnabled = !torchEnabled },
                             enabled = !useFrontCamera,
                             modifier = Modifier.testTag("camera_torch_button"),
@@ -412,6 +463,28 @@ fun CameraMiniAppScreen(
                         ) {
                             Icon(Icons.Filled.Cameraswitch, contentDescription = "Switch camera")
                         }
+                    }
+                }
+
+                AnimatedVisibility(visible = showCameraSettings) {
+                    val (expSupported, expRange, expStep) = readExposureMeta(cameraController.cameraInfo)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (captureMode == CameraCaptureMode.VIDEO) {
+                            VideoQualitySelectorRow(
+                                selected = selectedVideoQuality,
+                                onSelect = viewModel::setVideoQuality,
+                            )
+                        }
+                        CameraZoomAndExposurePanel(
+                            linearZoom = linearZoom,
+                            zoomRatioLabel = String.format(Locale.US, "%.1fx", zoomRatio.coerceAtLeast(1f)),
+                            onLinearZoomChange = { linearZoom = it },
+                            exposureSupported = expSupported,
+                            exposureIndex = exposureIndex,
+                            exposureRange = expRange,
+                            exposureStep = expStep,
+                            onExposureIndexChange = { exposureIndex = it },
+                        )
                     }
                 }
 
@@ -615,6 +688,16 @@ private fun CameraTabletControlRail(
     uiState: MobantUiState,
     captureMode: CameraCaptureMode,
     onModeChange: (CameraCaptureMode) -> Unit,
+    selectedVideoQuality: VideoQualityOption,
+    onVideoQualityChange: (VideoQualityOption) -> Unit,
+    showCameraSettings: Boolean,
+    onToggleCameraSettings: () -> Unit,
+    linearZoom: Float,
+    zoomRatioLabel: String,
+    onLinearZoomChange: (Float) -> Unit,
+    cameraController: LifecycleCameraController,
+    exposureIndex: Int,
+    onExposureIndexChange: (Int) -> Unit,
     useFrontCamera: Boolean,
     onFlipCamera: () -> Unit,
     torchEnabled: Boolean,
@@ -641,10 +724,24 @@ private fun CameraTabletControlRail(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text("Camera & QR Deck", style = MaterialTheme.typography.titleLarge)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Camera & QR Deck", style = MaterialTheme.typography.titleLarge)
+                FilterChip(
+                    selected = showCameraSettings,
+                    onClick = onToggleCameraSettings,
+                    label = { Text("Settings") },
+                    leadingIcon = { Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    modifier = Modifier.testTag("camera_settings_toggle_button"),
+                )
+            }
 
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 CameraCaptureMode.entries.forEachIndexed { index, mode ->
@@ -714,6 +811,10 @@ private fun CameraTabletControlRail(
             }
 
             if (captureMode == CameraCaptureMode.VIDEO) {
+                VideoQualitySelectorRow(
+                    selected = selectedVideoQuality,
+                    onSelect = onVideoQualityChange,
+                )
                 OutlinedButton(
                     onClick = onToggleAudio,
                     modifier = Modifier
@@ -731,6 +832,20 @@ private fun CameraTabletControlRail(
                         else "Audio Muted (Tap to Enable)",
                     )
                 }
+            }
+
+            AnimatedVisibility(visible = showCameraSettings) {
+                val (expSupported, expRange, expStep) = readExposureMeta(cameraController.cameraInfo)
+                CameraZoomAndExposurePanel(
+                    linearZoom = linearZoom,
+                    zoomRatioLabel = zoomRatioLabel,
+                    onLinearZoomChange = onLinearZoomChange,
+                    exposureSupported = expSupported,
+                    exposureIndex = exposureIndex,
+                    exposureRange = expRange,
+                    exposureStep = expStep,
+                    onExposureIndexChange = onExposureIndexChange,
+                )
             }
 
             val qr = uiState.latestQrDetection
@@ -973,6 +1088,30 @@ private fun CameraPermissionEmptyState(
                         Text(stringResource(R.string.open_app_settings))
                     }
                 }
+            }
+        }
+    }
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun VideoQualitySelectorRow(
+    selected: VideoQualityOption,
+    onSelect: (VideoQualityOption) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Video Quality", style = MaterialTheme.typography.labelLarge)
+        androidx.compose.foundation.layout.FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            VideoQualityOption.entries.forEach { option ->
+                FilterChip(
+                    selected = selected == option,
+                    onClick = { onSelect(option) },
+                    label = { Text(option.label) },
+                    modifier = Modifier.testTag("camera_video_quality_${option.name}"),
+                )
             }
         }
     }

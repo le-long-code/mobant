@@ -441,11 +441,14 @@ fun TutorialsMiniAppScreen(
     }
 
     if (showCameraStreamCapture && selectedProject != null) {
+        val streamSettings by viewModel.cameraStreamSettingsPreference.collectAsStateWithLifecycle()
         CameraTutorialCaptureDialog(
             projectTitle = selectedProject.title,
             initialIntervalMs = selectedProject.captureIntervalMs,
-            onSaveFrame = { bitmap, note ->
-                viewModel.saveCameraStreamFrameStep(selectedProject.id, bitmap, note) != null
+            initialSettings = streamSettings,
+            onSettingsChange = viewModel::setCameraStreamSettings,
+            onSaveFrame = { bitmap, note, outputFormat ->
+                viewModel.saveCameraStreamFrameStep(selectedProject.id, bitmap, note, outputFormat) != null
             },
             onDone = { count ->
                 showCameraStreamCapture = false
@@ -468,8 +471,8 @@ fun TutorialsMiniAppScreen(
                 videoUri = videoUri,
                 videoName = videoName,
                 projectTitle = selectedProject.title,
-                onSaveFrame = { bitmap, tsMs ->
-                    viewModel.saveVideoFrameStep(selectedProject.id, bitmap, tsMs, videoName) != null
+                onSaveFrame = { bitmap, tsMs, outputFormat ->
+                    viewModel.saveVideoFrameStep(selectedProject.id, bitmap, tsMs, videoName, outputFormat) != null
                 },
                 onDone = { count ->
                     pendingVideoExtractor = null

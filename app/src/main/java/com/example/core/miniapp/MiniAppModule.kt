@@ -1,0 +1,187 @@
+package com.example.core.miniapp
+
+import androidx.annotation.StringRes
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.example.R
+import com.example.ui.camera.CameraMiniAppScreen
+import com.example.ui.files.FileManagerMiniAppScreen
+import com.example.ui.hub.GuideDocsMiniAppScreen
+import com.example.ui.hub.HubMiniAppScreen
+import com.example.ui.tutorials.TutorialsMiniAppScreen
+import com.example.ui.updater.UpdaterMiniAppScreen
+import com.example.ui.viewmodel.MobantUiState
+import com.example.ui.viewmodel.MobantViewModel
+
+/**
+ * Runtime context passed to every registered [MiniAppModule] by the host shell.
+ * New mini-apps can depend on this contract without modifying [com.example.ui.MobantApp]
+ * or [com.example.ui.hub.HubMiniAppScreen].
+ */
+data class MiniAppHostContext(
+    val uiState: MobantUiState,
+    val viewModel: MobantViewModel,
+    val isDarkTheme: Boolean,
+) {
+    fun navigateTo(id: MiniAppId) = viewModel.navigateTo(id)
+}
+
+/**
+ * Single self-contained registration unit for a MOBANT mini-application.
+ * Implement this interface and add it to [MiniAppRegistry.modules] to automatically
+ * surface the mini-app in Navigation, Hub cards, badges, and screen routing.
+ */
+interface MiniAppModule {
+    val id: MiniAppId
+    @get:StringRes val navLabelRes: Int
+    val selectedIcon: ImageVector
+    val unselectedIcon: ImageVector
+    val descriptor: MiniAppDescriptor?
+        get() = null
+    val showInNavigation: Boolean
+        get() = true
+
+    fun hasBadge(uiState: MobantUiState): Boolean = false
+
+    @Composable
+    fun Content(hostContext: MiniAppHostContext, modifier: Modifier)
+}
+
+object HubMiniAppModule : MiniAppModule {
+    override val id = MiniAppId.HUB
+    override val navLabelRes = R.string.nav_hub
+    override val selectedIcon = Icons.Filled.Dashboard
+    override val unselectedIcon = Icons.Outlined.Dashboard
+
+    @Composable
+    override fun Content(hostContext: MiniAppHostContext, modifier: Modifier) {
+        HubMiniAppScreen(
+            uiState = hostContext.uiState,
+            viewModel = hostContext.viewModel,
+            isDarkTheme = hostContext.isDarkTheme,
+            modifier = modifier,
+        )
+    }
+}
+
+object CameraMiniAppModule : MiniAppModule {
+    override val id = MiniAppId.CAMERA
+    override val navLabelRes = R.string.nav_camera
+    override val selectedIcon = Icons.Filled.CameraAlt
+    override val unselectedIcon = Icons.Outlined.CameraAlt
+    override val descriptor = MiniAppDescriptor(
+        id = MiniAppId.CAMERA,
+        title = "Camera & QR",
+        shortDescription = "CameraX photo/video capture with selectable quality, zoom, focus, and offline QR decoding.",
+        capabilities = listOf("Photo & Video Quality", "Zoom & Focus", "Live QR Scan", "Folder Targeting"),
+    )
+
+    @Composable
+    override fun Content(hostContext: MiniAppHostContext, modifier: Modifier) {
+        CameraMiniAppScreen(
+            uiState = hostContext.uiState,
+            viewModel = hostContext.viewModel,
+            modifier = modifier,
+        )
+    }
+}
+
+object FilesMiniAppModule : MiniAppModule {
+    override val id = MiniAppId.FILES
+    override val navLabelRes = R.string.nav_files
+    override val selectedIcon = Icons.Filled.Folder
+    override val unselectedIcon = Icons.Outlined.Folder
+    override val descriptor = MiniAppDescriptor(
+        id = MiniAppId.FILES,
+        title = "File Manager",
+        shortDescription = "Adaptive split-pane Workspace browser, SAF tablet folder mounter, inline editor, and Photo Picker importer.",
+        capabilities = listOf("Workspace Tree", "SAF Folders", "Inline Preview & Edit", "Share & Export"),
+    )
+
+    @Composable
+    override fun Content(hostContext: MiniAppHostContext, modifier: Modifier) {
+        FileManagerMiniAppScreen(
+            uiState = hostContext.uiState,
+            viewModel = hostContext.viewModel,
+            modifier = modifier,
+        )
+    }
+}
+
+object TutorialsMiniAppModule : MiniAppModule {
+    override val id = MiniAppId.TUTORIALS
+    override val navLabelRes = R.string.nav_tutorials
+    override val selectedIcon = Icons.Filled.AutoStories
+    override val unselectedIcon = Icons.Outlined.AutoStories
+    override val descriptor = MiniAppDescriptor(
+        id = MiniAppId.TUTORIALS,
+        title = "Tutorials",
+        shortDescription = "Step-by-step tutorial slideshow builder with live screen capture, configurable camera video streams, video frame extraction, and PDF/Markdown export.",
+        capabilities = listOf("Screen & Camera Capture", "Video Frame Extractor", "Spotlight Callouts", "PDF & Markdown Export"),
+    )
+
+    @Composable
+    override fun Content(hostContext: MiniAppHostContext, modifier: Modifier) {
+        TutorialsMiniAppScreen(
+            uiState = hostContext.uiState,
+            viewModel = hostContext.viewModel,
+            modifier = modifier,
+        )
+    }
+}
+
+object UpdatesMiniAppModule : MiniAppModule {
+    override val id = MiniAppId.UPDATES
+    override val navLabelRes = R.string.nav_updates
+    override val selectedIcon = Icons.Filled.SystemUpdate
+    override val unselectedIcon = Icons.Outlined.SystemUpdate
+    override val descriptor = MiniAppDescriptor(
+        id = MiniAppId.UPDATES,
+        title = "Updates",
+        shortDescription = "Detects new GitHub Release builds automatically, compares installed versions, and launches 1-tap APK upgrades.",
+        capabilities = listOf("Auto Version Check", "Release Notes", "1-Tap APK Upgrade", "Workspace Save"),
+    )
+
+    override fun hasBadge(uiState: MobantUiState): Boolean = uiState.updater.updateAvailable
+
+    @Composable
+    override fun Content(hostContext: MiniAppHostContext, modifier: Modifier) {
+        UpdaterMiniAppScreen(
+            uiState = hostContext.uiState,
+            viewModel = hostContext.viewModel,
+            modifier = modifier,
+        )
+    }
+}
+
+object DocsMiniAppModule : MiniAppModule {
+    override val id = MiniAppId.DOCS
+    override val navLabelRes = R.string.nav_docs
+    override val selectedIcon = Icons.Filled.MenuBook
+    override val unselectedIcon = Icons.Outlined.MenuBook
+    override val descriptor = MiniAppDescriptor(
+        id = MiniAppId.DOCS,
+        title = "Guide & Docs",
+        shortDescription = "Tablet APK install walkthrough plus live User, Developer, and AI Agent specifications.",
+        capabilities = listOf("APK Install Guide", "User Manual", "Developer Spec", "Agent Contract"),
+    )
+
+    @Composable
+    override fun Content(hostContext: MiniAppHostContext, modifier: Modifier) {
+        GuideDocsMiniAppScreen(modifier = modifier)
+    }
+}

@@ -201,12 +201,16 @@ class TutorialRepository(
         metadataLabel: String = "Live screen capture",
         filePrefix: String = "frame",
         customStepTitle: String? = null,
+        outputFormat: com.example.core.camera.FrameOutputFormat = com.example.core.camera.FrameOutputFormat.PNG,
     ): TutorialStepEntity? = withContext(Dispatchers.IO) {
         val project = tutorialDao.getProjectById(tutorialId) ?: return@withContext null
         val saved = storageEngine.saveBitmapToTutorialSession(
             bitmap = bitmap,
             sessionSlug = project.sessionFolder,
-            desiredName = "${filePrefix}_${System.currentTimeMillis()}.png",
+            desiredName = "${filePrefix}_${System.currentTimeMillis()}.${outputFormat.extension}",
+            compressFormat = outputFormat.compressFormat,
+            quality = outputFormat.quality,
+            mimeType = outputFormat.mimeType,
         ) ?: return@withContext null
         val artifactId = artifactDao.insert(
             WorkspaceArtifactEntity(
