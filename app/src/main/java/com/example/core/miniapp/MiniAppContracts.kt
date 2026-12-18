@@ -41,8 +41,8 @@ object MiniAppRegistry {
         MiniAppDescriptor(
             id = MiniAppId.TUTORIALS,
             title = "Tutorials",
-            shortDescription = "Step-by-step tutorial slideshow builder with screenshot import, step reordering, and caption editing.",
-            capabilities = listOf("Tutorial Projects", "Photo Import", "Step Filmstrip", "Workspace Handoff"),
+            shortDescription = "Step-by-step tutorial slideshow builder with Android 14–17 live screen capture, 10s deduplication, and inline step editing.",
+            capabilities = listOf("Live Screen Capture", "10s Deduplication", "Quick Settings Tile", "Step Filmstrip"),
         ),
         MiniAppDescriptor(
             id = MiniAppId.DOCS,

@@ -1,9 +1,23 @@
 package com.example.ui.viewmodel
 
+import android.app.Activity
 import android.app.Application
+import android.app.StatusBarManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.graphics.drawable.Icon
+import android.media.projection.MediaProjectionConfig
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
+import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.R
+import com.example.capture.CaptureConsentMode
+import com.example.capture.TutorialCaptureController
+import com.example.capture.TutorialCaptureService
+import com.example.capture.TutorialCaptureTileService
 import com.example.core.miniapp.ArtifactKind
 import com.example.core.miniapp.MiniAppId
 import com.example.data.local.HandoffEventEntity
@@ -111,7 +125,7 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
     private val _selectedTutorialStepId = MutableStateFlow<Long?>(null)
     private val _isImportingTutorialMedia = MutableStateFlow(false)
 
-    private val tutorialUiStateFlow = combine(
+    private val baseTutorialUiStateFlow = combine(
         tutorialRepository.projects,
         tutorialRepository.steps,
         _selectedTutorialId,
@@ -133,6 +147,13 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
             selectedStep = selectedStep,
             isImporting = isImporting,
         )
+    }
+
+    private val tutorialUiStateFlow = combine(
+        baseTutorialUiStateFlow,
+        TutorialCaptureController.state,
+    ) { base, liveCapture ->
+        base.copy(liveCapture = liveCapture)
     }
 
     private val _messages = MutableSharedFlow<UiMessage>(extraBufferCapacity = 8)
@@ -736,6 +757,109 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
                 artifactName = "/${WorkspaceStorageEngine.FOLDER_CAPTURES}",
             )
             _currentMiniApp.value = MiniAppId.CAMERA
+        }
+    }
+
+    fun handleIncomingIntent(intent: Intent?) {
+        intent ?: return
+        val startFromTile = intent.action == TutorialCaptureTileService.ACTION_TILE_LAUNCH_CAPTURE ||
+            intent.getBooleanExtra(TutorialCaptureTileService.EXTRA_START_LIVE_CAPTURE, false)
+        val openFromNotification = intent.action == TutorialCaptureService.ACTION_OPEN_TUTORIALS_FROM_NOTIFICATION ||
+            intent.getBooleanExtra(TutorialCaptureService.EXTRA_OPEN_TUTORIALS, false)
+
+        if (startFromTile) {
+            _currentMiniApp.value = MiniAppId.TUTORIALS
+            TutorialCaptureController.requestStartFromTile()
+            intent.removeExtra(TutorialCaptureTileService.EXTRA_START_LIVE_CAPTURE)
+        } else if (openFromNotification) {
+            _currentMiniApp.value = MiniAppId.TUTORIALS
+            intent.removeExtra(TutorialCaptureService.EXTRA_OPEN_TUTORIALS)
+        }
+    }
+
+    fun setCaptureConsentMode(mode: CaptureConsentMode) {
+        TutorialCaptureController.setConsentMode(mode)
+    }
+
+    fun createScreenCaptureConsentIntent(context: Context, mode: CaptureConsentMode): Intent {
+        val manager = context.getSystemService(MediaProjectionManager::class.java)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val config = when (mode) {
+                CaptureConsentMode.USER_CHOICE -> MediaProjectionConfig.createConfigForUserChoice()
+                CaptureConsentMode.FULL_SCREEN_ONLY -> MediaProjectionConfig.createConfigForDefaultDisplay()
+            }
+            manager.createScreenCaptureIntent(config)
+        } else {
+            manager.createScreenCaptureIntent()
+        }
+    }
+
+    fun startLiveCaptureWithResult(
+        resultCode: Int,
+        data: Intent?,
+        preferredTutorialId: Long?,
+        consentMode: CaptureConsentMode,
+    ) {
+        if (resultCode != Activity.RESULT_OK || data == null) {
+            _messages.tryEmit(UiMessage.Snackbar("Screen capture permission cancelled"))
+            return
+        }
+        viewModelScope.launch {
+            val project = tutorialRepository.getOrCreateLiveCaptureProject(preferredTutorialId)
+            _selectedTutorialId.value = project.id
+            repository.recordHandoff(
+                fromMiniApp = "Tutorials",
+                toMiniApp = "Screen Capture",
+                actionLabel = "Live capture (${consentMode.label})",
+                artifactName = project.title,
+            )
+            TutorialCaptureController.startCaptureService(
+                context = getApplication(),
+                resultCode = resultCode,
+                resultData = data,
+                tutorialId = project.id,
+                tutorialTitle = project.title,
+                consentMode = consentMode,
+            )
+            _messages.tryEmit(UiMessage.Snackbar("Live screen capture active for ${project.title}"))
+        }
+    }
+
+    fun snapLiveCaptureNow() {
+        TutorialCaptureController.sendSnapNow(getApplication())
+    }
+
+    fun togglePauseLiveCapture() {
+        TutorialCaptureController.sendTogglePause(getApplication())
+    }
+
+    fun stopLiveCapture() {
+        TutorialCaptureController.sendStop(getApplication())
+    }
+
+    fun requestAddQuickSettingsTile(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val statusBarManager = context.getSystemService(StatusBarManager::class.java)
+            statusBarManager.requestAddTileService(
+                ComponentName(context, TutorialCaptureTileService::class.java),
+                context.getString(R.string.qs_tile_tutorial_capture),
+                Icon.createWithResource(context, R.drawable.ic_qs_tutorial_capture),
+                context.mainExecutor,
+            ) { resultCode ->
+                val msg = when (resultCode) {
+                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ->
+                        "Added 'Tutorial Capture' to Quick Settings"
+                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED ->
+                        "'Tutorial Capture' is already in Quick Settings"
+                    else ->
+                        "You can add 'Tutorial Capture' via Quick Settings Edit"
+                }
+                _messages.tryEmit(UiMessage.Snackbar(msg))
+            }
+        } else {
+            _messages.tryEmit(
+                UiMessage.Snackbar("Swipe down Quick Settings and tap Edit to add 'Tutorial Capture'"),
+            )
         }
     }
 

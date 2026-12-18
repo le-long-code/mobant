@@ -1,23 +1,27 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.MobantApp
 import com.example.ui.theme.MobantTheme
 import com.example.ui.viewmodel.MobantViewModel
 
 class MainActivity : ComponentActivity() {
+
+    private val mobantViewModel: MobantViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        mobantViewModel.handleIncomingIntent(intent)
         setContent {
-            val mobantViewModel: MobantViewModel = viewModel()
             val uiState by mobantViewModel.uiState.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
             val useDark = uiState.darkThemeOverride ?: systemDark
@@ -29,5 +33,11 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        mobantViewModel.handleIncomingIntent(intent)
     }
 }

@@ -1,6 +1,7 @@
 package com.example.data.storage
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
@@ -167,6 +168,40 @@ class WorkspaceStorageEngine(private val context: Context) {
                 relativePath = relativePathFor(target),
                 displayName = target.name,
                 mimeType = detectedMime,
+                sizeBytes = target.length(),
+            )
+        } catch (_: IOException) {
+            target.delete()
+            null
+        }
+    }
+
+    fun saveBitmapToTutorialSession(
+        bitmap: Bitmap,
+        sessionSlug: String,
+        desiredName: String = "frame_${System.currentTimeMillis()}.png",
+    ): CopiedFileResult? {
+        val safeName = sanitizeFileName(desiredName)
+        val sessionDir = ensureTutorialSessionDir(sessionSlug)
+        var target = File(sessionDir, safeName)
+        if (target.exists()) {
+            val base = safeName.substringBeforeLast('.', safeName)
+            val ext = safeName.substringAfterLast('.', "png")
+            val suffix = System.currentTimeMillis().toString().takeLast(4)
+            target = File(sessionDir, "${base}_$suffix.$ext")
+        }
+        return try {
+            target.outputStream().use { out ->
+                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                    target.delete()
+                    return null
+                }
+            }
+            CopiedFileResult(
+                file = target,
+                relativePath = relativePathFor(target),
+                displayName = target.name,
+                mimeType = "image/png",
                 sizeBytes = target.length(),
             )
         } catch (_: IOException) {

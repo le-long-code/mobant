@@ -63,6 +63,9 @@ interface TutorialDao {
     @Query("SELECT * FROM tutorial_projects WHERE id = :id LIMIT 1")
     suspend fun getProjectById(id: Long): TutorialProjectEntity?
 
+    @Query("SELECT * FROM tutorial_projects ORDER BY updatedAtEpochMs DESC LIMIT 1")
+    suspend fun getMostRecentProjectSync(): TutorialProjectEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertProject(project: TutorialProjectEntity): Long
 

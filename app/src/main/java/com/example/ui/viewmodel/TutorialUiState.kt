@@ -1,5 +1,6 @@
 package com.example.ui.viewmodel
 
+import com.example.capture.LiveCaptureState
 import com.example.data.local.TutorialProjectEntity
 import com.example.data.local.TutorialStepEntity
 
@@ -10,4 +11,5 @@ data class TutorialUiState(
     val selectedProjectSteps: List<TutorialStepEntity> = emptyList(),
     val selectedStep: TutorialStepEntity? = null,
     val isImporting: Boolean = false,
+    val liveCapture: LiveCaptureState = LiveCaptureState(),
 )

@@ -1,6 +1,7 @@
 package com.example.data.repository
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import com.example.core.miniapp.ArtifactKind
 import com.example.data.local.MobantDatabase
@@ -124,6 +125,62 @@ class TutorialRepository(
             imageRelativePath = artifact.relativePath,
             stepTitle = "Step ${nextIndex + 1}",
             actionInstruction = "",
+        )
+        val stepId = tutorialDao.insertStep(step)
+        tutorialDao.updateProject(project.copy(updatedAtEpochMs = System.currentTimeMillis()))
+        step.copy(id = stepId)
+    }
+
+    suspend fun getOrCreateLiveCaptureProject(preferredTutorialId: Long?): TutorialProjectEntity =
+        withContext(Dispatchers.IO) {
+            if (preferredTutorialId != null) {
+                tutorialDao.getProjectById(preferredTutorialId)?.let { return@withContext it }
+            }
+            tutorialDao.getMostRecentProjectSync()?.let { return@withContext it }
+            createProject(title = "Live Screen Tutorial", targetAppName = "Tablet Screen")
+        }
+
+    suspend fun setProjectStatus(tutorialId: Long, status: String) = withContext(Dispatchers.IO) {
+        tutorialDao.getProjectById(tutorialId)?.let { project ->
+            tutorialDao.updateProject(
+                project.copy(
+                    status = status,
+                    updatedAtEpochMs = System.currentTimeMillis(),
+                ),
+            )
+        }
+    }
+
+    suspend fun addCapturedFrameStep(
+        tutorialId: Long,
+        bitmap: Bitmap,
+        captureNote: String = "",
+    ): TutorialStepEntity? = withContext(Dispatchers.IO) {
+        val project = tutorialDao.getProjectById(tutorialId) ?: return@withContext null
+        val saved = storageEngine.saveBitmapToTutorialSession(bitmap, project.sessionFolder)
+            ?: return@withContext null
+        val artifactId = artifactDao.insert(
+            WorkspaceArtifactEntity(
+                name = saved.displayName,
+                folderName = WorkspaceStorageEngine.FOLDER_TUTORIALS,
+                relativePath = saved.relativePath,
+                kind = ArtifactKind.PHOTO.name,
+                mimeType = saved.mimeType,
+                sizeBytes = saved.sizeBytes,
+                sourceMiniApp = "SCREEN_CAPTURE",
+                metadataSummary = "Live screen capture for ${project.title}",
+                tags = "tutorial,screen_capture",
+            ),
+        )
+        val existingSteps = tutorialDao.getStepsForProjectSync(tutorialId)
+        val nextIndex = (existingSteps.maxOfOrNull { it.orderIndex } ?: -1) + 1
+        val step = TutorialStepEntity(
+            tutorialId = tutorialId,
+            orderIndex = nextIndex,
+            artifactId = artifactId,
+            imageRelativePath = saved.relativePath,
+            stepTitle = "Step ${nextIndex + 1}",
+            actionInstruction = captureNote,
         )
         val stepId = tutorialDao.insertStep(step)
         tutorialDao.updateProject(project.copy(updatedAtEpochMs = System.currentTimeMillis()))

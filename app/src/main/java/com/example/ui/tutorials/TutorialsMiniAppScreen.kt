@@ -1,5 +1,8 @@
 package com.example.ui.tutorials
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -24,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
@@ -49,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,10 +62,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.example.capture.CaptureConsentMode
+import com.example.capture.LiveCaptureState
+import com.example.capture.TutorialCaptureController
 import com.example.core.miniapp.ArtifactKind
 import com.example.data.local.TutorialProjectEntity
 import com.example.data.local.TutorialStepEntity
@@ -74,9 +85,12 @@ fun TutorialsMiniAppScreen(
     viewModel: MobantViewModel,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val tutorialState = uiState.tutorials
     val selectedProject = tutorialState.selectedProject
     val steps = tutorialState.selectedProjectSteps
+    val liveCapture = tutorialState.liveCapture
+    val pendingTileCapture by TutorialCaptureController.pendingTileCaptureRequest.collectAsStateWithLifecycle()
 
     var showCreateDialog by remember { mutableStateOf(false) }
     var editingProject by remember { mutableStateOf<TutorialProjectEntity?>(null) }
@@ -98,10 +112,60 @@ fun TutorialsMiniAppScreen(
         )
     }
 
+    val mediaProjectionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        viewModel.startLiveCaptureWithResult(
+            resultCode = result.resultCode,
+            data = result.data,
+            preferredTutorialId = selectedProject?.id,
+            consentMode = liveCapture.consentMode,
+        )
+    }
+
+    val launchMediaProjectionConsent = {
+        val consentIntent = viewModel.createScreenCaptureConsentIntent(
+            context = context,
+            mode = liveCapture.consentMode,
+        )
+        mediaProjectionLauncher.launch(consentIntent)
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { _ ->
+        launchMediaProjectionConsent()
+    }
+
+    val triggerLiveCaptureFlow = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            launchMediaProjectionConsent()
+        }
+    }
+
+    LaunchedEffect(pendingTileCapture, liveCapture.isActive) {
+        if (pendingTileCapture && !liveCapture.isActive) {
+            if (TutorialCaptureController.consumeTileCaptureRequest()) {
+                triggerLiveCaptureFlow()
+            }
+        }
+    }
+
     if (selectedProject == null) {
         TutorialsEmptyZeroState(
+            liveCapture = liveCapture,
             onCreateProject = { showCreateDialog = true },
             onCapturePhotos = { viewModel.handoffCapturePhotosForTutorials() },
+            onSelectConsentMode = viewModel::setCaptureConsentMode,
+            onStartLiveCapture = triggerLiveCaptureFlow,
+            onSnapNow = viewModel::snapLiveCaptureNow,
+            onTogglePause = viewModel::togglePauseLiveCapture,
+            onStopCapture = viewModel::stopLiveCapture,
+            onPinQuickTile = { viewModel.requestAddQuickSettingsTile(context) },
             modifier = modifier,
         )
     } else {
@@ -124,11 +188,14 @@ fun TutorialsMiniAppScreen(
                         steps = steps,
                         selectedStepId = tutorialState.selectedStep?.id,
                         isImporting = tutorialState.isImporting,
+                        liveCapture = liveCapture,
                         viewModel = viewModel,
                         onNewProject = { showCreateDialog = true },
                         onEditProject = { editingProject = selectedProject },
                         onImportScreenshots = launchScreenshotPicker,
                         onOpenWorkspacePicker = { showWorkspacePicker = true },
+                        onStartLiveCapture = triggerLiveCaptureFlow,
+                        onPinQuickTile = { viewModel.requestAddQuickSettingsTile(context) },
                         onStepSelected = { step ->
                             viewModel.selectTutorialStep(step.id)
                             compactShowingDetail = true
@@ -173,11 +240,14 @@ fun TutorialsMiniAppScreen(
                             steps = steps,
                             selectedStepId = tutorialState.selectedStep?.id,
                             isImporting = tutorialState.isImporting,
+                            liveCapture = liveCapture,
                             viewModel = viewModel,
                             onNewProject = { showCreateDialog = true },
                             onEditProject = { editingProject = selectedProject },
                             onImportScreenshots = launchScreenshotPicker,
                             onOpenWorkspacePicker = { showWorkspacePicker = true },
+                            onStartLiveCapture = triggerLiveCaptureFlow,
+                            onPinQuickTile = { viewModel.requestAddQuickSettingsTile(context) },
                             onStepSelected = { step ->
                                 viewModel.selectTutorialStep(step.id)
                                 compactShowingDetail = true
@@ -241,15 +311,23 @@ fun TutorialsMiniAppScreen(
 
 @Composable
 private fun TutorialsEmptyZeroState(
+    liveCapture: LiveCaptureState,
     onCreateProject: () -> Unit,
     onCapturePhotos: () -> Unit,
+    onSelectConsentMode: (CaptureConsentMode) -> Unit,
+    onStartLiveCapture: () -> Unit,
+    onSnapNow: () -> Unit,
+    onTogglePause: () -> Unit,
+    onStopCapture: () -> Unit,
+    onPinQuickTile: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
         modifier = modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(24.dp),
-        verticalArrangement = Arrangement.Center,
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Surface(
@@ -271,7 +349,7 @@ private fun TutorialsEmptyZeroState(
                 )
                 Text("Tutorial Slideshow Builder", style = MaterialTheme.typography.headlineSmall)
                 Text(
-                    "Assemble step-by-step tablet tutorials from imported screenshots or Workspace captures, edit instructions inline, and keep full-resolution slides organized locally.",
+                    "Capture live screen walkthroughs via Android MediaProjection or import screenshots from your tablet, edit instructions inline, and keep full-resolution slides organized locally.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -296,6 +374,17 @@ private fun TutorialsEmptyZeroState(
                 }
             }
         }
+
+        LiveCaptureControlCard(
+            liveCapture = liveCapture,
+            onSelectConsentMode = onSelectConsentMode,
+            onStartCapture = onStartLiveCapture,
+            onSnapNow = onSnapNow,
+            onTogglePause = onTogglePause,
+            onStopCapture = onStopCapture,
+            onPinQuickTile = onPinQuickTile,
+            modifier = Modifier.fillMaxWidth(0.92f),
+        )
     }
 }
 
@@ -306,11 +395,14 @@ private fun TutorialProjectAndFilmstripPane(
     steps: List<TutorialStepEntity>,
     selectedStepId: Long?,
     isImporting: Boolean,
+    liveCapture: LiveCaptureState,
     viewModel: MobantViewModel,
     onNewProject: () -> Unit,
     onEditProject: () -> Unit,
     onImportScreenshots: () -> Unit,
     onOpenWorkspacePicker: () -> Unit,
+    onStartLiveCapture: () -> Unit,
+    onPinQuickTile: () -> Unit,
     onStepSelected: (TutorialStepEntity) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -430,6 +522,16 @@ private fun TutorialProjectAndFilmstripPane(
                 }
             }
         }
+
+        LiveCaptureControlCard(
+            liveCapture = liveCapture,
+            onSelectConsentMode = viewModel::setCaptureConsentMode,
+            onStartCapture = onStartLiveCapture,
+            onSnapNow = viewModel::snapLiveCaptureNow,
+            onTogglePause = viewModel::togglePauseLiveCapture,
+            onStopCapture = viewModel::stopLiveCapture,
+            onPinQuickTile = onPinQuickTile,
+        )
 
         // Step Filmstrip
         LazyColumn(
