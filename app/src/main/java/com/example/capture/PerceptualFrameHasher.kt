@@ -45,6 +45,11 @@ object PerceptualFrameHasher {
     const val DEFAULT_MEAN_LUMA_THRESHOLD = 6.0
     const val CELL_LUMA_DELTA_CUTOFF = 14
 
+    // Relaxed thresholds for handheld camera video frames to ignore sensor grain & micro-jitter.
+    const val CAMERA_DHASH_THRESHOLD = 8
+    const val CAMERA_CELL_RATIO_THRESHOLD = 0.12
+    const val CAMERA_MEAN_LUMA_THRESHOLD = 12.0
+
     fun computeSignature(bitmap: Bitmap): PerceptualSignature {
         val gridBitmap = Bitmap.createScaledBitmap(bitmap, GRID_SIZE, GRID_SIZE, true)
         val gridPixels = IntArray(GRID_SIZE * GRID_SIZE)

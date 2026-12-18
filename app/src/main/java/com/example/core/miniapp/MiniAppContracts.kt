@@ -42,8 +42,8 @@ object MiniAppRegistry {
         MiniAppDescriptor(
             id = MiniAppId.TUTORIALS,
             title = "Tutorials",
-            shortDescription = "Step-by-step tutorial slideshow builder with live screen capture, spotlight callout editor, full-screen player, and PDF/Markdown export.",
-            capabilities = listOf("Live Screen Capture", "Spotlight Callouts", "Slideshow Player", "PDF & Markdown Export"),
+            shortDescription = "Step-by-step tutorial slideshow builder with live screen capture, camera video stream capture, video frame extraction, spotlight callout editor, and PDF/Markdown export.",
+            capabilities = listOf("Screen & Camera Capture", "Video Frame Extractor", "Spotlight Callouts", "PDF & Markdown Export"),
         ),
         MiniAppDescriptor(
             id = MiniAppId.UPDATES,

@@ -99,6 +99,9 @@ class TutorialRepository(
     suspend fun importScreenshots(
         tutorialId: Long,
         uris: List<Uri>,
+        sourceMiniApp: String = "TUTORIALS",
+        sourceTag: String = "screenshot",
+        sourceSummaryLabel: String = "Tutorial step",
     ): List<TutorialStepEntity> = withContext(Dispatchers.IO) {
         val project = tutorialDao.getProjectById(tutorialId) ?: return@withContext emptyList()
         val existingSteps = tutorialDao.getStepsForProjectSync(tutorialId)
@@ -115,9 +118,9 @@ class TutorialRepository(
                     kind = ArtifactKind.PHOTO.name,
                     mimeType = copied.mimeType,
                     sizeBytes = copied.sizeBytes,
-                    sourceMiniApp = "TUTORIALS",
-                    metadataSummary = "Tutorial step for ${project.title}",
-                    tags = "tutorial,screenshot",
+                    sourceMiniApp = sourceMiniApp,
+                    metadataSummary = "$sourceSummaryLabel for ${project.title}",
+                    tags = "tutorial,$sourceTag",
                 ),
             )
             val step = TutorialStepEntity(
@@ -193,10 +196,18 @@ class TutorialRepository(
         tutorialId: Long,
         bitmap: Bitmap,
         captureNote: String = "",
+        sourceMiniApp: String = "SCREEN_CAPTURE",
+        sourceTag: String = "screen_capture",
+        metadataLabel: String = "Live screen capture",
+        filePrefix: String = "frame",
+        customStepTitle: String? = null,
     ): TutorialStepEntity? = withContext(Dispatchers.IO) {
         val project = tutorialDao.getProjectById(tutorialId) ?: return@withContext null
-        val saved = storageEngine.saveBitmapToTutorialSession(bitmap, project.sessionFolder)
-            ?: return@withContext null
+        val saved = storageEngine.saveBitmapToTutorialSession(
+            bitmap = bitmap,
+            sessionSlug = project.sessionFolder,
+            desiredName = "${filePrefix}_${System.currentTimeMillis()}.png",
+        ) ?: return@withContext null
         val artifactId = artifactDao.insert(
             WorkspaceArtifactEntity(
                 name = saved.displayName,
@@ -205,9 +216,9 @@ class TutorialRepository(
                 kind = ArtifactKind.PHOTO.name,
                 mimeType = saved.mimeType,
                 sizeBytes = saved.sizeBytes,
-                sourceMiniApp = "SCREEN_CAPTURE",
-                metadataSummary = "Live screen capture for ${project.title}",
-                tags = "tutorial,screen_capture",
+                sourceMiniApp = sourceMiniApp,
+                metadataSummary = "$metadataLabel for ${project.title}",
+                tags = "tutorial,$sourceTag",
             ),
         )
         val existingSteps = tutorialDao.getStepsForProjectSync(tutorialId)
@@ -217,12 +228,43 @@ class TutorialRepository(
             orderIndex = nextIndex,
             artifactId = artifactId,
             imageRelativePath = saved.relativePath,
-            stepTitle = "Step ${nextIndex + 1}",
+            stepTitle = customStepTitle?.trim()?.takeIf { it.isNotEmpty() } ?: "Step ${nextIndex + 1}",
             actionInstruction = captureNote,
         )
         val stepId = tutorialDao.insertStep(step)
         tutorialDao.updateProject(project.copy(updatedAtEpochMs = System.currentTimeMillis()))
         step.copy(id = stepId)
+    }
+
+    suspend fun addTitleCardStep(
+        tutorialId: Long,
+        headline: String,
+        body: String,
+        badgeLabel: String,
+        style: com.example.capture.TitleCardStyle,
+    ): TutorialStepEntity? = withContext(Dispatchers.IO) {
+        val bitmap = com.example.capture.TitleCardGenerator.render(
+            headline = headline,
+            body = body,
+            badgeLabel = badgeLabel,
+            style = style,
+        )
+        try {
+            addCapturedFrameStep(
+                tutorialId = tutorialId,
+                bitmap = bitmap,
+                captureNote = body.trim(),
+                sourceMiniApp = "TITLE_CARD",
+                sourceTag = "title_card",
+                metadataLabel = "Generated section card",
+                filePrefix = "card",
+                customStepTitle = headline.trim().ifEmpty { "Section Card" },
+            )
+        } finally {
+            if (!bitmap.isRecycled) {
+                bitmap.recycle()
+            }
+        }
     }
 
     suspend fun updateStep(

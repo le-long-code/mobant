@@ -810,6 +810,170 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    suspend fun saveCameraStreamFrameStep(
+        tutorialId: Long,
+        bitmap: android.graphics.Bitmap,
+        note: String,
+    ): TutorialStepEntity? {
+        val added = tutorialRepository.addCapturedFrameStep(
+            tutorialId = tutorialId,
+            bitmap = bitmap,
+            captureNote = note,
+            sourceMiniApp = "CAMERA_STREAM",
+            sourceTag = "camera_video_frame",
+            metadataLabel = "CameraX live stream frame",
+            filePrefix = "cam",
+        )
+        if (added != null) {
+            _selectedTutorialStepId.value = added.id
+        }
+        return added
+    }
+
+    suspend fun saveVideoFrameStep(
+        tutorialId: Long,
+        bitmap: android.graphics.Bitmap,
+        timestampMs: Long,
+        videoName: String,
+    ): TutorialStepEntity? {
+        val timestampLabel = com.example.capture.formatVideoTimestamp(timestampMs)
+        val added = tutorialRepository.addCapturedFrameStep(
+            tutorialId = tutorialId,
+            bitmap = bitmap,
+            captureNote = "Extracted from $videoName at $timestampLabel",
+            sourceMiniApp = "VIDEO_FRAME",
+            sourceTag = "video_frame",
+            metadataLabel = "Video frame ($timestampLabel)",
+            filePrefix = "vframe",
+        )
+        if (added != null) {
+            _selectedTutorialStepId.value = added.id
+        }
+        return added
+    }
+
+    fun recordInputSourceHandoff(sourceLabel: String, actionLabel: String, artifactName: String) {
+        viewModelScope.launch {
+            repository.recordHandoff(
+                fromMiniApp = sourceLabel,
+                toMiniApp = "Tutorials",
+                actionLabel = actionLabel,
+                artifactName = artifactName,
+            )
+        }
+    }
+
+    fun importTutorialSafImages(tutorialId: Long, uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            _isImportingTutorialMedia.value = true
+            val added = tutorialRepository.importScreenshots(
+                tutorialId = tutorialId,
+                uris = uris,
+                sourceMiniApp = "SAF_IMPORT",
+                sourceTag = "saf_document",
+                sourceSummaryLabel = "SAF document import",
+            )
+            _isImportingTutorialMedia.value = false
+            if (added.isNotEmpty()) {
+                _selectedTutorialStepId.value = added.first().id
+                repository.recordHandoff(
+                    fromMiniApp = "SAF Files",
+                    toMiniApp = "Tutorials",
+                    actionLabel = "Import ${added.size} image(s)",
+                    artifactName = "${added.size} file(s)",
+                )
+                _messages.tryEmit(UiMessage.Snackbar("Imported ${added.size} step(s) from Documents"))
+            } else {
+                _messages.tryEmit(UiMessage.Snackbar("No supported images found in selection"))
+            }
+        }
+    }
+
+    fun pasteClipboardImageIntoTutorial(context: Context, tutorialId: Long) {
+        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+        val clip = clipboard?.primaryClip
+        if (clip == null || clip.itemCount == 0) {
+            _messages.tryEmit(UiMessage.Snackbar("Clipboard is empty. Copy an image first."))
+            return
+        }
+        val imageUris = mutableListOf<Uri>()
+        val resolver = context.contentResolver
+        for (i in 0 until clip.itemCount) {
+            val uri = clip.getItemAt(i).uri ?: continue
+            val mime = resolver.getType(uri).orEmpty()
+            if (mime.startsWith("image/") || uri.toString().lowercase().let {
+                    it.endsWith(".png") || it.endsWith(".jpg") || it.endsWith(".jpeg") || it.endsWith(".webp")
+                }
+            ) {
+                imageUris.add(uri)
+            }
+        }
+        if (imageUris.isEmpty()) {
+            _messages.tryEmit(UiMessage.Snackbar("No image found on clipboard. Copy a screenshot or image."))
+            return
+        }
+        viewModelScope.launch {
+            _isImportingTutorialMedia.value = true
+            val added = tutorialRepository.importScreenshots(
+                tutorialId = tutorialId,
+                uris = imageUris,
+                sourceMiniApp = "CLIPBOARD",
+                sourceTag = "clipboard_image",
+                sourceSummaryLabel = "Clipboard pasted image",
+            )
+            _isImportingTutorialMedia.value = false
+            if (added.isNotEmpty()) {
+                _selectedTutorialStepId.value = added.first().id
+                repository.recordHandoff(
+                    fromMiniApp = "Clipboard",
+                    toMiniApp = "Tutorials",
+                    actionLabel = "Paste ${added.size} image(s)",
+                    artifactName = "${added.size} clipboard item(s)",
+                )
+                _messages.tryEmit(UiMessage.Snackbar("Pasted ${added.size} image step(s) from clipboard"))
+            } else {
+                _messages.tryEmit(UiMessage.Snackbar("Unable to read image from clipboard"))
+            }
+        }
+    }
+
+    fun addTitleCardToTutorial(
+        tutorialId: Long,
+        headline: String,
+        body: String,
+        badgeLabel: String,
+        style: com.example.capture.TitleCardStyle,
+    ) {
+        viewModelScope.launch {
+            _isImportingTutorialMedia.value = true
+            val added = tutorialRepository.addTitleCardStep(
+                tutorialId = tutorialId,
+                headline = headline,
+                body = body,
+                badgeLabel = badgeLabel,
+                style = style,
+            )
+            _isImportingTutorialMedia.value = false
+            if (added != null) {
+                _selectedTutorialStepId.value = added.id
+                repository.recordHandoff(
+                    fromMiniApp = "Title Card",
+                    toMiniApp = "Tutorials",
+                    actionLabel = "Create section card",
+                    artifactName = added.stepTitle,
+                )
+                _messages.tryEmit(UiMessage.Snackbar("Added card: ${added.stepTitle}"))
+            } else {
+                _messages.tryEmit(UiMessage.Snackbar("Could not render section card"))
+            }
+        }
+    }
+
+    fun emitTutorialSnackbar(text: String) {
+        _messages.tryEmit(UiMessage.Snackbar(text))
+    }
+
     fun saveTutorialStep(
         step: TutorialStepEntity,
         stepTitle: String,

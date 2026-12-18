@@ -2,7 +2,9 @@ package com.example.ui.tutorials
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -34,18 +36,23 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FolderCopy
 import androidx.compose.material.icons.filled.IosShare
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.Title
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -105,8 +112,19 @@ fun TutorialsMiniAppScreen(
     var showCreateDialog by remember { mutableStateOf(false) }
     var editingProject by remember { mutableStateOf<TutorialProjectEntity?>(null) }
     var showWorkspacePicker by remember { mutableStateOf(false) }
+    var showWorkspaceVideoPicker by remember { mutableStateOf(false) }
+    var showInputSourcesDialog by remember { mutableStateOf(false) }
+    var showCameraStreamCapture by remember { mutableStateOf(false) }
+    var showTitleCardComposer by remember { mutableStateOf(false) }
+    var pendingVideoExtractor by remember { mutableStateOf<Pair<Uri, String>?>(null) }
     var showExportOptionsDialog by remember { mutableStateOf(false) }
     var compactShowingDetail by remember { mutableStateOf(false) }
+
+    val videoArtifacts = remember(uiState.artifacts) {
+        uiState.artifacts.filter {
+            it.kind == ArtifactKind.VIDEO.name || it.mimeType.startsWith("video/")
+        }
+    }
 
     val screenshotPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 20),
@@ -117,10 +135,55 @@ fun TutorialsMiniAppScreen(
         }
     }
 
+    val videoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            val name = queryDisplayName(context, uri) ?: "Selected Video"
+            pendingVideoExtractor = uri to name
+        }
+    }
+
+    val safDocumentPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        val project = selectedProject ?: return@rememberLauncherForActivityResult
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        val resolver = context.contentResolver
+        val imageUris = mutableListOf<Uri>()
+        var firstVideo: Pair<Uri, String>? = null
+        for (uri in uris) {
+            val mime = resolver.getType(uri).orEmpty()
+            if (mime.startsWith("video/") && firstVideo == null) {
+                firstVideo = uri to (queryDisplayName(context, uri) ?: "SAF Video")
+            } else if (mime.startsWith("image/")) {
+                imageUris.add(uri)
+            }
+        }
+        if (imageUris.isNotEmpty()) {
+            viewModel.importTutorialSafImages(project.id, imageUris)
+        }
+        if (firstVideo != null) {
+            pendingVideoExtractor = firstVideo
+        } else if (imageUris.isEmpty()) {
+            viewModel.emitTutorialSnackbar("Select image or video files from Documents.")
+        }
+    }
+
     val launchScreenshotPicker = {
         screenshotPicker.launch(
             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
         )
+    }
+
+    val launchVideoPicker = {
+        videoPicker.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly),
+        )
+    }
+
+    val launchSafPicker = {
+        safDocumentPicker.launch(arrayOf("image/*", "video/*"))
     }
 
     val mediaProjectionLauncher = rememberLauncherForActivityResult(
@@ -206,6 +269,11 @@ fun TutorialsMiniAppScreen(
                         onNewProject = { showCreateDialog = true },
                         onEditProject = { editingProject = selectedProject },
                         onImportScreenshots = launchScreenshotPicker,
+                        onOpenInputSources = { showInputSourcesDialog = true },
+                        onOpenCameraStream = { showCameraStreamCapture = true },
+                        onOpenVideoPicker = launchVideoPicker,
+                        onPasteClipboard = { viewModel.pasteClipboardImageIntoTutorial(context, selectedProject.id) },
+                        onOpenTitleCard = { showTitleCardComposer = true },
                         onOpenWorkspacePicker = { showWorkspacePicker = true },
                         onPlaySlideshow = viewModel::openSlideshow,
                         onOpenExportOptions = { showExportOptionsDialog = true },
@@ -261,6 +329,11 @@ fun TutorialsMiniAppScreen(
                             onNewProject = { showCreateDialog = true },
                             onEditProject = { editingProject = selectedProject },
                             onImportScreenshots = launchScreenshotPicker,
+                            onOpenInputSources = { showInputSourcesDialog = true },
+                            onOpenCameraStream = { showCameraStreamCapture = true },
+                            onOpenVideoPicker = launchVideoPicker,
+                            onPasteClipboard = { viewModel.pasteClipboardImageIntoTutorial(context, selectedProject.id) },
+                            onOpenTitleCard = { showTitleCardComposer = true },
                             onOpenWorkspacePicker = { showWorkspacePicker = true },
                             onPlaySlideshow = viewModel::openSlideshow,
                             onOpenExportOptions = { showExportOptionsDialog = true },
@@ -324,6 +397,108 @@ fun TutorialsMiniAppScreen(
             onCaptureNew = {
                 showWorkspacePicker = false
                 viewModel.handoffCapturePhotosForTutorials()
+            },
+        )
+    }
+
+    if (showInputSourcesDialog && selectedProject != null) {
+        TutorialInputSourcesDialog(
+            projectTitle = selectedProject.title,
+            workspaceVideoCount = videoArtifacts.size,
+            onDismiss = { showInputSourcesDialog = false },
+            onSelectSource = { sourceType ->
+                showInputSourcesDialog = false
+                when (sourceType) {
+                    TutorialInputSourceType.LIVE_SCREEN -> triggerLiveCaptureFlow()
+                    TutorialInputSourceType.CAMERA_STREAM -> showCameraStreamCapture = true
+                    TutorialInputSourceType.PICK_VIDEO -> launchVideoPicker()
+                    TutorialInputSourceType.WORKSPACE_VIDEO -> showWorkspaceVideoPicker = true
+                    TutorialInputSourceType.IMPORT_PHOTOS -> launchScreenshotPicker()
+                    TutorialInputSourceType.WORKSPACE_PHOTO -> showWorkspacePicker = true
+                    TutorialInputSourceType.CLIPBOARD_IMAGE ->
+                        viewModel.pasteClipboardImageIntoTutorial(context, selectedProject.id)
+                    TutorialInputSourceType.SAF_DOCUMENTS -> launchSafPicker()
+                    TutorialInputSourceType.TITLE_CARD -> showTitleCardComposer = true
+                }
+            },
+        )
+    }
+
+    if (showWorkspaceVideoPicker && selectedProject != null) {
+        WorkspaceVideoPickerDialog(
+            videos = videoArtifacts,
+            onDismiss = { showWorkspaceVideoPicker = false },
+            onSelect = { artifact ->
+                showWorkspaceVideoPicker = false
+                val file = viewModel.repository.storageEngine.resolveFile(artifact.relativePath)
+                pendingVideoExtractor = Uri.fromFile(file) to artifact.name
+            },
+            onOpenCamera = {
+                showWorkspaceVideoPicker = false
+                viewModel.handoffCapturePhotosForTutorials()
+            },
+        )
+    }
+
+    if (showCameraStreamCapture && selectedProject != null) {
+        CameraTutorialCaptureDialog(
+            projectTitle = selectedProject.title,
+            initialIntervalMs = selectedProject.captureIntervalMs,
+            onSaveFrame = { bitmap, note ->
+                viewModel.saveCameraStreamFrameStep(selectedProject.id, bitmap, note) != null
+            },
+            onDone = { count ->
+                showCameraStreamCapture = false
+                if (count > 0) {
+                    viewModel.recordInputSourceHandoff(
+                        sourceLabel = "Camera Stream",
+                        actionLabel = "Captured $count video frame(s)",
+                        artifactName = selectedProject.title,
+                    )
+                    viewModel.emitTutorialSnackbar("Added $count camera frame step(s)")
+                }
+            },
+            onDismiss = { showCameraStreamCapture = false },
+        )
+    }
+
+    pendingVideoExtractor?.let { (videoUri, videoName) ->
+        if (selectedProject != null) {
+            VideoFrameExtractorDialog(
+                videoUri = videoUri,
+                videoName = videoName,
+                projectTitle = selectedProject.title,
+                onSaveFrame = { bitmap, tsMs ->
+                    viewModel.saveVideoFrameStep(selectedProject.id, bitmap, tsMs, videoName) != null
+                },
+                onDone = { count ->
+                    pendingVideoExtractor = null
+                    if (count > 0) {
+                        viewModel.recordInputSourceHandoff(
+                            sourceLabel = "Video Extractor",
+                            actionLabel = "Extracted $count frame(s)",
+                            artifactName = videoName,
+                        )
+                        viewModel.emitTutorialSnackbar("Extracted $count frame step(s) from $videoName")
+                    }
+                },
+                onDismiss = { pendingVideoExtractor = null },
+            )
+        }
+    }
+
+    if (showTitleCardComposer && selectedProject != null) {
+        TitleCardComposerDialog(
+            onDismiss = { showTitleCardComposer = false },
+            onCreate = { headline, body, badgeLabel, style ->
+                showTitleCardComposer = false
+                viewModel.addTitleCardToTutorial(
+                    tutorialId = selectedProject.id,
+                    headline = headline,
+                    body = body,
+                    badgeLabel = badgeLabel,
+                    style = style,
+                )
             },
         )
     }
@@ -403,7 +578,7 @@ private fun TutorialsEmptyZeroState(
                 )
                 Text("Tutorial Slideshow Builder", style = MaterialTheme.typography.headlineSmall)
                 Text(
-                    "Capture live screen walkthroughs via Android MediaProjection or import screenshots from your tablet, edit instructions inline, and keep full-resolution slides organized locally.",
+                    "Capture live screen walkthroughs, snap frames from a CameraX video stream, extract video frames, import photos/documents, paste clipboard images, or generate section title cards.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -457,6 +632,11 @@ private fun TutorialProjectAndFilmstripPane(
     onNewProject: () -> Unit,
     onEditProject: () -> Unit,
     onImportScreenshots: () -> Unit,
+    onOpenInputSources: () -> Unit,
+    onOpenCameraStream: () -> Unit,
+    onOpenVideoPicker: () -> Unit,
+    onPasteClipboard: () -> Unit,
+    onOpenTitleCard: () -> Unit,
     onOpenWorkspacePicker: () -> Unit,
     onPlaySlideshow: () -> Unit,
     onOpenExportOptions: () -> Unit,
@@ -610,6 +790,16 @@ private fun TutorialProjectAndFilmstripPane(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Button(
+                                onClick = onOpenInputSources,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("tutorial_add_source_button"),
+                            ) {
+                                Icon(Icons.Filled.AddCircleOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Add Source", maxLines = 1)
+                            }
+                            OutlinedButton(
                                 onClick = onImportScreenshots,
                                 modifier = Modifier
                                     .weight(1f)
@@ -617,7 +807,7 @@ private fun TutorialProjectAndFilmstripPane(
                             ) {
                                 Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Import Photos", maxLines = 1)
+                                Text("Photos", maxLines = 1)
                             }
                             OutlinedButton(
                                 onClick = onOpenWorkspacePicker,
@@ -627,8 +817,53 @@ private fun TutorialProjectAndFilmstripPane(
                             ) {
                                 Icon(Icons.Filled.FolderCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Workspace", maxLines = 1)
+                                Text("Workspace", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
+                        }
+
+                        // Quick Input Source Chips
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            FilterChip(
+                                selected = false,
+                                onClick = onOpenCameraStream,
+                                label = { Text("Camera Stream") },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Videocam, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                modifier = Modifier.testTag("tutorial_quick_camera_stream_chip"),
+                            )
+                            FilterChip(
+                                selected = false,
+                                onClick = onOpenVideoPicker,
+                                label = { Text("Video Frames") },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Movie, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                modifier = Modifier.testTag("tutorial_quick_video_chip"),
+                            )
+                            FilterChip(
+                                selected = false,
+                                onClick = onPasteClipboard,
+                                label = { Text("Clipboard") },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                modifier = Modifier.testTag("tutorial_quick_clipboard_chip"),
+                            )
+                            FilterChip(
+                                selected = false,
+                                onClick = onOpenTitleCard,
+                                label = { Text("Title Card") },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Title, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                modifier = Modifier.testTag("tutorial_quick_title_card_chip"),
+                            )
                         }
 
                         Row(
@@ -729,7 +964,7 @@ private fun TutorialProjectAndFilmstripPane(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = "No screenshots yet. Start Live Capture below, use 'Import Photos', or attach photos from your MOBANT Workspace.",
+                            text = "No steps yet. Start Live Capture below, or tap 'Add Source' for Camera Stream, Video Frames, Photos, Clipboard, Documents, or Title Cards.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(16.dp),
@@ -885,4 +1120,17 @@ private fun TutorialStepFilmstripRow(
             }
         }
     }
+}
+
+private fun queryDisplayName(context: android.content.Context, uri: Uri): String? {
+    return runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) cursor.getString(idx) else null
+            } else {
+                null
+            }
+        }
+    }.getOrNull()
 }
