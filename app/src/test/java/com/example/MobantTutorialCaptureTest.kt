@@ -18,9 +18,12 @@ import com.example.capture.PerceptualFrameHasher
 import com.example.capture.TutorialCaptureController
 import com.example.capture.TutorialCaptureService
 import com.example.capture.TutorialCaptureTileService
+import com.example.capture.formatCaptureInterval
 import com.example.data.local.MobantDatabase
 import com.example.data.repository.TutorialRepository
 import com.example.data.storage.WorkspaceStorageEngine
+import com.example.ui.tutorials.intervalMsToSliderFraction
+import com.example.ui.tutorials.sliderFractionToIntervalMs
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -158,10 +161,12 @@ class MobantTutorialCaptureTest {
             tutorialId = 99L,
             tutorialTitle = "Gemini Walkthrough",
             consentMode = CaptureConsentMode.USER_CHOICE,
+            intervalMs = 500L,
         )
         assertEquals(TutorialCaptureService.ACTION_START_CAPTURE, startIntent.action)
         assertEquals(99L, startIntent.getLongExtra(TutorialCaptureService.EXTRA_TUTORIAL_ID, -1L))
         assertEquals("Gemini Walkthrough", startIntent.getStringExtra(TutorialCaptureService.EXTRA_TUTORIAL_TITLE))
+        assertEquals(500L, startIntent.getLongExtra(TutorialCaptureService.EXTRA_INTERVAL_MS, -1L))
 
         TutorialCaptureController.updateState {
             it.copy(status = LiveCaptureStatus.CAPTURING, capturedCount = 3)
@@ -171,6 +176,37 @@ class MobantTutorialCaptureTest {
         TutorialCaptureController.resetToIdle(summary = "Stopped")
         assertFalse(TutorialCaptureController.state.value.isActive)
         assertEquals(LiveCaptureStatus.IDLE, TutorialCaptureController.state.value.status)
+    }
+
+    @Test
+    fun `tutorialRepository persists per-tutorial capture interval and clamps 0_1s to 60s bounds`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, MobantDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val repo = TutorialRepository(context = context, database = db, storageEngine = WorkspaceStorageEngine(context))
+
+        val fastProject = repo.createProject("Rapid Flow", "Settings", captureIntervalMs = 50L)
+        assertEquals(100L, fastProject.captureIntervalMs)
+
+        val slowProject = repo.createProject("Long Idle", "Docs", captureIntervalMs = 90_000L)
+        assertEquals(60_000L, slowProject.captureIntervalMs)
+
+        val updated = repo.updateProjectCaptureInterval(fastProject.id, 2_500L)!!
+        assertEquals(2_500L, updated.captureIntervalMs)
+
+        assertEquals("0.1s", formatCaptureInterval(100L))
+        assertEquals("0.5s", formatCaptureInterval(500L))
+        assertEquals("2.5s", formatCaptureInterval(2_500L))
+        assertEquals("60s", formatCaptureInterval(60_000L))
+
+        assertEquals(100L, sliderFractionToIntervalMs(0f))
+        assertEquals(60_000L, sliderFractionToIntervalMs(1f))
+        assertTrue(intervalMsToSliderFraction(1_000L) in 0.3f..0.45f)
+
+        repo.deleteProject(fastProject)
+        repo.deleteProject(slowProject)
+        db.close()
     }
 
     private fun createMockScreenBitmap(

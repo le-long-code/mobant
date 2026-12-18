@@ -15,10 +15,15 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.pressKey
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.export.PdfContentMode
 import com.example.data.export.PdfDocumentWriter
+import com.example.data.export.PdfPageOrientation
+import com.example.data.export.PdfPageSizePreset
+import com.example.data.export.TutorialPdfExportOptions
 import com.example.data.local.MobantDatabase
 import com.example.data.local.TutorialProjectEntity
 import com.example.data.local.TutorialStepEntity
@@ -27,6 +32,7 @@ import com.example.data.storage.WorkspaceStorageEngine
 import com.example.ui.theme.MobantTheme
 import com.example.ui.tutorials.NormalizedFocusRect
 import com.example.ui.tutorials.SpotlightHandle
+import com.example.ui.tutorials.TutorialExportOptionsDialog
 import com.example.ui.tutorials.TutorialSlideshowPlayer
 import com.example.ui.tutorials.TutorialStepEditorPane
 import com.example.ui.viewmodel.MobantViewModel
@@ -364,6 +370,133 @@ class MobantTutorialSprint3Test {
         // Cleanup
         viewModel.tutorialRepository.deleteProject(project)
         Unit
+    }
+
+    @Test
+    fun `tutorialExporter supports imagesOnly mode without header or footer and respects resolution and orientation`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, MobantDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val storage = WorkspaceStorageEngine(context)
+
+        val capturedPageSizes = mutableListOf<Pair<Int, Int>>()
+        var textCallCount = 0
+        var lineCallCount = 0
+        var bitmapCallCount = 0
+        var lastBitmapDst: android.graphics.RectF? = null
+
+        val writer = object : PdfDocumentWriter {
+            override fun writePdf(
+                outputFile: File,
+                pageWidth: Int,
+                pageHeight: Int,
+                pageCount: Int,
+                drawPage: (pageIndex: Int, canvas: Canvas) -> Unit,
+            ) = Unit
+
+            override fun writePdfWithPageSizes(
+                outputFile: File,
+                pageSizes: List<Pair<Int, Int>>,
+                drawPage: (pageIndex: Int, pageWidth: Int, pageHeight: Int, canvas: Canvas) -> Unit,
+            ) {
+                capturedPageSizes.addAll(pageSizes)
+                pageSizes.forEachIndexed { idx, (w, h) ->
+                    val recordingCanvas = object : Canvas() {
+                        override fun drawText(text: String, x: Float, y: Float, paint: Paint) {
+                            textCallCount++
+                        }
+
+                        override fun drawLine(startX: Float, startY: Float, stopX: Float, stopY: Float, paint: Paint) {
+                            lineCallCount++
+                        }
+
+                        override fun drawBitmap(bitmap: Bitmap, src: android.graphics.Rect?, dst: android.graphics.RectF, paint: Paint?) {
+                            bitmapCallCount++
+                            lastBitmapDst = android.graphics.RectF(dst)
+                        }
+                    }
+                    drawPage(idx, w, h, recordingCanvas)
+                }
+                outputFile.writeText("%PDF-1.4\n%%EOF\n")
+            }
+        }
+
+        val repo = TutorialRepository(
+            context = context,
+            database = db,
+            storageEngine = storage,
+            pdfWriter = writer,
+        )
+        val project = repo.createProject("Images Only Export", "MOBANT")
+        val landscapeBmp = createSolidTestBitmap(640, 360, Color.rgb(12, 75, 110))
+        val step = repo.addCapturedFrameStep(project.id, landscapeBmp)!!
+        landscapeBmp.recycle()
+        repo.updateStep(step, "Should Not Render Text", "Should Not Render Footer", isIncluded = true)
+
+        val options1080Landscape = TutorialPdfExportOptions(
+            contentMode = PdfContentMode.IMAGES_ONLY,
+            orientation = PdfPageOrientation.LANDSCAPE,
+            pageSizePreset = PdfPageSizePreset.SCREEN_1080P,
+        )
+        val result1080 = repo.exportSlideshow(project, options1080Landscape)
+        assertEquals(listOf(1920 to 1080), capturedPageSizes)
+        assertEquals(0, textCallCount)
+        assertEquals(0, lineCallCount)
+        assertEquals(1, bitmapCallCount)
+        assertTrue((lastBitmapDst?.width() ?: 0f) > 1800f)
+        assertEquals(PdfContentMode.IMAGES_ONLY, result1080.options.contentMode)
+
+        capturedPageSizes.clear()
+        bitmapCallCount = 0
+        val optionsNative = TutorialPdfExportOptions(
+            contentMode = PdfContentMode.IMAGES_ONLY,
+            orientation = PdfPageOrientation.AUTO,
+            pageSizePreset = PdfPageSizePreset.NATIVE_IMAGE,
+        )
+        repo.exportSlideshow(project, optionsNative)
+        assertEquals(listOf(640 to 360), capturedPageSizes)
+        assertEquals(0, textCallCount)
+        assertEquals(0, lineCallCount)
+        assertEquals(1, bitmapCallCount)
+        assertEquals(640f, lastBitmapDst?.width() ?: 0f, 0.5f)
+        assertEquals(360f, lastBitmapDst?.height() ?: 0f, 0.5f)
+
+        repo.deleteProject(project)
+        db.close()
+    }
+
+    @Test
+    fun `exportOptionsDialog lets user pick imagesOnly landscape and 1080p preset`() {
+        var confirmed: TutorialPdfExportOptions? = null
+
+        composeTestRule.setContent {
+            MobantTheme {
+                TutorialExportOptionsDialog(
+                    projectTitle = "Demo Tour",
+                    slideCount = 4,
+                    initialOptions = TutorialPdfExportOptions(),
+                    onDismiss = {},
+                    onConfirmExport = { confirmed = it },
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("export_mode_IMAGES_ONLY").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("export_size_SCREEN_1080P").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("export_orientation_LANDSCAPE").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("tutorial_export_confirm_button").performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals(
+            TutorialPdfExportOptions(
+                contentMode = PdfContentMode.IMAGES_ONLY,
+                orientation = PdfPageOrientation.LANDSCAPE,
+                pageSizePreset = PdfPageSizePreset.SCREEN_1080P,
+            ),
+            confirmed,
+        )
     }
 
     private fun createSolidTestBitmap(width: Int, height: Int, color: Int): Bitmap {

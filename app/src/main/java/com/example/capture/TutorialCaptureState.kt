@@ -1,5 +1,7 @@
 package com.example.capture
 
+import java.util.Locale
+
 enum class LiveCaptureStatus {
     IDLE,
     CAPTURING,
@@ -22,7 +24,7 @@ data class LiveCaptureState(
     val tutorialId: Long? = null,
     val tutorialTitle: String = "",
     val consentMode: CaptureConsentMode = CaptureConsentMode.USER_CHOICE,
-    val intervalSeconds: Int = 10,
+    val intervalMs: Long = 10_000L,
     val capturedCount: Int = 0,
     val skippedDuplicateCount: Int = 0,
     val captureWidth: Int = 0,
@@ -35,4 +37,17 @@ data class LiveCaptureState(
 ) {
     val isActive: Boolean
         get() = status == LiveCaptureStatus.CAPTURING || status == LiveCaptureStatus.PAUSED
+
+    val intervalLabel: String
+        get() = formatCaptureInterval(intervalMs)
 }
+
+fun formatCaptureInterval(intervalMs: Long): String {
+    val clamped = intervalMs.coerceIn(100L, 60_000L)
+    return if (clamped < 1_000L || clamped % 1_000L != 0L) {
+        String.format(Locale.US, "%.1fs", clamped / 1000f)
+    } else {
+        "${clamped / 1_000L}s"
+    }
+}
+

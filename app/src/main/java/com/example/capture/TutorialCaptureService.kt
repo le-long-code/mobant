@@ -63,6 +63,8 @@ class TutorialCaptureService : Service() {
     private var activeTutorialId: Long = -1L
     private var activeTutorialTitle: String = ""
     private var activeConsentMode: CaptureConsentMode = CaptureConsentMode.USER_CHOICE
+    @Volatile
+    private var currentSampleIntervalMs: Long = SAMPLE_INTERVAL_MS
 
     private var currentWidth: Int = 0
     private var currentHeight: Int = 0
@@ -89,6 +91,7 @@ class TutorialCaptureService : Service() {
             ACTION_START_CAPTURE -> handleStartCapture(intent)
             ACTION_SNAP_NOW -> handleSnapNow()
             ACTION_TOGGLE_PAUSE -> handleTogglePause()
+            ACTION_UPDATE_INTERVAL -> handleUpdateInterval(intent)
             ACTION_STOP_CAPTURE -> cleanupAndStop(fromSystemCallback = false)
         }
         return START_NOT_STICKY
@@ -104,6 +107,8 @@ class TutorialCaptureService : Service() {
         activeConsentMode = intent.getStringExtra(EXTRA_CONSENT_MODE)
             ?.let { raw -> runCatching { CaptureConsentMode.valueOf(raw) }.getOrNull() }
             ?: CaptureConsentMode.USER_CHOICE
+        currentSampleIntervalMs = intent.getLongExtra(EXTRA_INTERVAL_MS, SAMPLE_INTERVAL_MS)
+            .coerceIn(MIN_SAMPLE_INTERVAL_MS, MAX_SAMPLE_INTERVAL_MS)
 
         // Android 14+ requires startForeground() with FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         // BEFORE calling MediaProjectionManager.getMediaProjection().
@@ -177,18 +182,19 @@ class TutorialCaptureService : Service() {
         )
 
         TutorialCaptureController.updateState(applicationContext) {
+            val intervalText = formatCaptureInterval(currentSampleIntervalMs)
             LiveCaptureState(
                 status = LiveCaptureStatus.CAPTURING,
                 tutorialId = activeTutorialId,
                 tutorialTitle = activeTutorialTitle,
                 consentMode = activeConsentMode,
-                intervalSeconds = (SAMPLE_INTERVAL_MS / 1000L).toInt(),
+                intervalMs = currentSampleIntervalMs,
                 capturedCount = 0,
                 skippedDuplicateCount = 0,
                 captureWidth = initWidth,
                 captureHeight = initHeight,
                 isContentVisible = true,
-                lastFrameSummary = "Capturing every 10s with duplicate-frame skip",
+                lastFrameSummary = "Capturing every $intervalText with duplicate-frame skip",
                 lastSampleEpochMs = System.currentTimeMillis(),
             )
         }
@@ -210,7 +216,8 @@ class TutorialCaptureService : Service() {
                         val now = System.currentTimeMillis()
                         val needImmediate = immediateSnapPending.get()
                         val hasCached = synchronized(frameLock) { latestFrameBitmap != null }
-                        if (!hasCached || needImmediate || now - lastFrameCopyTimeMs >= FRAME_CACHE_THROTTLE_MS) {
+                        val cacheThrottleMs = (currentSampleIntervalMs / 2L).coerceIn(50L, FRAME_CACHE_THROTTLE_MS)
+                        if (!hasCached || needImmediate || now - lastFrameCopyTimeMs >= cacheThrottleMs) {
                             val bitmap = imageToBitmap(img) ?: return@use
                             synchronized(frameLock) {
                                 latestFrameBitmap?.let { old ->
@@ -260,22 +267,43 @@ class TutorialCaptureService : Service() {
         }
     }
 
-    private fun startSamplingLoop() {
+    private fun startSamplingLoop(performInitialCapture: Boolean = true) {
         samplingJob?.cancel()
         samplingJob = serviceScope.launch {
-            // Brief settle delay so VirtualDisplay delivers initial frame cleanly.
-            delay(INITIAL_SETTLE_DELAY_MS)
-            if (isActive && TutorialCaptureController.state.value.status == LiveCaptureStatus.CAPTURING) {
-                captureLatestFrame(forceCapture = false, triggerLabel = "Initial frame")
+            if (performInitialCapture) {
+                // Brief settle delay so VirtualDisplay delivers initial frame cleanly.
+                delay(INITIAL_SETTLE_DELAY_MS)
+                if (isActive && TutorialCaptureController.state.value.status == LiveCaptureStatus.CAPTURING) {
+                    captureLatestFrame(forceCapture = false, triggerLabel = "Initial frame")
+                }
             }
 
             while (isActive) {
-                delay(SAMPLE_INTERVAL_MS)
+                val waitMs = currentSampleIntervalMs
+                delay(waitMs)
                 val currentStatus = TutorialCaptureController.state.value.status
                 if (currentStatus == LiveCaptureStatus.CAPTURING) {
-                    captureLatestFrame(forceCapture = false, triggerLabel = "10s sampler")
+                    val label = "${formatCaptureInterval(waitMs)} sampler"
+                    captureLatestFrame(forceCapture = false, triggerLabel = label)
                 }
             }
+        }
+    }
+
+    private fun handleUpdateInterval(intent: Intent) {
+        val requestedMs = intent.getLongExtra(EXTRA_INTERVAL_MS, currentSampleIntervalMs)
+            .coerceIn(MIN_SAMPLE_INTERVAL_MS, MAX_SAMPLE_INTERVAL_MS)
+        if (requestedMs == currentSampleIntervalMs) return
+        currentSampleIntervalMs = requestedMs
+        val intervalText = formatCaptureInterval(requestedMs)
+        TutorialCaptureController.updateState(applicationContext) { state ->
+            state.copy(
+                intervalMs = requestedMs,
+                lastFrameSummary = "Capture timer set to $intervalText",
+            )
+        }
+        if (TutorialCaptureController.state.value.isActive) {
+            startSamplingLoop(performInitialCapture = false)
         }
     }
 
@@ -303,7 +331,7 @@ class TutorialCaptureService : Service() {
                 lastFrameSummary = if (nextStatus == LiveCaptureStatus.PAUSED) {
                     "Capture paused"
                 } else {
-                    "Capture resumed (10s sampling)"
+                    "Capture resumed (${formatCaptureInterval(currentSampleIntervalMs)} sampling)"
                 },
             )
         }
@@ -578,6 +606,7 @@ class TutorialCaptureService : Service() {
         const val ACTION_START_CAPTURE = "com.example.capture.ACTION_START_CAPTURE"
         const val ACTION_SNAP_NOW = "com.example.capture.ACTION_SNAP_NOW"
         const val ACTION_TOGGLE_PAUSE = "com.example.capture.ACTION_TOGGLE_PAUSE"
+        const val ACTION_UPDATE_INTERVAL = "com.example.capture.ACTION_UPDATE_INTERVAL"
         const val ACTION_STOP_CAPTURE = "com.example.capture.ACTION_STOP_CAPTURE"
         const val ACTION_OPEN_TUTORIALS_FROM_NOTIFICATION = "com.example.capture.OPEN_TUTORIALS"
 
@@ -586,9 +615,12 @@ class TutorialCaptureService : Service() {
         const val EXTRA_TUTORIAL_ID = "extra_tutorial_id"
         const val EXTRA_TUTORIAL_TITLE = "extra_tutorial_title"
         const val EXTRA_CONSENT_MODE = "extra_consent_mode"
+        const val EXTRA_INTERVAL_MS = "extra_interval_ms"
         const val EXTRA_OPEN_TUTORIALS = "extra_open_tutorials"
 
         const val SAMPLE_INTERVAL_MS = 10_000L
+        const val MIN_SAMPLE_INTERVAL_MS = 100L
+        const val MAX_SAMPLE_INTERVAL_MS = 60_000L
         private const val INITIAL_SETTLE_DELAY_MS = 1_200L
         private const val FRAME_CACHE_THROTTLE_MS = 400L
 
@@ -604,6 +636,7 @@ class TutorialCaptureService : Service() {
             tutorialId: Long,
             tutorialTitle: String,
             consentMode: CaptureConsentMode,
+            intervalMs: Long = SAMPLE_INTERVAL_MS,
         ): Intent {
             return Intent(context, TutorialCaptureService::class.java).apply {
                 action = ACTION_START_CAPTURE
@@ -612,6 +645,7 @@ class TutorialCaptureService : Service() {
                 putExtra(EXTRA_TUTORIAL_ID, tutorialId)
                 putExtra(EXTRA_TUTORIAL_TITLE, tutorialTitle)
                 putExtra(EXTRA_CONSENT_MODE, consentMode.name)
+                putExtra(EXTRA_INTERVAL_MS, intervalMs.coerceIn(MIN_SAMPLE_INTERVAL_MS, MAX_SAMPLE_INTERVAL_MS))
             }
         }
     }

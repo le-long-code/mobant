@@ -21,6 +21,7 @@ import com.example.capture.TutorialCaptureTileService
 import com.example.core.miniapp.ArtifactKind
 import com.example.core.miniapp.MiniAppId
 import com.example.data.export.TutorialExportResult
+import com.example.data.export.TutorialPdfExportOptions
 import com.example.data.local.HandoffEventEntity
 import com.example.data.local.PinnedFolderEntity
 import com.example.data.local.TutorialProjectEntity
@@ -128,6 +129,7 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
     private val _isImportingTutorialMedia = MutableStateFlow(false)
     private val _isSlideshowOpen = MutableStateFlow(false)
     private val _isExportingTutorial = MutableStateFlow(false)
+    private val _pdfExportOptions = MutableStateFlow(TutorialPdfExportOptions())
     private val _tutorialExportResult = MutableStateFlow<TutorialExportResult?>(null)
 
     private val baseTutorialUiStateFlow = combine(
@@ -154,18 +156,36 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
+    private val exportMetaFlow = combine(
+        _isSlideshowOpen,
+        _isExportingTutorial,
+        _pdfExportOptions,
+        _tutorialExportResult,
+    ) { isSlideshowOpen, isExporting, exportOptions, exportResult ->
+        ExportMetaSnapshot(
+            isSlideshowOpen = isSlideshowOpen,
+            isExporting = isExporting,
+            exportOptions = exportOptions,
+            exportResult = exportResult,
+        )
+    }
+
     private val tutorialUiStateFlow = combine(
         baseTutorialUiStateFlow,
         TutorialCaptureController.state,
-        _isSlideshowOpen,
-        _isExportingTutorial,
-        _tutorialExportResult,
-    ) { base, liveCapture, isSlideshowOpen, isExporting, exportResult ->
+        exportMetaFlow,
+    ) { base, liveCapture, exportMeta ->
+        val effectiveLiveCapture = if (!liveCapture.isActive && base.selectedProject != null) {
+            liveCapture.copy(intervalMs = base.selectedProject.captureIntervalMs)
+        } else {
+            liveCapture
+        }
         base.copy(
-            liveCapture = liveCapture,
-            isSlideshowOpen = isSlideshowOpen,
-            isExporting = isExporting,
-            exportResult = exportResult,
+            liveCapture = effectiveLiveCapture,
+            isSlideshowOpen = exportMeta.isSlideshowOpen,
+            isExporting = exportMeta.isExporting,
+            exportOptions = exportMeta.exportOptions,
+            exportResult = exportMeta.exportResult,
         )
     }
 
@@ -660,25 +680,56 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
     fun selectTutorialProject(projectId: Long) {
         _selectedTutorialId.value = projectId
         _selectedTutorialStepId.value = null
+        val project = uiState.value.tutorials.projects.firstOrNull { it.id == projectId }
+        if (project != null && !TutorialCaptureController.state.value.isActive) {
+            TutorialCaptureController.setIntervalMs(project.captureIntervalMs)
+        }
     }
 
     fun selectTutorialStep(stepId: Long) {
         _selectedTutorialStepId.value = stepId
     }
 
-    fun createTutorialProject(title: String, targetAppName: String) {
+    fun createTutorialProject(
+        title: String,
+        targetAppName: String,
+        captureIntervalMs: Long = TutorialProjectEntity.DEFAULT_CAPTURE_INTERVAL_MS,
+    ) {
         viewModelScope.launch {
-            val created = tutorialRepository.createProject(title, targetAppName)
+            val created = tutorialRepository.createProject(title, targetAppName, captureIntervalMs)
             _selectedTutorialId.value = created.id
             _selectedTutorialStepId.value = null
+            if (!TutorialCaptureController.state.value.isActive) {
+                TutorialCaptureController.setIntervalMs(created.captureIntervalMs)
+            }
             _messages.tryEmit(UiMessage.Snackbar("Created tutorial: ${created.title}"))
         }
     }
 
-    fun updateTutorialProjectMeta(project: TutorialProjectEntity, title: String, targetAppName: String) {
+    fun updateTutorialProjectMeta(
+        project: TutorialProjectEntity,
+        title: String,
+        targetAppName: String,
+        captureIntervalMs: Long = project.captureIntervalMs,
+    ) {
         viewModelScope.launch {
-            val updated = tutorialRepository.updateProjectMeta(project, title, targetAppName)
+            val updated = tutorialRepository.updateProjectMeta(project, title, targetAppName, captureIntervalMs)
+            if (!TutorialCaptureController.state.value.isActive ||
+                TutorialCaptureController.state.value.tutorialId == updated.id
+            ) {
+                TutorialCaptureController.sendUpdateInterval(getApplication(), updated.captureIntervalMs)
+            }
             _messages.tryEmit(UiMessage.Snackbar("Updated ${updated.title}"))
+        }
+    }
+
+    fun setTutorialCaptureInterval(tutorialId: Long?, intervalMs: Long) {
+        val clamped = TutorialProjectEntity.clampIntervalMs(intervalMs)
+        TutorialCaptureController.sendUpdateInterval(getApplication(), clamped)
+        if (tutorialId != null) {
+            viewModelScope.launch {
+                tutorialRepository.updateProjectCaptureInterval(tutorialId, clamped)
+            }
         }
     }
 
@@ -776,17 +827,25 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         _isSlideshowOpen.value = false
     }
 
-    fun exportTutorialSlideshow(project: TutorialProjectEntity) {
+    fun updatePdfExportOptions(options: TutorialPdfExportOptions) {
+        _pdfExportOptions.value = options
+    }
+
+    fun exportTutorialSlideshow(
+        project: TutorialProjectEntity,
+        options: TutorialPdfExportOptions = _pdfExportOptions.value,
+    ) {
         if (_isExportingTutorial.value) return
         val includedSteps = uiState.value.tutorials.selectedProjectSteps.filter { it.isIncluded }
         if (includedSteps.isEmpty()) {
             _messages.tryEmit(UiMessage.Snackbar("Include at least 1 step before exporting"))
             return
         }
+        _pdfExportOptions.value = options
         viewModelScope.launch {
             _isExportingTutorial.value = true
             val outcome = runCatching {
-                tutorialRepository.exportSlideshow(project)
+                tutorialRepository.exportSlideshow(project, options)
             }
             _isExportingTutorial.value = false
             outcome.onSuccess { result ->
@@ -891,7 +950,11 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         viewModelScope.launch {
-            val project = tutorialRepository.getOrCreateLiveCaptureProject(preferredTutorialId)
+            val pendingIntervalMs = TutorialCaptureController.state.value.intervalMs
+            val project = tutorialRepository.getOrCreateLiveCaptureProject(
+                preferredTutorialId = preferredTutorialId,
+                defaultIntervalMs = pendingIntervalMs,
+            )
             _selectedTutorialId.value = project.id
             repository.recordHandoff(
                 fromMiniApp = "Tutorials",
@@ -906,6 +969,7 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
                 tutorialId = project.id,
                 tutorialTitle = project.title,
                 consentMode = consentMode,
+                intervalMs = project.captureIntervalMs,
             )
             _messages.tryEmit(UiMessage.Snackbar("Live screen capture active for ${project.title}"))
         }
@@ -985,3 +1049,10 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 }
+
+private data class ExportMetaSnapshot(
+    val isSlideshowOpen: Boolean,
+    val isExporting: Boolean,
+    val exportOptions: TutorialPdfExportOptions,
+    val exportResult: TutorialExportResult?,
+)

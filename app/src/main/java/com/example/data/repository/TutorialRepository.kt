@@ -8,6 +8,7 @@ import com.example.data.export.AndroidPdfDocumentWriter
 import com.example.data.export.PdfDocumentWriter
 import com.example.data.export.TutorialExportResult
 import com.example.data.export.TutorialExporter
+import com.example.data.export.TutorialPdfExportOptions
 import com.example.data.local.MobantDatabase
 import com.example.data.local.TutorialProjectEntity
 import com.example.data.local.TutorialStepEntity
@@ -40,6 +41,7 @@ class TutorialRepository(
     suspend fun createProject(
         title: String,
         targetAppName: String = "",
+        captureIntervalMs: Long = TutorialProjectEntity.DEFAULT_CAPTURE_INTERVAL_MS,
     ): TutorialProjectEntity = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val cleanTitle = title.trim().ifEmpty { "Untitled Tutorial" }
@@ -52,6 +54,7 @@ class TutorialRepository(
             targetAppName = targetAppName.trim(),
             sessionFolder = sessionFolder,
             status = "DRAFT",
+            captureIntervalMs = TutorialProjectEntity.clampIntervalMs(captureIntervalMs),
             createdAtEpochMs = now,
             updatedAtEpochMs = now,
         )
@@ -63,10 +66,25 @@ class TutorialRepository(
         project: TutorialProjectEntity,
         title: String,
         targetAppName: String,
+        captureIntervalMs: Long = project.captureIntervalMs,
     ): TutorialProjectEntity = withContext(Dispatchers.IO) {
         val updated = project.copy(
             title = title.trim().ifEmpty { project.title },
             targetAppName = targetAppName.trim(),
+            captureIntervalMs = TutorialProjectEntity.clampIntervalMs(captureIntervalMs),
+            updatedAtEpochMs = System.currentTimeMillis(),
+        )
+        tutorialDao.updateProject(updated)
+        updated
+    }
+
+    suspend fun updateProjectCaptureInterval(
+        tutorialId: Long,
+        captureIntervalMs: Long,
+    ): TutorialProjectEntity? = withContext(Dispatchers.IO) {
+        val project = tutorialDao.getProjectById(tutorialId) ?: return@withContext null
+        val updated = project.copy(
+            captureIntervalMs = TutorialProjectEntity.clampIntervalMs(captureIntervalMs),
             updatedAtEpochMs = System.currentTimeMillis(),
         )
         tutorialDao.updateProject(updated)
@@ -144,13 +162,20 @@ class TutorialRepository(
         step.copy(id = stepId)
     }
 
-    suspend fun getOrCreateLiveCaptureProject(preferredTutorialId: Long?): TutorialProjectEntity =
+    suspend fun getOrCreateLiveCaptureProject(
+        preferredTutorialId: Long?,
+        defaultIntervalMs: Long = TutorialProjectEntity.DEFAULT_CAPTURE_INTERVAL_MS,
+    ): TutorialProjectEntity =
         withContext(Dispatchers.IO) {
             if (preferredTutorialId != null) {
                 tutorialDao.getProjectById(preferredTutorialId)?.let { return@withContext it }
             }
             tutorialDao.getMostRecentProjectSync()?.let { return@withContext it }
-            createProject(title = "Live Screen Tutorial", targetAppName = "Tablet Screen")
+            createProject(
+                title = "Live Screen Tutorial",
+                targetAppName = "Tablet Screen",
+                captureIntervalMs = defaultIntervalMs,
+            )
         }
 
     suspend fun setProjectStatus(tutorialId: Long, status: String) = withContext(Dispatchers.IO) {
@@ -246,10 +271,13 @@ class TutorialRepository(
         updated
     }
 
-    suspend fun exportSlideshow(project: TutorialProjectEntity): TutorialExportResult =
+    suspend fun exportSlideshow(
+        project: TutorialProjectEntity,
+        options: TutorialPdfExportOptions = TutorialPdfExportOptions(),
+    ): TutorialExportResult =
         withContext(Dispatchers.IO) {
             val steps = tutorialDao.getStepsForProjectSync(project.id)
-            exporter.exportSlideshow(project = project, allSteps = steps)
+            exporter.exportSlideshow(project = project, allSteps = steps, options = options)
         }
 
     suspend fun moveStep(

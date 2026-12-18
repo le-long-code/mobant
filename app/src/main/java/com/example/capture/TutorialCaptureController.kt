@@ -23,6 +23,11 @@ object TutorialCaptureController {
         _state.update { it.copy(consentMode = mode) }
     }
 
+    fun setIntervalMs(intervalMs: Long) {
+        val clamped = intervalMs.coerceIn(100L, 60_000L)
+        _state.update { it.copy(intervalMs = clamped) }
+    }
+
     fun requestStartFromTile() {
         _pendingTileCaptureRequest.value = true
     }
@@ -74,7 +79,9 @@ object TutorialCaptureController {
         tutorialId: Long,
         tutorialTitle: String,
         consentMode: CaptureConsentMode,
+        intervalMs: Long = _state.value.intervalMs,
     ) {
+        val clamped = intervalMs.coerceIn(100L, 60_000L)
         val intent = TutorialCaptureService.createStartIntent(
             context = context,
             resultCode = resultCode,
@@ -82,8 +89,20 @@ object TutorialCaptureController {
             tutorialId = tutorialId,
             tutorialTitle = tutorialTitle,
             consentMode = consentMode,
+            intervalMs = clamped,
         )
         ContextCompat.startForegroundService(context, intent)
+    }
+
+    fun sendUpdateInterval(context: Context, intervalMs: Long) {
+        val clamped = intervalMs.coerceIn(100L, 60_000L)
+        _state.update { it.copy(intervalMs = clamped) }
+        if (!_state.value.isActive) return
+        val intent = Intent(context, TutorialCaptureService::class.java).apply {
+            action = TutorialCaptureService.ACTION_UPDATE_INTERVAL
+            putExtra(TutorialCaptureService.EXTRA_INTERVAL_MS, clamped)
+        }
+        context.startService(intent)
     }
 
     fun sendSnapNow(context: Context) {

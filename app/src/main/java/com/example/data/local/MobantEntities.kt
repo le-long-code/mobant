@@ -45,9 +45,19 @@ data class TutorialProjectEntity(
     val targetAppName: String = "",
     val sessionFolder: String,
     val status: String = "DRAFT",
+    val captureIntervalMs: Long = DEFAULT_CAPTURE_INTERVAL_MS,
     val createdAtEpochMs: Long = System.currentTimeMillis(),
     val updatedAtEpochMs: Long = System.currentTimeMillis(),
-)
+) {
+    companion object {
+        const val MIN_CAPTURE_INTERVAL_MS = 100L
+        const val MAX_CAPTURE_INTERVAL_MS = 60_000L
+        const val DEFAULT_CAPTURE_INTERVAL_MS = 10_000L
+
+        fun clampIntervalMs(valueMs: Long): Long =
+            valueMs.coerceIn(MIN_CAPTURE_INTERVAL_MS, MAX_CAPTURE_INTERVAL_MS)
+    }
+}
 
 @Entity(
     tableName = "tutorial_steps",

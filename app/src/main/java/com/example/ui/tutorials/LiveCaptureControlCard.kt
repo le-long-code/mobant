@@ -1,5 +1,6 @@
 package com.example.ui.tutorials
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -22,13 +23,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddToQueue
 import androidx.compose.material.icons.filled.Camera
 import androidx.compose.material.icons.filled.CastConnected
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -36,13 +42,18 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -53,21 +64,44 @@ import androidx.compose.ui.unit.dp
 import com.example.capture.CaptureConsentMode
 import com.example.capture.LiveCaptureState
 import com.example.capture.LiveCaptureStatus
+import com.example.capture.formatCaptureInterval
+import com.example.data.local.TutorialProjectEntity
+import kotlin.math.exp
+import kotlin.math.ln
+import kotlin.math.roundToLong
+
+private val CAPTURE_INTERVAL_PRESETS_MS = listOf(
+    100L,
+    500L,
+    1_000L,
+    2_000L,
+    5_000L,
+    10_000L,
+    30_000L,
+    60_000L,
+)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LiveCaptureControlCard(
     liveCapture: LiveCaptureState,
+    intervalMs: Long,
+    onIntervalChange: (Long) -> Unit,
     onSelectConsentMode: (CaptureConsentMode) -> Unit,
     onStartCapture: () -> Unit,
     onSnapNow: () -> Unit,
     onTogglePause: () -> Unit,
     onStopCapture: () -> Unit,
     onPinQuickTile: () -> Unit,
+    compactDocked: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val isActive = liveCapture.isActive
     val isPaused = liveCapture.status == LiveCaptureStatus.PAUSED
+    val activeIntervalMs = if (isActive) liveCapture.intervalMs else intervalMs
+    val intervalLabel = formatCaptureInterval(activeIntervalMs)
+    var showTimerPicker by remember { mutableStateOf(false) }
+
     val borderColor by animateColorAsState(
         targetValue = when (liveCapture.status) {
             LiveCaptureStatus.CAPTURING -> MaterialTheme.colorScheme.primary
@@ -92,8 +126,8 @@ fun LiveCaptureControlCard(
         border = BorderStroke(if (isActive) 1.5.dp else 1.dp, borderColor),
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(if (compactDocked) 12.dp else 14.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compactDocked) 8.dp else 10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -109,8 +143,8 @@ fun LiveCaptureControlCard(
                     Column {
                         Text(
                             text = when (liveCapture.status) {
-                                LiveCaptureStatus.CAPTURING -> "Live Screen Capture • 10s"
-                                LiveCaptureStatus.PAUSED -> "Screen Capture Paused"
+                                LiveCaptureStatus.CAPTURING -> "Live Capture • $intervalLabel"
+                                LiveCaptureStatus.PAUSED -> "Capture Paused • $intervalLabel"
                                 LiveCaptureStatus.IDLE -> "Live Screen Capture"
                             },
                             style = MaterialTheme.typography.titleSmall,
@@ -121,7 +155,7 @@ fun LiveCaptureControlCard(
                             text = if (isActive) {
                                 liveCapture.tutorialTitle.ifBlank { "Active Session" }
                             } else {
-                                "MediaProjection • skips duplicate frames"
+                                "Every $intervalLabel • skips duplicate frames"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -131,17 +165,70 @@ fun LiveCaptureControlCard(
                     }
                 }
 
-                TextButton(
-                    onClick = onPinQuickTile,
-                    modifier = Modifier.testTag("tutorials_pin_qs_tile_button"),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.AddToQueue,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
+                    FilterChip(
+                        selected = showTimerPicker,
+                        onClick = { showTimerPicker = !showTimerPicker },
+                        label = { Text(intervalLabel) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Timer,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                        trailingIcon = {
+                            Icon(
+                                imageVector = if (showTimerPicker) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                        modifier = Modifier.testTag("capture_timer_toggle_chip"),
                     )
-                    Spacer(Modifier.width(4.dp))
-                    Text("QS Tile")
+
+                    if (!compactDocked) {
+                        TextButton(
+                            onClick = onPinQuickTile,
+                            modifier = Modifier.testTag("tutorials_pin_qs_tile_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AddToQueue,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("QS Tile")
+                        }
+                    } else {
+                        IconButton(
+                            onClick = onPinQuickTile,
+                            modifier = Modifier.testTag("tutorials_pin_qs_tile_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AddToQueue,
+                                contentDescription = "Add Quick Settings tile",
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = showTimerPicker) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    CaptureIntervalPicker(
+                        intervalMs = activeIntervalMs,
+                        onIntervalChange = onIntervalChange,
+                        modifier = Modifier.padding(10.dp),
+                    )
                 }
             }
 
@@ -190,7 +277,7 @@ fun LiveCaptureControlCard(
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text("Start Live Capture")
+                    Text("Start Live Capture ($intervalLabel)")
                 }
             } else {
                 FlowRow(
@@ -224,7 +311,7 @@ fun LiveCaptureControlCard(
                         text = liveCapture.lastFrameSummary,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
+                        maxLines = if (compactDocked) 1 else 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -288,6 +375,140 @@ fun LiveCaptureControlCard(
             }
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun CaptureIntervalPicker(
+    intervalMs: Long,
+    onIntervalChange: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val clamped = TutorialProjectEntity.clampIntervalMs(intervalMs)
+    val sliderFraction = remember(clamped) { intervalMsToSliderFraction(clamped) }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Capture Timer Interval",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                Text(
+                    text = "0.1s – 60s (log scale for precision)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = { onIntervalChange(stepCaptureInterval(clamped, deltaSign = -1)) },
+                    enabled = clamped > TutorialProjectEntity.MIN_CAPTURE_INTERVAL_MS,
+                    modifier = Modifier.testTag("capture_timer_decrease_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Remove,
+                        contentDescription = "Decrease capture interval",
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                ) {
+                    Text(
+                        text = formatCaptureInterval(clamped),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .testTag("capture_timer_value_text"),
+                    )
+                }
+                IconButton(
+                    onClick = { onIntervalChange(stepCaptureInterval(clamped, deltaSign = +1)) },
+                    enabled = clamped < TutorialProjectEntity.MAX_CAPTURE_INTERVAL_MS,
+                    modifier = Modifier.testTag("capture_timer_increase_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = "Increase capture interval",
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+
+        Slider(
+            value = sliderFraction,
+            onValueChange = { fraction ->
+                onIntervalChange(sliderFractionToIntervalMs(fraction))
+            },
+            valueRange = 0f..1f,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("capture_timer_slider"),
+        )
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            CAPTURE_INTERVAL_PRESETS_MS.forEach { presetMs ->
+                FilterChip(
+                    selected = clamped == presetMs,
+                    onClick = { onIntervalChange(presetMs) },
+                    label = { Text(formatCaptureInterval(presetMs)) },
+                    modifier = Modifier.testTag("capture_timer_preset_$presetMs"),
+                )
+            }
+        }
+
+        if (clamped < 1_000L) {
+            Text(
+                text = "Sub-second capture (< 1s) catches rapid UI animations, but increases battery and storage usage.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.testTag("capture_timer_subsecond_notice"),
+            )
+        }
+    }
+}
+
+private val MIN_LN = ln(TutorialProjectEntity.MIN_CAPTURE_INTERVAL_MS.toDouble())
+private val MAX_LN = ln(TutorialProjectEntity.MAX_CAPTURE_INTERVAL_MS.toDouble())
+
+internal fun intervalMsToSliderFraction(intervalMs: Long): Float {
+    val clamped = TutorialProjectEntity.clampIntervalMs(intervalMs)
+    return ((ln(clamped.toDouble()) - MIN_LN) / (MAX_LN - MIN_LN)).toFloat().coerceIn(0f, 1f)
+}
+
+internal fun sliderFractionToIntervalMs(fraction: Float): Long {
+    val rawMs = exp(MIN_LN + fraction.coerceIn(0f, 1f) * (MAX_LN - MIN_LN))
+    val snapped = when {
+        rawMs < 1_000.0 -> (rawMs / 100.0).roundToLong() * 100L
+        rawMs < 5_000.0 -> (rawMs / 500.0).roundToLong() * 500L
+        rawMs < 15_000.0 -> (rawMs / 1_000.0).roundToLong() * 1_000L
+        else -> (rawMs / 5_000.0).roundToLong() * 5_000L
+    }
+    return TutorialProjectEntity.clampIntervalMs(snapped)
+}
+
+internal fun stepCaptureInterval(currentMs: Long, deltaSign: Int): Long {
+    val step = when {
+        currentMs < 1_000L || (deltaSign < 0 && currentMs == 1_000L) -> 100L
+        currentMs < 5_000L || (deltaSign < 0 && currentMs == 5_000L) -> 500L
+        currentMs < 15_000L || (deltaSign < 0 && currentMs == 15_000L) -> 1_000L
+        else -> 5_000L
+    }
+    return TutorialProjectEntity.clampIntervalMs(currentMs + deltaSign * step)
 }
 
 @Composable

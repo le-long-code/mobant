@@ -2,6 +2,7 @@ package com.example.ui.viewmodel
 
 import com.example.capture.LiveCaptureState
 import com.example.data.export.TutorialExportResult
+import com.example.data.export.TutorialPdfExportOptions
 import com.example.data.local.TutorialProjectEntity
 import com.example.data.local.TutorialStepEntity
 
@@ -15,5 +16,6 @@ data class TutorialUiState(
     val liveCapture: LiveCaptureState = LiveCaptureState(),
     val isSlideshowOpen: Boolean = false,
     val isExporting: Boolean = false,
+    val exportOptions: TutorialPdfExportOptions = TutorialPdfExportOptions(),
     val exportResult: TutorialExportResult? = null,
 )

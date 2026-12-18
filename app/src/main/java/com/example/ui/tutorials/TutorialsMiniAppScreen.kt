@@ -1,24 +1,19 @@
 package com.example.ui.tutorials
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
-import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -42,23 +38,17 @@ import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FolderCopy
-import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -66,15 +56,16 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,14 +81,13 @@ import coil.compose.AsyncImage
 import com.example.capture.CaptureConsentMode
 import com.example.capture.LiveCaptureState
 import com.example.capture.TutorialCaptureController
+import com.example.capture.formatCaptureInterval
 import com.example.core.miniapp.ArtifactKind
-import com.example.data.export.TutorialExportResult
-import com.example.data.local.PinnedFolderEntity
 import com.example.data.local.TutorialProjectEntity
 import com.example.data.local.TutorialStepEntity
-import com.example.data.local.WorkspaceArtifactEntity
 import com.example.ui.viewmodel.MobantUiState
 import com.example.ui.viewmodel.MobantViewModel
+import kotlinx.coroutines.launch
 
 @Composable
 fun TutorialsMiniAppScreen(
@@ -115,6 +105,7 @@ fun TutorialsMiniAppScreen(
     var showCreateDialog by remember { mutableStateOf(false) }
     var editingProject by remember { mutableStateOf<TutorialProjectEntity?>(null) }
     var showWorkspacePicker by remember { mutableStateOf(false) }
+    var showExportOptionsDialog by remember { mutableStateOf(false) }
     var compactShowingDetail by remember { mutableStateOf(false) }
 
     val screenshotPicker = rememberLauncherForActivityResult(
@@ -178,6 +169,7 @@ fun TutorialsMiniAppScreen(
     if (selectedProject == null) {
         TutorialsEmptyZeroState(
             liveCapture = liveCapture,
+            onIntervalChange = { ms -> viewModel.setTutorialCaptureInterval(null, ms) },
             onCreateProject = { showCreateDialog = true },
             onCapturePhotos = { viewModel.handoffCapturePhotosForTutorials() },
             onSelectConsentMode = viewModel::setCaptureConsentMode,
@@ -216,7 +208,7 @@ fun TutorialsMiniAppScreen(
                         onImportScreenshots = launchScreenshotPicker,
                         onOpenWorkspacePicker = { showWorkspacePicker = true },
                         onPlaySlideshow = viewModel::openSlideshow,
-                        onExportSlideshow = { viewModel.exportTutorialSlideshow(selectedProject) },
+                        onOpenExportOptions = { showExportOptionsDialog = true },
                         onStartLiveCapture = triggerLiveCaptureFlow,
                         onPinQuickTile = { viewModel.requestAddQuickSettingsTile(context) },
                         onStepSelected = { step ->
@@ -271,7 +263,7 @@ fun TutorialsMiniAppScreen(
                             onImportScreenshots = launchScreenshotPicker,
                             onOpenWorkspacePicker = { showWorkspacePicker = true },
                             onPlaySlideshow = viewModel::openSlideshow,
-                            onExportSlideshow = { viewModel.exportTutorialSlideshow(selectedProject) },
+                            onOpenExportOptions = { showExportOptionsDialog = true },
                             onStartLiveCapture = triggerLiveCaptureFlow,
                             onPinQuickTile = { viewModel.requestAddQuickSettingsTile(context) },
                             onStepSelected = { step ->
@@ -292,9 +284,10 @@ fun TutorialsMiniAppScreen(
             confirmLabel = "Create",
             initialTitle = "",
             initialTargetApp = "",
+            initialIntervalMs = TutorialProjectEntity.DEFAULT_CAPTURE_INTERVAL_MS,
             onDismiss = { showCreateDialog = false },
-            onConfirm = { title, target ->
-                viewModel.createTutorialProject(title, target)
+            onConfirm = { title, target, intervalMs ->
+                viewModel.createTutorialProject(title, target, intervalMs)
                 showCreateDialog = false
             },
         )
@@ -306,9 +299,10 @@ fun TutorialsMiniAppScreen(
             confirmLabel = "Save",
             initialTitle = project.title,
             initialTargetApp = project.targetAppName,
+            initialIntervalMs = project.captureIntervalMs,
             onDismiss = { editingProject = null },
-            onConfirm = { title, target ->
-                viewModel.updateTutorialProjectMeta(project, title, target)
+            onConfirm = { title, target, intervalMs ->
+                viewModel.updateTutorialProjectMeta(project, title, target, intervalMs)
                 editingProject = null
             },
         )
@@ -330,6 +324,20 @@ fun TutorialsMiniAppScreen(
             onCaptureNew = {
                 showWorkspacePicker = false
                 viewModel.handoffCapturePhotosForTutorials()
+            },
+        )
+    }
+
+    if (showExportOptionsDialog && selectedProject != null) {
+        val includedCount = remember(steps) { steps.count { it.isIncluded } }
+        TutorialExportOptionsDialog(
+            projectTitle = selectedProject.title,
+            slideCount = includedCount,
+            initialOptions = tutorialState.exportOptions,
+            onDismiss = { showExportOptionsDialog = false },
+            onConfirmExport = { chosenOptions ->
+                showExportOptionsDialog = false
+                viewModel.exportTutorialSlideshow(selectedProject, chosenOptions)
             },
         )
     }
@@ -357,6 +365,7 @@ fun TutorialsMiniAppScreen(
 @Composable
 private fun TutorialsEmptyZeroState(
     liveCapture: LiveCaptureState,
+    onIntervalChange: (Long) -> Unit,
     onCreateProject: () -> Unit,
     onCapturePhotos: () -> Unit,
     onSelectConsentMode: (CaptureConsentMode) -> Unit,
@@ -422,6 +431,8 @@ private fun TutorialsEmptyZeroState(
 
         LiveCaptureControlCard(
             liveCapture = liveCapture,
+            intervalMs = liveCapture.intervalMs,
+            onIntervalChange = onIntervalChange,
             onSelectConsentMode = onSelectConsentMode,
             onStartCapture = onStartLiveCapture,
             onSnapNow = onSnapNow,
@@ -448,17 +459,55 @@ private fun TutorialProjectAndFilmstripPane(
     onImportScreenshots: () -> Unit,
     onOpenWorkspacePicker: () -> Unit,
     onPlaySlideshow: () -> Unit,
-    onExportSlideshow: () -> Unit,
+    onOpenExportOptions: () -> Unit,
     onStartLiveCapture: () -> Unit,
     onPinQuickTile: () -> Unit,
     onStepSelected: (TutorialStepEntity) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val includedCount = remember(steps) { steps.count { it.isIncluded } }
+    val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+
+    var newestFirst by remember { mutableStateOf(false) }
+    var actionsExpanded by remember { mutableStateOf(true) }
+
+    // Auto-collapse extra header actions while live capture is running to maximize filmstrip space.
+    LaunchedEffect(liveCapture.isActive) {
+        actionsExpanded = !liveCapture.isActive
+    }
+
+    val displayedSteps = remember(steps, newestFirst) {
+        if (newestFirst) steps.asReversed() else steps
+    }
+    val latestStepId = remember(steps, liveCapture.lastCapturedStepId) {
+        liveCapture.lastCapturedStepId ?: steps.lastOrNull()?.id
+    }
+
+    // Automatically scroll to the newest slide whenever a screenshot is added or captured.
+    LaunchedEffect(steps.size, liveCapture.lastCapturedStepId, newestFirst) {
+        if (displayedSteps.isNotEmpty()) {
+            val targetIdx = if (newestFirst) 0 else displayedSteps.lastIndex
+            listState.animateScrollToItem(targetIdx)
+        }
+    }
+
+    val isAwayFromLatest by remember(displayedSteps.size, newestFirst) {
+        derivedStateOf {
+            if (displayedSteps.isEmpty()) {
+                false
+            } else if (newestFirst) {
+                listState.firstVisibleItemIndex > 0
+            } else {
+                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                lastVisible < displayedSteps.lastIndex
+            }
+        }
+    }
 
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         // Project Switcher Strip
         Row(
@@ -486,16 +535,16 @@ private fun TutorialProjectAndFilmstripPane(
             }
         }
 
-        // Selected Project Header Card
+        // Compact & Collapsible Selected Project Header Card
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -514,15 +563,27 @@ private fun TutorialProjectAndFilmstripPane(
                                 append(selectedProject.targetAppName)
                                 append(" • ")
                             }
-                            append("$includedCount/${steps.size} active slide(s)")
+                            append("$includedCount/${steps.size} slide(s) • ")
+                            append("Timer ${formatCaptureInterval(selectedProject.captureIntervalMs)}")
                         }
                         Text(
                             text = subtitle,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Row {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { actionsExpanded = !actionsExpanded },
+                            modifier = Modifier.testTag("tutorial_toggle_actions_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (actionsExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                contentDescription = if (actionsExpanded) "Collapse project actions" else "Expand project actions",
+                            )
+                        }
                         IconButton(
                             onClick = onEditProject,
                             modifier = Modifier.testTag("tutorial_edit_project_button"),
@@ -542,57 +603,61 @@ private fun TutorialProjectAndFilmstripPane(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Button(
-                        onClick = onImportScreenshots,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("tutorial_import_screenshots_button"),
-                    ) {
-                        Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Import Photos", maxLines = 1)
-                    }
-                    OutlinedButton(
-                        onClick = onOpenWorkspacePicker,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("tutorial_add_workspace_photo_button"),
-                    ) {
-                        Icon(Icons.Filled.FolderCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Workspace", maxLines = 1)
-                    }
-                }
+                AnimatedVisibility(visible = actionsExpanded) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = onImportScreenshots,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("tutorial_import_screenshots_button"),
+                            ) {
+                                Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Import Photos", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = onOpenWorkspacePicker,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("tutorial_add_workspace_photo_button"),
+                            ) {
+                                Icon(Icons.Filled.FolderCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Workspace", maxLines = 1)
+                            }
+                        }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    FilledTonalButton(
-                        onClick = onPlaySlideshow,
-                        enabled = includedCount > 0,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("tutorial_play_slideshow_button"),
-                    ) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Play Slideshow", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    OutlinedButton(
-                        onClick = onExportSlideshow,
-                        enabled = includedCount > 0 && !isExporting,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("tutorial_export_slideshow_button"),
-                    ) {
-                        Icon(Icons.Filled.IosShare, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (isExporting) "Exporting…" else "Export", maxLines = 1)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilledTonalButton(
+                                onClick = onPlaySlideshow,
+                                enabled = includedCount > 0,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("tutorial_play_slideshow_button"),
+                            ) {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Play Slideshow", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                onClick = onOpenExportOptions,
+                                enabled = includedCount > 0 && !isExporting,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("tutorial_export_slideshow_button"),
+                            ) {
+                                Icon(Icons.Filled.IosShare, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (isExporting) "Exporting…" else "Export", maxLines = 1)
+                            }
+                        }
                     }
                 }
 
@@ -602,23 +667,61 @@ private fun TutorialProjectAndFilmstripPane(
             }
         }
 
-        LiveCaptureControlCard(
-            liveCapture = liveCapture,
-            onSelectConsentMode = viewModel::setCaptureConsentMode,
-            onStartCapture = onStartLiveCapture,
-            onSnapNow = viewModel::snapLiveCaptureNow,
-            onTogglePause = viewModel::togglePauseLiveCapture,
-            onStopCapture = viewModel::stopLiveCapture,
-            onPinQuickTile = onPinQuickTile,
-        )
-
-        // Step Filmstrip
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(bottom = 12.dp),
+        // Filmstrip Order & Jump-to-Latest Toolbar
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (steps.isEmpty()) {
+            Text(
+                text = "Slides (${steps.size})",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (isAwayFromLatest && displayedSteps.isNotEmpty()) {
+                    TextButton(
+                        onClick = {
+                            coroutineScope.launch {
+                                val targetIdx = if (newestFirst) 0 else displayedSteps.lastIndex
+                                listState.animateScrollToItem(targetIdx)
+                            }
+                        },
+                        modifier = Modifier.testTag("tutorial_jump_latest_button"),
+                    ) {
+                        Text("Jump to #${steps.size}")
+                    }
+                }
+                FilterChip(
+                    selected = newestFirst,
+                    onClick = { newestFirst = !newestFirst },
+                    label = { Text(if (newestFirst) "Newest first" else "Step order") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.SwapVert,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                    modifier = Modifier.testTag("tutorial_sort_order_chip"),
+                )
+            }
+        }
+
+        // Step Filmstrip (fills flexible space right above the docked capture controls)
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .testTag("tutorial_steps_lazy_column"),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(bottom = 4.dp),
+        ) {
+            if (displayedSteps.isEmpty()) {
                 item {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
@@ -626,7 +729,7 @@ private fun TutorialProjectAndFilmstripPane(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = "No screenshots yet. Use 'Import Photos' or attach photos from your MOBANT Workspace.",
+                            text = "No screenshots yet. Start Live Capture below, use 'Import Photos', or attach photos from your MOBANT Workspace.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(16.dp),
@@ -634,12 +737,14 @@ private fun TutorialProjectAndFilmstripPane(
                     }
                 }
             } else {
-                itemsIndexed(steps, key = { _, step -> step.id }) { index, step ->
+                itemsIndexed(displayedSteps, key = { _, step -> step.id }) { _, step ->
+                    val originalIndex = step.orderIndex
                     TutorialStepFilmstripRow(
                         step = step,
                         isSelected = step.id == selectedStepId,
-                        canMoveUp = index > 0,
-                        canMoveDown = index < steps.lastIndex,
+                        isLatest = step.id == latestStepId && steps.size > 1,
+                        canMoveUp = originalIndex > 0,
+                        canMoveDown = originalIndex < steps.lastIndex,
                         imageFile = viewModel.tutorialRepository.storageEngine.resolveFile(step.imageRelativePath),
                         onClick = { onStepSelected(step) },
                         onMoveUp = { viewModel.moveTutorialStep(selectedProject.id, step.id, -1) },
@@ -648,6 +753,20 @@ private fun TutorialProjectAndFilmstripPane(
                 }
             }
         }
+
+        // Bottom-Docked Live Capture Controls: always visible & directly adjacent to the latest slides
+        LiveCaptureControlCard(
+            liveCapture = liveCapture,
+            intervalMs = selectedProject.captureIntervalMs,
+            onIntervalChange = { ms -> viewModel.setTutorialCaptureInterval(selectedProject.id, ms) },
+            onSelectConsentMode = viewModel::setCaptureConsentMode,
+            onStartCapture = onStartLiveCapture,
+            onSnapNow = viewModel::snapLiveCaptureNow,
+            onTogglePause = viewModel::togglePauseLiveCapture,
+            onStopCapture = viewModel::stopLiveCapture,
+            onPinQuickTile = onPinQuickTile,
+            compactDocked = true,
+        )
     }
 }
 
@@ -655,6 +774,7 @@ private fun TutorialProjectAndFilmstripPane(
 private fun TutorialStepFilmstripRow(
     step: TutorialStepEntity,
     isSelected: Boolean,
+    isLatest: Boolean,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
     imageFile: java.io.File,
@@ -703,6 +823,19 @@ private fun TutorialStepFilmstripRow(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
+                    if (isLatest) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                        ) {
+                            Text(
+                                text = "LATEST",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
                     if (NormalizedFocusRect.fromStep(step) != null) {
                         Icon(
                             imageVector = Icons.Filled.CenterFocusStrong,
@@ -752,330 +885,4 @@ private fun TutorialStepFilmstripRow(
             }
         }
     }
-}
-
-@Composable
-private fun TutorialProjectFormDialog(
-    dialogTitle: String,
-    confirmLabel: String,
-    initialTitle: String,
-    initialTargetApp: String,
-    onDismiss: () -> Unit,
-    onConfirm: (String, String) -> Unit,
-) {
-    var title by remember { mutableStateOf(initialTitle) }
-    var targetApp by remember { mutableStateOf(initialTargetApp) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(dialogTitle) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("Tutorial Title") },
-                    placeholder = { Text("e.g. Prompt Testing in AI Studio") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("tutorial_dialog_title_input"),
-                )
-                OutlinedTextField(
-                    value = targetApp,
-                    onValueChange = { targetApp = it },
-                    label = { Text("Target App (Optional)") },
-                    placeholder = { Text("e.g. Google AI Studio, Gemini") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("tutorial_dialog_target_input"),
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onConfirm(title, targetApp) },
-                enabled = title.isNotBlank(),
-                modifier = Modifier.testTag("tutorial_dialog_confirm_button"),
-            ) {
-                Text(confirmLabel)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        },
-    )
-}
-
-@Composable
-private fun WorkspacePhotoPickerDialog(
-    photos: List<WorkspaceArtifactEntity>,
-    onDismiss: () -> Unit,
-    onSelect: (WorkspaceArtifactEntity) -> Unit,
-    onCaptureNew: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Attach Workspace Photo") },
-        text = {
-            if (photos.isEmpty()) {
-                Text(
-                    "No photos found in MOBANT Workspace yet. Open Camera to capture one.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(280.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    itemsIndexed(photos, key = { _, item -> item.id }) { _, item ->
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { onSelect(item) }
-                                .testTag("workspace_photo_pick_${item.id}"),
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                                Text(
-                                    "/${item.folderName} • ${item.metadataSummary}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onCaptureNew) { Text("Capture in Camera") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
-        },
-    )
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun TutorialExportReadyDialog(
-    result: TutorialExportResult,
-    pinnedFolders: List<PinnedFolderEntity>,
-    getShareUri: (String) -> Uri,
-    onExportPdfToUri: (Uri) -> Unit,
-    onExportMarkdownToUri: (Uri) -> Unit,
-    onCopyBothToSaf: (PinnedFolderEntity) -> Unit,
-    onOpenInFiles: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val context = LocalContext.current
-    var showSafMenu by remember { mutableStateOf(false) }
-
-    val savePdfLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/pdf"),
-    ) { destUri ->
-        if (destUri != null) {
-            onExportPdfToUri(destUri)
-        }
-    }
-
-    val saveMarkdownLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("text/markdown"),
-    ) { destUri ->
-        if (destUri != null) {
-            onExportMarkdownToUri(destUri)
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Slideshow Exported") },
-        text = {
-            Column(
-                modifier = Modifier.testTag("tutorial_export_dialog"),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    "Rendered ${result.slideCount} active slide(s) for \"${result.projectTitle}\" into your MOBANT Workspace (/tutorials).",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.PictureAsPdf,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = "${result.pdfArtifact.name} (${Formatter.formatShortFileSize(context, result.pdfArtifact.sizeBytes)})",
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Description,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = "${result.markdownArtifact.name} (${Formatter.formatShortFileSize(context, result.markdownArtifact.sizeBytes)})",
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            val pdfUri = getShareUri(result.pdfArtifact.relativePath)
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "application/pdf"
-                                putExtra(Intent.EXTRA_STREAM, pdfUri)
-                                putExtra(Intent.EXTRA_SUBJECT, "${result.projectTitle} (PDF)")
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            context.startActivity(Intent.createChooser(shareIntent, "Share Tutorial PDF"))
-                        },
-                        modifier = Modifier.testTag("tutorial_export_share_pdf_button"),
-                    ) {
-                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Share PDF")
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            val mdUri = getShareUri(result.markdownArtifact.relativePath)
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/markdown"
-                                putExtra(Intent.EXTRA_STREAM, mdUri)
-                                putExtra(Intent.EXTRA_SUBJECT, "${result.projectTitle} (Markdown)")
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            context.startActivity(Intent.createChooser(shareIntent, "Share Markdown"))
-                        },
-                        modifier = Modifier.testTag("tutorial_export_share_md_button"),
-                    ) {
-                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Share MD")
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            val uris = arrayListOf(
-                                getShareUri(result.pdfArtifact.relativePath),
-                                getShareUri(result.markdownArtifact.relativePath),
-                            )
-                            val shareIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-                                type = "*/*"
-                                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-                                putExtra(Intent.EXTRA_SUBJECT, result.projectTitle)
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            context.startActivity(Intent.createChooser(shareIntent, "Share PDF & Markdown"))
-                        },
-                        modifier = Modifier.testTag("tutorial_export_share_both_button"),
-                    ) {
-                        Icon(Icons.Filled.IosShare, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Share Both")
-                    }
-
-                    OutlinedButton(
-                        onClick = { savePdfLauncher.launch(result.pdfArtifact.name) },
-                        modifier = Modifier.testTag("tutorial_export_saf_pdf_button"),
-                    ) {
-                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Save PDF (SAF)")
-                    }
-
-                    OutlinedButton(
-                        onClick = { saveMarkdownLauncher.launch(result.markdownArtifact.name) },
-                        modifier = Modifier.testTag("tutorial_export_saf_md_button"),
-                    ) {
-                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Save MD (SAF)")
-                    }
-
-                    if (pinnedFolders.isNotEmpty()) {
-                        Box {
-                            OutlinedButton(
-                                onClick = { showSafMenu = true },
-                                modifier = Modifier.testTag("tutorial_export_saf_folder_button"),
-                            ) {
-                                Icon(Icons.Filled.DriveFileMove, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Mounted Folder")
-                            }
-                            DropdownMenu(
-                                expanded = showSafMenu,
-                                onDismissRequest = { showSafMenu = false },
-                            ) {
-                                pinnedFolders.forEach { folder ->
-                                    DropdownMenuItem(
-                                        text = { Text(folder.displayName) },
-                                        leadingIcon = { Icon(Icons.Filled.FolderOpen, contentDescription = null) },
-                                        onClick = {
-                                            showSafMenu = false
-                                            onCopyBothToSaf(folder)
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = onOpenInFiles,
-                modifier = Modifier.testTag("tutorial_export_open_files_button"),
-            ) {
-                Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Open in Files")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Done") }
-        },
-    )
 }
