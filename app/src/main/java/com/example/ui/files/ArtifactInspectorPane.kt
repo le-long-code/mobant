@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.QrCode2
@@ -146,10 +147,12 @@ fun WorkspaceArtifactInspector(
                     }
                 }
                 Icon(
-                    imageVector = when (artifact.kind) {
-                        ArtifactKind.PHOTO.name -> Icons.Filled.Image
-                        ArtifactKind.VIDEO.name -> Icons.Filled.PlayCircle
-                        ArtifactKind.QR_ARTIFACT.name -> Icons.Filled.QrCode2
+                    imageVector = when {
+                        artifact.kind == ArtifactKind.PHOTO.name -> Icons.Filled.Image
+                        artifact.kind == ArtifactKind.VIDEO.name -> Icons.Filled.PlayCircle
+                        artifact.kind == ArtifactKind.QR_ARTIFACT.name -> Icons.Filled.QrCode2
+                        artifact.mimeType == "application/zip" || artifact.name.endsWith(".zip", ignoreCase = true) ->
+                            Icons.Filled.FolderZip
                         else -> Icons.Filled.Description
                     },
                     contentDescription = null,
@@ -292,6 +295,33 @@ fun WorkspaceArtifactInspector(
                             ) {
                                 Text("Open in Video Player")
                             }
+                        }
+                    }
+                }
+
+                artifact.mimeType == "application/zip" || artifact.name.endsWith(".zip", ignoreCase = true) -> {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.FolderZip,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(56.dp),
+                            )
+                            Text("ZIP archive ready", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "Unzips into subfolder ${artifact.name.removeSuffix(".zip")}/ to keep files organized.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
                         }
                     }
                 }

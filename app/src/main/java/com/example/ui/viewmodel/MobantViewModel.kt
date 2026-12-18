@@ -1077,12 +1077,21 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
             _isExportingTutorial.value = false
             outcome.onSuccess { result ->
                 _tutorialExportResult.value = result
+                val primary = result.primaryArtifact
+                val message = when {
+                    result.zipArtifact != null && result.pdfArtifact != null ->
+                        "Exported PDF, MD & ZIP (${result.slideCount} slides) to /tutorials"
+                    result.zipArtifact != null ->
+                        "Exported ZIP (${result.zipRootFolderName}/, ${result.slideCount} slides) to /tutorials"
+                    else ->
+                        "Exported PDF & Markdown (${result.slideCount} slides) to /tutorials"
+                }
                 _messages.tryEmit(
                     UiMessage.Snackbar(
-                        text = "Exported PDF & Markdown (${result.slideCount} slides) to /tutorials",
+                        text = message,
                         actionLabel = "Open in Files",
-                        targetArtifactId = result.pdfArtifact.id,
-                        targetFolder = result.pdfArtifact.folderName,
+                        targetArtifactId = primary.id,
+                        targetFolder = primary.folderName,
                     ),
                 )
             }.onFailure { err ->

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -64,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.export.PdfContentMode
 import com.example.data.export.PdfPageOrientation
 import com.example.data.export.PdfPageSizePreset
+import com.example.data.export.TutorialExportFormat
 import com.example.data.export.TutorialExportResult
 import com.example.data.export.TutorialPdfExportOptions
 import com.example.data.local.PinnedFolderEntity
@@ -209,10 +211,21 @@ fun TutorialExportOptionsDialog(
     var contentMode by remember(initialOptions) { mutableStateOf(initialOptions.contentMode) }
     var pageSizePreset by remember(initialOptions) { mutableStateOf(initialOptions.pageSizePreset) }
     var orientation by remember(initialOptions) { mutableStateOf(initialOptions.orientation) }
+    var exportFormat by remember(initialOptions) { mutableStateOf(initialOptions.exportFormat) }
+
+    val previewSlug = remember(projectTitle) {
+        projectTitle
+            .trim()
+            .lowercase()
+            .replace(Regex("[^a-z0-9_\\-]"), "_")
+            .trim('_')
+            .take(28)
+            .ifEmpty { "tutorial" }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("PDF & Markdown Export") },
+        title = { Text("Export Tutorial") },
         text = {
             Column(
                 modifier = Modifier
@@ -221,10 +234,78 @@ fun TutorialExportOptionsDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    text = "Configure PDF layout for \"$projectTitle\" ($slideCount active slide(s)).",
+                    text = "Configure output & PDF layout for \"$projectTitle\" ($slideCount active slide(s)).",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+
+                // Output Format
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Export Format", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        TutorialExportFormat.entries.forEach { format ->
+                            FilterChip(
+                                selected = exportFormat == format,
+                                onClick = { exportFormat = format },
+                                label = { Text(format.label) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = when (format) {
+                                            TutorialExportFormat.PDF_AND_MD -> Icons.Filled.PictureAsPdf
+                                            TutorialExportFormat.ZIP_ARCHIVE -> Icons.Filled.FolderZip
+                                            TutorialExportFormat.PDF_MD_AND_ZIP -> Icons.Filled.FolderZip
+                                        },
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                },
+                                modifier = Modifier.testTag("export_format_${format.name}"),
+                            )
+                        }
+                    }
+                    Text(
+                        text = exportFormat.description,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (exportFormat != TutorialExportFormat.PDF_AND_MD) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("export_zip_structure_preview"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.FolderZip,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "Unzips into subfolder: ${previewSlug}_xxxxx/",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                    Text(
+                                        text = "Contains PDF, Markdown (portable links) & images/",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
                 // Content Mode
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -318,7 +399,7 @@ fun TutorialExportOptionsDialog(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = "Output: ${contentMode.label} • ${pageSizePreset.label} • ${orientation.label}",
+                        text = "Output: ${exportFormat.label} • ${contentMode.label} • ${pageSizePreset.label} • ${orientation.label}",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.padding(10.dp),
@@ -334,14 +415,29 @@ fun TutorialExportOptionsDialog(
                             contentMode = contentMode,
                             orientation = orientation,
                             pageSizePreset = pageSizePreset,
+                            exportFormat = exportFormat,
                         ),
                     )
                 },
                 modifier = Modifier.testTag("tutorial_export_confirm_button"),
             ) {
-                Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                Icon(
+                    imageVector = if (exportFormat == TutorialExportFormat.PDF_AND_MD) {
+                        Icons.Filled.PictureAsPdf
+                    } else {
+                        Icons.Filled.FolderZip
+                    },
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
                 Spacer(Modifier.width(6.dp))
-                Text("Export PDF & MD")
+                Text(
+                    when (exportFormat) {
+                        TutorialExportFormat.PDF_AND_MD -> "Export PDF & MD"
+                        TutorialExportFormat.ZIP_ARCHIVE -> "Export ZIP"
+                        TutorialExportFormat.PDF_MD_AND_ZIP -> "Export All + ZIP"
+                    },
+                )
             }
         },
         dismissButton = {
@@ -356,28 +452,42 @@ fun TutorialExportReadyDialog(
     result: TutorialExportResult,
     pinnedFolders: List<PinnedFolderEntity>,
     getShareUri: (String) -> Uri,
-    onExportPdfToUri: (Uri) -> Unit,
-    onExportMarkdownToUri: (Uri) -> Unit,
-    onCopyBothToSaf: (PinnedFolderEntity) -> Unit,
-    onOpenInFiles: () -> Unit,
+    onExportArtifactToUri: (WorkspaceArtifactEntity, Uri) -> Unit,
+    onCopyAllToSaf: (List<WorkspaceArtifactEntity>, PinnedFolderEntity) -> Unit,
+    onOpenInFiles: (WorkspaceArtifactEntity) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
     var showSafMenu by remember { mutableStateOf(false) }
 
+    val pdfArtifact = result.pdfArtifact
+    val markdownArtifact = result.markdownArtifact
+    val zipArtifact = result.zipArtifact
+    val allArtifacts = remember(result) {
+        listOfNotNull(zipArtifact, pdfArtifact, markdownArtifact)
+    }
+
     val savePdfLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
     ) { destUri ->
-        if (destUri != null) {
-            onExportPdfToUri(destUri)
+        if (destUri != null && pdfArtifact != null) {
+            onExportArtifactToUri(pdfArtifact, destUri)
         }
     }
 
     val saveMarkdownLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/markdown"),
     ) { destUri ->
-        if (destUri != null) {
-            onExportMarkdownToUri(destUri)
+        if (destUri != null && markdownArtifact != null) {
+            onExportArtifactToUri(markdownArtifact, destUri)
+        }
+    }
+
+    val saveZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip"),
+    ) { destUri ->
+        if (destUri != null && zipArtifact != null) {
+            onExportArtifactToUri(zipArtifact, destUri)
         }
     }
 
@@ -386,11 +496,13 @@ fun TutorialExportReadyDialog(
         title = { Text("Slideshow Exported") },
         text = {
             Column(
-                modifier = Modifier.testTag("tutorial_export_dialog"),
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .testTag("tutorial_export_dialog"),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    "Rendered ${result.slideCount} active slide(s) for \"${result.projectTitle}\" (${result.options.contentMode.label}, ${result.options.pageSizePreset.label}, ${result.options.orientation.label}) into /tutorials.",
+                    "Exported ${result.slideCount} active slide(s) for \"${result.projectTitle}\" (${result.options.exportFormat.label} • ${result.options.contentMode.label}, ${result.options.pageSizePreset.label}, ${result.options.orientation.label}) into /tutorials.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
 
@@ -401,41 +513,73 @@ fun TutorialExportReadyDialog(
                 ) {
                     Column(
                         modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.PictureAsPdf,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = "${result.pdfArtifact.name} (${Formatter.formatShortFileSize(context, result.pdfArtifact.sizeBytes)})",
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                        if (zipArtifact != null) {
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.testTag("tutorial_export_zip_row"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.FolderZip,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Column {
+                                    Text(
+                                        text = "${zipArtifact.name} (${Formatter.formatShortFileSize(context, zipArtifact.sizeBytes)})",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val folder = result.zipRootFolderName ?: zipArtifact.name.removeSuffix(".zip")
+                                    Text(
+                                        text = "Unzips into subfolder: $folder/ (${result.zipImageCount} image(s))",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                         }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Description,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = "${result.markdownArtifact.name} (${Formatter.formatShortFileSize(context, result.markdownArtifact.sizeBytes)})",
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                        if (pdfArtifact != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PictureAsPdf,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = "${pdfArtifact.name} (${Formatter.formatShortFileSize(context, pdfArtifact.sizeBytes)})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        if (markdownArtifact != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Description,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = "${markdownArtifact.name} (${Formatter.formatShortFileSize(context, markdownArtifact.sizeBytes)})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }
@@ -444,79 +588,115 @@ fun TutorialExportReadyDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    OutlinedButton(
-                        onClick = {
-                            val pdfUri = getShareUri(result.pdfArtifact.relativePath)
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "application/pdf"
-                                putExtra(Intent.EXTRA_STREAM, pdfUri)
-                                putExtra(Intent.EXTRA_SUBJECT, "${result.projectTitle} (PDF)")
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            context.startActivity(Intent.createChooser(shareIntent, "Share Tutorial PDF"))
-                        },
-                        modifier = Modifier.testTag("tutorial_export_share_pdf_button"),
-                    ) {
-                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Share PDF")
+                    if (zipArtifact != null) {
+                        OutlinedButton(
+                            onClick = {
+                                val zipUri = getShareUri(zipArtifact.relativePath)
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "application/zip"
+                                    putExtra(Intent.EXTRA_STREAM, zipUri)
+                                    putExtra(Intent.EXTRA_SUBJECT, "${result.projectTitle} (ZIP Archive)")
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(Intent.createChooser(shareIntent, "Share Tutorial ZIP"))
+                            },
+                            modifier = Modifier.testTag("tutorial_export_share_zip_button"),
+                        ) {
+                            Icon(Icons.Filled.FolderZip, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Share ZIP")
+                        }
+
+                        OutlinedButton(
+                            onClick = { saveZipLauncher.launch(zipArtifact.name) },
+                            modifier = Modifier.testTag("tutorial_export_saf_zip_button"),
+                        ) {
+                            Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Save ZIP (SAF)")
+                        }
                     }
 
-                    OutlinedButton(
-                        onClick = {
-                            val mdUri = getShareUri(result.markdownArtifact.relativePath)
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/markdown"
-                                putExtra(Intent.EXTRA_STREAM, mdUri)
-                                putExtra(Intent.EXTRA_SUBJECT, "${result.projectTitle} (Markdown)")
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            context.startActivity(Intent.createChooser(shareIntent, "Share Markdown"))
-                        },
-                        modifier = Modifier.testTag("tutorial_export_share_md_button"),
-                    ) {
-                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Share MD")
+                    if (pdfArtifact != null) {
+                        OutlinedButton(
+                            onClick = {
+                                val pdfUri = getShareUri(pdfArtifact.relativePath)
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "application/pdf"
+                                    putExtra(Intent.EXTRA_STREAM, pdfUri)
+                                    putExtra(Intent.EXTRA_SUBJECT, "${result.projectTitle} (PDF)")
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(Intent.createChooser(shareIntent, "Share Tutorial PDF"))
+                            },
+                            modifier = Modifier.testTag("tutorial_export_share_pdf_button"),
+                        ) {
+                            Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Share PDF")
+                        }
                     }
 
-                    OutlinedButton(
-                        onClick = {
-                            val uris = arrayListOf(
-                                getShareUri(result.pdfArtifact.relativePath),
-                                getShareUri(result.markdownArtifact.relativePath),
-                            )
-                            val shareIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-                                type = "*/*"
-                                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-                                putExtra(Intent.EXTRA_SUBJECT, result.projectTitle)
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            context.startActivity(Intent.createChooser(shareIntent, "Share PDF & Markdown"))
-                        },
-                        modifier = Modifier.testTag("tutorial_export_share_both_button"),
-                    ) {
-                        Icon(Icons.Filled.IosShare, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Share Both")
+                    if (markdownArtifact != null) {
+                        OutlinedButton(
+                            onClick = {
+                                val mdUri = getShareUri(markdownArtifact.relativePath)
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/markdown"
+                                    putExtra(Intent.EXTRA_STREAM, mdUri)
+                                    putExtra(Intent.EXTRA_SUBJECT, "${result.projectTitle} (Markdown)")
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(Intent.createChooser(shareIntent, "Share Markdown"))
+                            },
+                            modifier = Modifier.testTag("tutorial_export_share_md_button"),
+                        ) {
+                            Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Share MD")
+                        }
                     }
 
-                    OutlinedButton(
-                        onClick = { savePdfLauncher.launch(result.pdfArtifact.name) },
-                        modifier = Modifier.testTag("tutorial_export_saf_pdf_button"),
-                    ) {
-                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Save PDF (SAF)")
+                    if (allArtifacts.size > 1) {
+                        OutlinedButton(
+                            onClick = {
+                                val uris = ArrayList(allArtifacts.map { getShareUri(it.relativePath) })
+                                val shareIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                                    type = "*/*"
+                                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                                    putExtra(Intent.EXTRA_SUBJECT, result.projectTitle)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(Intent.createChooser(shareIntent, "Share Tutorial Export"))
+                            },
+                            modifier = Modifier.testTag("tutorial_export_share_both_button"),
+                        ) {
+                            Icon(Icons.Filled.IosShare, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (allArtifacts.size == 2) "Share Both" else "Share All")
+                        }
                     }
 
-                    OutlinedButton(
-                        onClick = { saveMarkdownLauncher.launch(result.markdownArtifact.name) },
-                        modifier = Modifier.testTag("tutorial_export_saf_md_button"),
-                    ) {
-                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Save MD (SAF)")
+                    if (pdfArtifact != null) {
+                        OutlinedButton(
+                            onClick = { savePdfLauncher.launch(pdfArtifact.name) },
+                            modifier = Modifier.testTag("tutorial_export_saf_pdf_button"),
+                        ) {
+                            Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Save PDF (SAF)")
+                        }
+                    }
+
+                    if (markdownArtifact != null) {
+                        OutlinedButton(
+                            onClick = { saveMarkdownLauncher.launch(markdownArtifact.name) },
+                            modifier = Modifier.testTag("tutorial_export_saf_md_button"),
+                        ) {
+                            Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Save MD (SAF)")
+                        }
                     }
 
                     if (pinnedFolders.isNotEmpty()) {
@@ -539,7 +719,7 @@ fun TutorialExportReadyDialog(
                                         leadingIcon = { Icon(Icons.Filled.FolderOpen, contentDescription = null) },
                                         onClick = {
                                             showSafMenu = false
-                                            onCopyBothToSaf(folder)
+                                            onCopyAllToSaf(allArtifacts, folder)
                                         },
                                     )
                                 }
@@ -551,7 +731,7 @@ fun TutorialExportReadyDialog(
         },
         confirmButton = {
             Button(
-                onClick = onOpenInFiles,
+                onClick = { onOpenInFiles(result.primaryArtifact) },
                 modifier = Modifier.testTag("tutorial_export_open_files_button"),
             ) {
                 Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))

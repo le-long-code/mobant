@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -608,9 +609,11 @@ private fun WorkspaceArtifactRow(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = when (artifact.kind) {
-                                ArtifactKind.VIDEO.name -> Icons.Filled.PlayCircle
-                                ArtifactKind.QR_ARTIFACT.name -> Icons.Filled.QrCode2
+                            imageVector = when {
+                                artifact.kind == ArtifactKind.VIDEO.name -> Icons.Filled.PlayCircle
+                                artifact.kind == ArtifactKind.QR_ARTIFACT.name -> Icons.Filled.QrCode2
+                                artifact.mimeType == "application/zip" || artifact.name.endsWith(".zip", ignoreCase = true) ->
+                                    Icons.Filled.FolderZip
                                 else -> Icons.Filled.Description
                             },
                             contentDescription = null,

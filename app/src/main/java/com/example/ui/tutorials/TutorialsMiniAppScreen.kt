@@ -525,15 +525,15 @@ fun TutorialsMiniAppScreen(
             result = result,
             pinnedFolders = uiState.pinnedFolders,
             getShareUri = viewModel.repository.storageEngine::getShareUri,
-            onExportPdfToUri = { uri -> viewModel.exportArtifactToUri(result.pdfArtifact, uri) },
-            onExportMarkdownToUri = { uri -> viewModel.exportArtifactToUri(result.markdownArtifact, uri) },
-            onCopyBothToSaf = { folder ->
-                viewModel.exportArtifactToSafTree(result.pdfArtifact, folder)
-                viewModel.exportArtifactToSafTree(result.markdownArtifact, folder)
+            onExportArtifactToUri = { artifact, uri -> viewModel.exportArtifactToUri(artifact, uri) },
+            onCopyAllToSaf = { artifacts, folder ->
+                artifacts.forEach { artifact ->
+                    viewModel.exportArtifactToSafTree(artifact, folder)
+                }
             },
-            onOpenInFiles = {
+            onOpenInFiles = { artifact ->
                 viewModel.clearExportResult()
-                viewModel.handoffOpenArtifactInFiles(result.pdfArtifact, fromMiniApp = "Tutorials")
+                viewModel.handoffOpenArtifactInFiles(artifact, fromMiniApp = "Tutorials")
             },
             onDismiss = viewModel::clearExportResult,
         )

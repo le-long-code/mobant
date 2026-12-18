@@ -23,6 +23,7 @@ import com.example.data.export.PdfContentMode
 import com.example.data.export.PdfDocumentWriter
 import com.example.data.export.PdfPageOrientation
 import com.example.data.export.PdfPageSizePreset
+import com.example.data.export.TutorialExportFormat
 import com.example.data.export.TutorialPdfExportOptions
 import com.example.data.local.MobantDatabase
 import com.example.data.local.TutorialProjectEntity
@@ -37,6 +38,7 @@ import com.example.ui.tutorials.TutorialSlideshowPlayer
 import com.example.ui.tutorials.TutorialStepEditorPane
 import com.example.ui.viewmodel.MobantViewModel
 import java.io.File
+import java.util.zip.ZipInputStream
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -189,13 +191,15 @@ class MobantTutorialSprint3Test {
         )
 
         val result = repo.exportSlideshow(project)
+        val pdfArtifact = result.pdfArtifact!!
+        val mdArtifact = result.markdownArtifact!!
         assertEquals(2, renderedPages)
         assertTrue(pagesHadNonWhiteContent)
         assertEquals(2, result.slideCount)
-        assertEquals("application/pdf", result.pdfArtifact.mimeType)
-        assertEquals("text/markdown", result.markdownArtifact.mimeType)
+        assertEquals("application/pdf", pdfArtifact.mimeType)
+        assertEquals("text/markdown", mdArtifact.mimeType)
 
-        val pdfFile = storage.resolveFile(result.pdfArtifact.relativePath)
+        val pdfFile = storage.resolveFile(pdfArtifact.relativePath)
         assertTrue(pdfFile.exists())
         assertTrue(pdfFile.length() > 10L)
         val pdfHeader = pdfFile.inputStream().use { input ->
@@ -205,7 +209,7 @@ class MobantTutorialSprint3Test {
         }
         assertEquals("%PDF-", pdfHeader)
 
-        val mdText = storage.readTextFile(result.markdownArtifact.relativePath)
+        val mdText = storage.readTextFile(mdArtifact.relativePath)
         assertTrue(mdText.contains("# Tablet Onboarding"))
         assertTrue(mdText.contains("## Step 1: Open Workspace"))
         assertTrue(mdText.contains("## Step 2: Share Artifact"))
@@ -213,8 +217,8 @@ class MobantTutorialSprint3Test {
         assertTrue(mdText.contains("Spotlight Callout"))
 
         // Verify FileProvider URIs resolve cleanly for both artifacts
-        val pdfUri = storage.getShareUri(result.pdfArtifact.relativePath)
-        val mdUri = storage.getShareUri(result.markdownArtifact.relativePath)
+        val pdfUri = storage.getShareUri(pdfArtifact.relativePath)
+        val mdUri = storage.getShareUri(mdArtifact.relativePath)
         assertEquals("content", pdfUri.scheme)
         assertEquals("content", mdUri.scheme)
 
@@ -224,7 +228,7 @@ class MobantTutorialSprint3Test {
             handoffs.any {
                 it.fromMiniApp == "Tutorials" &&
                     it.toMiniApp == "File Manager" &&
-                    it.artifactName.contains(result.pdfArtifact.name)
+                    it.artifactName.contains(pdfArtifact.name)
             },
         )
 
@@ -497,6 +501,106 @@ class MobantTutorialSprint3Test {
             ),
             confirmed,
         )
+    }
+
+    @Test
+    fun `tutorialExporter zipArchive mode nests PDF portable Markdown and images inside root subfolder`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, MobantDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val storage = WorkspaceStorageEngine(context)
+        val writer = PdfDocumentWriter { outputFile, _, _, pageCount, _ ->
+            outputFile.writeText("%PDF-1.4\n%MOBANT zip test pages=$pageCount\n%%EOF\n")
+        }
+        val repo = TutorialRepository(
+            context = context,
+            database = db,
+            storageEngine = storage,
+            pdfWriter = writer,
+        )
+
+        val project = repo.createProject("Organized Zip Guide", "MOBANT")
+        val bmp1 = createSolidTestBitmap(240, 160, Color.rgb(18, 52, 86))
+        val bmp2 = createSolidTestBitmap(240, 160, Color.rgb(20, 90, 60))
+        val s1 = repo.addCapturedFrameStep(project.id, bmp1, "First Step")!!
+        val s2 = repo.addCapturedFrameStep(project.id, bmp2, "Second Step")!!
+        bmp1.recycle()
+        bmp2.recycle()
+        repo.updateStep(s1, "First Step", "Tap Save.", isIncluded = true)
+        repo.updateStep(s2, "Second Step", "Confirm export.", isIncluded = true)
+
+        val result = repo.exportSlideshow(
+            project,
+            TutorialPdfExportOptions(exportFormat = TutorialExportFormat.ZIP_ARCHIVE),
+        )
+
+        assertNull(result.pdfArtifact)
+        assertNull(result.markdownArtifact)
+        val zipArtifact = result.zipArtifact!!
+        val rootFolder = result.zipRootFolderName!!
+        assertEquals("application/zip", zipArtifact.mimeType)
+        assertEquals(2, result.zipImageCount)
+        assertTrue(rootFolder.startsWith("organized_zip_guide_"))
+
+        val zipFile = storage.resolveFile(zipArtifact.relativePath)
+        assertTrue(zipFile.exists())
+
+        val entries = mutableMapOf<String, ByteArray>()
+        ZipInputStream(zipFile.inputStream().buffered()).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                entries[entry.name] = zis.readBytes()
+                zis.closeEntry()
+                entry = zis.nextEntry
+            }
+        }
+
+        // Every single archive entry must live under the top-level subfolder.
+        assertTrue(entries.isNotEmpty())
+        assertTrue(entries.keys.all { it.startsWith("$rootFolder/") })
+        assertTrue(entries.containsKey("$rootFolder/"))
+        assertTrue(entries.containsKey("$rootFolder/$rootFolder.pdf"))
+        assertTrue(entries.containsKey("$rootFolder/$rootFolder.md"))
+        assertTrue(entries.containsKey("$rootFolder/images/"))
+
+        val imageEntries = entries.keys.filter { it.startsWith("$rootFolder/images/") && it != "$rootFolder/images/" }
+        assertEquals(2, imageEntries.size)
+
+        val mdInsideZip = entries["$rootFolder/$rootFolder.md"]!!.toString(Charsets.UTF_8)
+        assertTrue(mdInsideZip.contains("# Organized Zip Guide"))
+        assertTrue(mdInsideZip.contains("](images/step_01_"))
+        assertTrue(mdInsideZip.contains("](images/step_02_"))
+        assertFalse(mdInsideZip.contains("../tutorials/"))
+
+        repo.deleteProject(project)
+        db.close()
+    }
+
+    @Test
+    fun `exportOptionsDialog lets user pick zip archive format and shows subfolder preview`() {
+        var confirmed: TutorialPdfExportOptions? = null
+
+        composeTestRule.setContent {
+            MobantTheme {
+                TutorialExportOptionsDialog(
+                    projectTitle = "Organized Zip Guide",
+                    slideCount = 3,
+                    initialOptions = TutorialPdfExportOptions(),
+                    onDismiss = {},
+                    onConfirmExport = { confirmed = it },
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("export_format_ZIP_ARCHIVE").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("export_zip_structure_preview").assertExists()
+        composeTestRule.onNodeWithTag("tutorial_export_confirm_button").performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals(TutorialExportFormat.ZIP_ARCHIVE, confirmed?.exportFormat)
     }
 
     private fun createSolidTestBitmap(width: Int, height: Int, color: Int): Bitmap {
