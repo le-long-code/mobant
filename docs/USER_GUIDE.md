@@ -4,23 +4,23 @@ Welcome to **MOBANT** (*Mobile Assistant for Agent Native Teams*). This guide ex
 
 ---
 
-## 1. Downloading & Installing the APK on Your Tablet
+## 1. Getting the APK onto Your Tablet from Google AI Studio
 
-Because you use Google AI Studio directly from your tablet, you do not need Android Studio or a PC:
+Google AI Studio runs your Android preview in a cloud emulator and does **not** always show a direct one-click "Download APK" button—especially in tablet mobile browsers where toolbar icons can be hidden. Use one of these 3 current workflows:
 
-1. **Generate & Download the APK in Google AI Studio**
-   - Open the **Settings / Export** menu in your Google AI Studio workspace.
-   - Select **Generate APK** (or **Download APK**) and wait for the cloud build to finish.
-   - Download the `.apk` file to your tablet's **Downloads** folder.
-2. **Allow Sideloading on Your Tablet (One-Time Per Browser/File App)**
-   - Open your tablet's **Files** app (or tap the completed download notification) and tap the MOBANT `.apk` file.
-   - If Android displays *"For your security, your tablet isn't allowed to install unknown apps from this source"*:
-     - Tap **Settings**.
-     - Toggle **Allow from this source** to **On**.
-     - Navigate back.
-3. **Install & Launch**
-   - Tap **Install**, then **Open**.
-   - You can also read this entire guide offline inside the app under the **Guide & Docs** tab!
+1. **Method A — Push to GitHub + Cloud APK Build (Best for Tablet-Only Users)**
+   - Push this project to GitHub using the **GitHub** workspace action in Google AI Studio.
+   - This repository includes `.github/workflows/build-apk.yml`, which automatically compiles `app-debug.apk` whenever you push.
+   - Open your GitHub repository's **Actions** tab on your tablet browser, tap the latest workflow run, and download the **`mobant-debug-apk`** artifact (unzip to get `app-debug.apk`).
+2. **Method B — Publish / Google Play Internal Testing**
+   - Use the **Publish** panel in Google AI Studio to check Google Play Internal Testing or deployment tracks available for your account.
+3. **Method C — Desktop Site / WebUSB / Export ZIP**
+   - If toolbar icons are hidden on your tablet, enable **Desktop site** in Chrome/Edge to reveal the top-right project menu (**Download ZIP** or **Install on Device** via USB debugging).
+
+### Sideloading `app-debug.apk` on Your Tablet
+1. Tap the downloaded `app-debug.apk` in Android's **Files** app.
+2. If Android displays *"For your security, your tablet isn't allowed to install unknown apps from this source"*, tap **Settings** -> toggle **Allow from this source** -> go back.
+3. Tap **Install**, then **Open**. Grant **Camera** permission when opening the Camera mini-app.
 
 > **Note on Permissions:** MOBANT follows Android 17+ least-privilege rules. It does **not** ask for invasive "All files access" or broad media-library permissions. It only asks for **Camera** when you open the Camera mini-app (and **Microphone** only if you enable audio in Video mode).
 

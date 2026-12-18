@@ -88,19 +88,20 @@ fun GuideDocsMiniAppScreen(
 @Composable
 private fun TabletApkInstallGuideSection(onCopy: (String) -> Unit) {
     DocSectionCard(
-        title = "1. Download & Sideload APK from Google AI Studio to Your Tablet",
+        title = "1. Get the MOBANT APK from Google AI Studio (Tablet Workflow)",
         bullets = listOf(
-            "In Google AI Studio, open the Project / Settings menu and choose Export -> Generate APK (or Download APK).",
-            "Download the .apk directly in your tablet browser, or transfer it to your tablet's Downloads folder.",
-            "Tap the downloaded MOBANT .apk in Android Files. If prompted 'For your security, your tablet isn't allowed to install unknown apps from this source', tap Settings -> Allow from this source.",
-            "Tap Install, then Open MOBANT. Grant Camera permission when opening the Camera mini-app.",
+            "Push to GitHub (Recommended for Tablets): Sync MOBANT via Google AI Studio's GitHub panel. The included .github/workflows/build-apk.yml workflow automatically compiles app-debug.apk in the cloud.",
+            "Download on Tablet: Open your GitHub repo -> Actions -> latest run -> download 'mobant-debug-apk' and unzip app-debug.apk.",
+            "Publish Panel: Use Google AI Studio's Publish panel for Google Play Internal Testing tracks (where supported).",
+            "Missing Toolbar Menu on Tablet? Enable 'Desktop site' in your tablet browser to reveal Download ZIP and Install on Device (WebUSB).",
         ),
     )
 
     DocSectionCard(
-        title = "2. Optional ADB Install Command (If Connecting via USB/Wi-Fi)",
+        title = "2. Sideload app-debug.apk on Your Tablet",
         bullets = listOf(
-            "If you build locally from an exported ZIP, generate a debug APK and install directly onto your tablet:",
+            "Tap app-debug.apk in Android Files. If prompted about unknown apps, tap Settings -> Allow from this source -> go back -> Install.",
+            "Optional local build if you exported ZIP or cloned via git:",
         ),
     )
 
