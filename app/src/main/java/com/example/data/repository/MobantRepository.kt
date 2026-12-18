@@ -6,8 +6,10 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.BuildConfig
 import com.example.core.miniapp.ArtifactKind
 import com.example.data.local.HandoffEventEntity
 import com.example.data.local.MobantDatabase
@@ -45,6 +47,18 @@ class MobantRepository(private val context: Context) {
 
     val darkThemePreference: Flow<Boolean?> = context.mobantPrefsDataStore.data.map { prefs ->
         prefs[KEY_DARK_THEME_OVERRIDE]
+    }
+
+    val githubRepoSlug: Flow<String> = context.mobantPrefsDataStore.data.map { prefs ->
+        prefs[KEY_GITHUB_REPO_SLUG]?.takeIf { it.isNotBlank() } ?: BuildConfig.DEFAULT_GITHUB_REPO
+    }
+
+    val autoCheckUpdates: Flow<Boolean> = context.mobantPrefsDataStore.data.map { prefs ->
+        prefs[KEY_AUTO_CHECK_UPDATES] ?: true
+    }
+
+    val lastUpdateCheckAtMs: Flow<Long?> = context.mobantPrefsDataStore.data.map { prefs ->
+        prefs[KEY_LAST_UPDATE_CHECK_MS]
     }
 
     suspend fun initializeWorkspaceIfNeeded(): List<String> = withContext(Dispatchers.IO) {
@@ -132,6 +146,48 @@ class MobantRepository(private val context: Context) {
                 prefs[KEY_DARK_THEME_OVERRIDE] = dark
             }
         }
+    }
+
+    suspend fun setGithubRepoSlug(slug: String) {
+        context.mobantPrefsDataStore.edit { prefs ->
+            if (slug.isBlank()) {
+                prefs.remove(KEY_GITHUB_REPO_SLUG)
+            } else {
+                prefs[KEY_GITHUB_REPO_SLUG] = slug.trim()
+            }
+        }
+    }
+
+    suspend fun setAutoCheckUpdates(enabled: Boolean) {
+        context.mobantPrefsDataStore.edit { prefs ->
+            prefs[KEY_AUTO_CHECK_UPDATES] = enabled
+        }
+    }
+
+    suspend fun setLastUpdateCheckAtMs(epochMs: Long) {
+        context.mobantPrefsDataStore.edit { prefs ->
+            prefs[KEY_LAST_UPDATE_CHECK_MS] = epochMs
+        }
+    }
+
+    suspend fun registerDownloadedApk(
+        file: File,
+        folderName: String,
+        releaseTag: String,
+    ): WorkspaceArtifactEntity = withContext(Dispatchers.IO) {
+        val entity = WorkspaceArtifactEntity(
+            name = file.name,
+            folderName = folderName,
+            relativePath = storageEngine.relativePathFor(file),
+            kind = ArtifactKind.OTHER.name,
+            mimeType = "application/vnd.android.package-archive",
+            sizeBytes = file.length(),
+            sourceMiniApp = "UPDATES",
+            metadataSummary = "GitHub Release APK ($releaseTag)",
+            tags = "apk,update,$releaseTag",
+        )
+        val id = artifactDao.insert(entity)
+        entity.copy(id = id)
     }
 
     suspend fun listWorkspaceFolders(): List<String> = withContext(Dispatchers.IO) {
@@ -351,5 +407,8 @@ class MobantRepository(private val context: Context) {
         private val KEY_WORKSPACE_SEEDED = booleanPreferencesKey("workspace_seeded_v1")
         private val KEY_ACTIVE_TARGET_FOLDER = stringPreferencesKey("active_target_folder")
         private val KEY_DARK_THEME_OVERRIDE = booleanPreferencesKey("dark_theme_override")
+        private val KEY_GITHUB_REPO_SLUG = stringPreferencesKey("github_repo_slug")
+        private val KEY_AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+        private val KEY_LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
     }
 }

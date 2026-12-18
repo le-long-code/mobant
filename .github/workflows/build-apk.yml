@@ -9,6 +9,8 @@ on:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -20,9 +22,24 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      - name: Resolve Android SDK path
+        id: sdk-path
+        run: echo "dir=${ANDROID_HOME:-$ANDROID_SDK_ROOT}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Android 17 (API 37.0) SDK
+        id: sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ steps.sdk-path.outputs.dir }}/platforms/android-37.0
+            ${{ steps.sdk-path.outputs.dir }}/build-tools/36.0.0
+            ${{ steps.sdk-path.outputs.dir }}/licenses
+          key: android-sdk-37.0-bt-36.0.0
+
       - name: Install Android 17 (API 37.0) SDK & Accept Licenses
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
         run: |
-          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDK_ROOT="${{ steps.sdk-path.outputs.dir }}"
           SDK_MGR="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           if [ ! -x "$SDK_MGR" ]; then
             SDK_MGR="$(command -v sdkmanager)"
@@ -30,13 +47,19 @@ jobs:
           yes | "$SDK_MGR" --licenses > /dev/null || true
           "$SDK_MGR" --update || true
           "$SDK_MGR" "platform-tools" "platforms;android-37.0" "build-tools;36.0.0"
+
+      - name: Ensure API 37 SDK symlink
+        run: |
+          SDK_ROOT="${{ steps.sdk-path.outputs.dir }}"
           if [ -d "$SDK_ROOT/platforms/android-37.0" ] && [ ! -e "$SDK_ROOT/platforms/android-37" ]; then
             ln -s android-37.0 "$SDK_ROOT/platforms/android-37"
           fi
 
-      - name: Generate CI debug.keystore for debugConfig signing
+      - name: Restore consistent debug.keystore for debugConfig signing
         run: |
-          if [ ! -f debug.keystore ]; then
+          if [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          elif [ ! -f debug.keystore ]; then
             keytool -genkey -v -keystore debug.keystore \
               -storepass android -alias androiddebugkey -keypass android \
               -keyalg RSA -keysize 2048 -validity 10000 \
@@ -51,7 +74,28 @@ jobs:
           chmod +x gradlew
           ./gradlew :app:assembleDebug --no-daemon
 
-      - name: Upload MOBANT Debug APK
+      - name: Publish Direct APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/mobant.apk
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG="${{ github.ref_name }}"
+          else
+            TAG="build-${{ github.run_number }}"
+          fi
+          TITLE="MOBANT v1.0.${{ github.run_number }}"
+          NOTES="Direct APK build from commit \`${{ github.sha }}\` (signed consistently for in-place tablet updates)."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" app/build/outputs/apk/debug/mobant.apk --clobber
+          else
+            gh release create "$TAG" app/build/outputs/apk/debug/mobant.apk \
+              --target "${{ github.sha }}" \
+              --title "$TITLE" \
+              --notes "$NOTES"
+          fi
+
+      - name: Upload MOBANT Debug APK artifact
         uses: actions/upload-artifact@v6
         with:
           name: mobant-debug-apk

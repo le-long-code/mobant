@@ -8,19 +8,20 @@ Welcome to **MOBANT** (*Mobile Assistant for Agent Native Teams*). This guide ex
 
 Google AI Studio runs your Android preview in a cloud emulator and does **not** always show a direct one-click "Download APK" button—especially in tablet mobile browsers where toolbar icons can be hidden. Use one of these 3 current workflows:
 
-1. **Method A — Push to GitHub + Cloud APK Build (Best for Tablet-Only Users)**
+1. **Method A — Push to GitHub + Direct APK Release (Recommended for Tablets)**
    - Push this project to GitHub using the **GitHub** workspace action in Google AI Studio.
-   - This repository includes `.github/workflows/build-apk.yml`, which automatically compiles `app-debug.apk` whenever you push.
-   - Open your GitHub repository's **Actions** tab on your tablet browser, tap the latest workflow run, and download the **`mobant-debug-apk`** artifact (unzip to get `app-debug.apk`).
+   - `.github/workflows/build-apk.yml` automatically compiles `mobant.apk`, signs it consistently using `debug.keystore.base64`, increments the version (`1.0.<run>`), and publishes it directly to **GitHub Releases** (no `.zip` unzipping needed).
+   - **Browser 1-Tap Bookmark:** On your tablet, bookmark `https://github.com/<your-user>/<your-repo>/releases/latest/download/mobant.apk` to download the latest APK directly.
+   - **Obtainium 1-Tap Auto-Updater:** Install [Obtainium](https://obtainium.im/) on your tablet and add your GitHub repository URL to check and install updates in one tap.
 2. **Method B — Publish / Google Play Internal Testing**
    - Use the **Publish** panel in Google AI Studio to check Google Play Internal Testing or deployment tracks available for your account.
 3. **Method C — Desktop Site / WebUSB / Export ZIP**
    - If toolbar icons are hidden on your tablet, enable **Desktop site** in Chrome/Edge to reveal the top-right project menu (**Download ZIP** or **Install on Device** via USB debugging).
 
-### Sideloading `app-debug.apk` on Your Tablet
-1. Tap the downloaded `app-debug.apk` in Android's **Files** app.
+### Sideloading & Updating `mobant.apk` on Your Tablet
+1. Tap the downloaded `mobant.apk` (or tap **Update** in Obtainium).
 2. If Android displays *"For your security, your tablet isn't allowed to install unknown apps from this source"*, tap **Settings** -> toggle **Allow from this source** -> go back.
-3. Tap **Install**, then **Open**. Grant **Camera** permission when opening the Camera mini-app.
+3. Tap **Install** (or **Update**). Because CI builds use a persistent signing key, future builds update **in place** without uninstalling or losing your workspace data.
 
 > **Note on Permissions:** MOBANT follows Android 17+ least-privilege rules. It does **not** ask for invasive "All files access" or broad media-library permissions. It only asks for **Camera** when you open the Camera mini-app (and **Microphone** only if you enable audio in Video mode).
 

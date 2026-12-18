@@ -16,11 +16,15 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -47,6 +51,7 @@ import com.example.ui.hub.GuideDocsMiniAppScreen
 import com.example.ui.hub.HubMiniAppScreen
 import com.example.ui.tutorials.TutorialSlideshowPlayer
 import com.example.ui.tutorials.TutorialsMiniAppScreen
+import com.example.ui.updater.UpdaterMiniAppScreen
 import com.example.ui.viewmodel.MobantViewModel
 import com.example.ui.viewmodel.UiMessage
 
@@ -62,6 +67,7 @@ private val TopDestinations = listOf(
     NavDestinationItem(MiniAppId.CAMERA, R.string.nav_camera, Icons.Filled.CameraAlt, Icons.Outlined.CameraAlt),
     NavDestinationItem(MiniAppId.FILES, R.string.nav_files, Icons.Filled.Folder, Icons.Outlined.Folder),
     NavDestinationItem(MiniAppId.TUTORIALS, R.string.nav_tutorials, Icons.Filled.AutoStories, Icons.Outlined.AutoStories),
+    NavDestinationItem(MiniAppId.UPDATES, R.string.nav_updates, Icons.Filled.SystemUpdate, Icons.Outlined.SystemUpdate),
     NavDestinationItem(MiniAppId.DOCS, R.string.nav_docs, Icons.Filled.MenuBook, Icons.Outlined.MenuBook),
 )
 
@@ -82,11 +88,15 @@ fun MobantApp(
                         actionLabel = message.actionLabel,
                         duration = SnackbarDuration.Short,
                     )
-                    if (result == SnackbarResult.ActionPerformed && message.targetArtifactId != null) {
-                        viewModel.handoffOpenArtifactById(
-                            artifactId = message.targetArtifactId,
-                            folderName = message.targetFolder ?: uiState.activeTargetFolder,
-                        )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        if (message.targetMiniApp != null) {
+                            viewModel.navigateTo(message.targetMiniApp)
+                        } else if (message.targetArtifactId != null) {
+                            viewModel.handoffOpenArtifactById(
+                                artifactId = message.targetArtifactId,
+                                folderName = message.targetFolder ?: uiState.activeTargetFolder,
+                            )
+                        }
                     }
                 }
             }
@@ -108,10 +118,19 @@ fun MobantApp(
                         selected = selected,
                         onClick = { viewModel.navigateTo(dest.id) },
                         icon = {
-                            Icon(
-                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                contentDescription = stringResource(dest.labelRes),
-                            )
+                            val showBadge = dest.id == MiniAppId.UPDATES && uiState.updater.updateAvailable
+                            BadgedBox(
+                                badge = {
+                                    if (showBadge) {
+                                        Badge()
+                                    }
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                    contentDescription = stringResource(dest.labelRes),
+                                )
+                            }
                         },
                         label = { Text(stringResource(dest.labelRes), maxLines = 1) },
                         modifier = Modifier.testTag("nav_${dest.id.route}"),
@@ -147,6 +166,10 @@ fun MobantApp(
                                 viewModel = viewModel,
                             )
                             MiniAppId.TUTORIALS -> TutorialsMiniAppScreen(
+                                uiState = uiState,
+                                viewModel = viewModel,
+                            )
+                            MiniAppId.UPDATES -> UpdaterMiniAppScreen(
                                 uiState = uiState,
                                 viewModel = viewModel,
                             )

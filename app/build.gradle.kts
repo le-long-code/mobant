@@ -16,8 +16,12 @@ android {
     applicationId = "com.aistudio.mobant.k7vpxm"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+    versionCode = ciRunNumber ?: 1
+    versionName = if (ciRunNumber != null) "1.0.$ciRunNumber" else "1.0"
+
+    val ciRepo = System.getenv("GITHUB_REPOSITORY")?.trim()?.replace("\"", "") ?: ""
+    buildConfigField("String", "DEFAULT_GITHUB_REPO", "\"$ciRepo\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

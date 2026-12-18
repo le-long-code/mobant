@@ -32,6 +32,9 @@ import com.example.data.repository.TutorialRepository
 import com.example.data.storage.SafEntry
 import com.example.data.storage.WorkspaceStorageEngine
 import com.example.ui.tutorials.NormalizedFocusRect
+import com.example.ui.updater.GitHubReleaseItem
+import com.example.ui.updater.UpdaterController
+import com.example.ui.updater.UpdaterUiState
 import java.io.File
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -88,6 +91,7 @@ data class MobantUiState(
     val latestQrDetection: QrDetectionState? = null,
     val darkThemeOverride: Boolean? = null,
     val tutorials: TutorialUiState = TutorialUiState(),
+    val updater: UpdaterUiState = UpdaterUiState(),
 )
 
 sealed interface UiMessage {
@@ -96,6 +100,7 @@ sealed interface UiMessage {
         val actionLabel: String? = null,
         val targetArtifactId: Long? = null,
         val targetFolder: String? = null,
+        val targetMiniApp: MiniAppId? = null,
     ) : UiMessage
 }
 
@@ -192,6 +197,13 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
     private val _messages = MutableSharedFlow<UiMessage>(extraBufferCapacity = 8)
     val messages: SharedFlow<UiMessage> = _messages.asSharedFlow()
 
+    private val updaterController = UpdaterController(
+        application = application,
+        repository = repository,
+        scope = viewModelScope,
+        emitMessage = { _messages.tryEmit(it) },
+    )
+
     val uiState: StateFlow<MobantUiState> = combine(
         _currentMiniApp,
         _workspaceFolders,
@@ -216,6 +228,7 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         _latestQrDetection,
         repository.darkThemePreference,
         tutorialUiStateFlow,
+        updaterController.stateFlow,
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val miniApp = values[0] as MiniAppId
@@ -247,6 +260,7 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         val latestQr = values[20] as QrDetectionState?
         val darkPref = values[21] as Boolean?
         val tutorialState = values[22] as TutorialUiState
+        val updaterState = values[23] as UpdaterUiState
 
         val filtered = allArtifacts.filter { item ->
             val matchesFolder = folderFilter == null || item.folderName == folderFilter
@@ -291,6 +305,7 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
             latestQrDetection = latestQr,
             darkThemeOverride = darkPref,
             tutorials = tutorialState,
+            updater = updaterState,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -303,11 +318,29 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
             val folders = repository.initializeWorkspaceIfNeeded()
             _workspaceFolders.value = folders
         }
+        updaterController.startAutoCheckIfEnabled()
     }
 
     fun navigateTo(miniAppId: MiniAppId) {
         _currentMiniApp.value = miniAppId
     }
+
+    fun saveGithubRepo(rawInput: String) = updaterController.saveGithubRepo(rawInput)
+
+    fun setAutoCheckUpdates(enabled: Boolean) = updaterController.setAutoCheckUpdates(enabled)
+
+    fun checkForUpdates() = updaterController.checkForUpdates(silent = false)
+
+    fun selectRelease(release: GitHubReleaseItem) = updaterController.selectRelease(release)
+
+    fun launchDirectApkUpgrade(context: Context, release: GitHubReleaseItem) =
+        updaterController.launchDirectApkUpgrade(context, release)
+
+    fun openReleasesInBrowser(context: Context) =
+        updaterController.openReleasesInBrowser(context, uiState.value.updater.repoSlug)
+
+    fun downloadReleaseApkToWorkspace(release: GitHubReleaseItem) =
+        updaterController.downloadReleaseApkToWorkspace(release)
 
     fun toggleDarkTheme(dark: Boolean?) {
         viewModelScope.launch {

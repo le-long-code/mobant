@@ -29,7 +29,9 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.SyncAlt
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -47,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
@@ -68,6 +71,7 @@ fun HubMiniAppScreen(
     isDarkTheme: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -155,6 +159,61 @@ fun HubMiniAppScreen(
                             Icon(Icons.Filled.Folder, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text("Open Files")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Automatic Update Proposal Banner
+        val latestUpdate = uiState.updater.latestRelease
+        if (uiState.updater.updateAvailable && latestUpdate != null) {
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("hub_update_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Filled.NewReleases, contentDescription = null)
+                        Column {
+                            Text(
+                                "New MOBANT version available: v${latestUpdate.remoteVersionName}",
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                "Installed v${uiState.updater.installedVersionName} (build ${uiState.updater.installedVersionCode}) -> ${latestUpdate.tagName}",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(
+                            onClick = { viewModel.navigateTo(MiniAppId.UPDATES) },
+                            modifier = Modifier.testTag("hub_review_update_button"),
+                        ) {
+                            Text("Review")
+                        }
+                        Button(
+                            onClick = { viewModel.launchDirectApkUpgrade(context, latestUpdate) },
+                            modifier = Modifier.testTag("hub_upgrade_now_button"),
+                        ) {
+                            Text("Upgrade")
                         }
                     }
                 }
@@ -333,6 +392,7 @@ private fun MiniAppTile(
                             MiniAppId.CAMERA -> Icons.Filled.CameraAlt
                             MiniAppId.FILES -> Icons.Filled.Folder
                             MiniAppId.TUTORIALS -> Icons.Filled.AutoStories
+                            MiniAppId.UPDATES -> Icons.Filled.SystemUpdate
                             else -> Icons.Filled.MenuBook
                         },
                         contentDescription = null,

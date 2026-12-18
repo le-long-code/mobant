@@ -5,6 +5,7 @@ enum class MiniAppId(val route: String) {
     CAMERA("camera"),
     FILES("files"),
     TUTORIALS("tutorials"),
+    UPDATES("updates"),
     DOCS("docs"),
 }
 
@@ -43,6 +44,12 @@ object MiniAppRegistry {
             title = "Tutorials",
             shortDescription = "Step-by-step tutorial slideshow builder with live screen capture, spotlight callout editor, full-screen player, and PDF/Markdown export.",
             capabilities = listOf("Live Screen Capture", "Spotlight Callouts", "Slideshow Player", "PDF & Markdown Export"),
+        ),
+        MiniAppDescriptor(
+            id = MiniAppId.UPDATES,
+            title = "Updates",
+            shortDescription = "Detects new GitHub Release builds automatically, compares installed versions, and launches 1-tap APK upgrades.",
+            capabilities = listOf("Auto Version Check", "Release Notes", "1-Tap APK Upgrade", "Workspace Save"),
         ),
         MiniAppDescriptor(
             id = MiniAppId.DOCS,
