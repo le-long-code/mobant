@@ -8,10 +8,13 @@ This document evaluates the annual operating cost of adding cloud **Gemini AI** 
 
 | Capability | Execution Mode | Annual Token Cost |
 | :--- | :--- | :--- |
-| CameraX Photo & Video Capture | 100% On-Device | **$0 / year** |
+| CameraX Photo, Video (`480p`–`4K`) & Camera Stream | 100% On-Device | **$0 / year** |
 | Offline QR / DataMatrix / Aztec Decoding (ZXing) | 100% On-Device | **$0 / year** |
-| Scoped Workspace + SAF File Manager + Room Index | 100% On-Device | **$0 / year** |
-| **Planned AI Features** (Photo Vision, Doc/QR Summary, Video Audit) | Cloud via `Firebase.ai` | **See scenarios below** |
+| Live Screen Capture, QS Tile & Perceptual `dHash` Deduplication | 100% On-Device | **$0 / year** |
+| Video Frame Extractor, Title Cards & PDF/Markdown Export | 100% On-Device | **$0 / year** |
+| Scoped Workspace + SAF File Manager + Room v3 Index | 100% On-Device | **$0 / year** |
+| GitHub Releases Updater (direct API check & APK download) | Public GitHub API | **$0 / year** |
+| **Planned AI Features** (Photo/Step Captioning, Doc/QR Summary, Video Audit) | Cloud via `Firebase.ai` | **See scenarios below** |
 
 > **Platform Overhead:** Using the **Firebase AI Logic** SDK and **Firebase App Check** carries **$0 platform markup**—you pay only for underlying Gemini input/output tokens (and optional Firestore sync if enabled later).
 
@@ -20,17 +23,17 @@ This document evaluates the annual operating cost of adding cloud **Gemini AI** 
 ## 2. Multimodal Token & Workload Assumptions
 
 In the Gemini API, multimodal files convert to tokens billed at standard model rates:
-- **CameraX Photo Analysis (~1,250 input / ~350 output tokens):** A downscaled tablet photo (`<= 768x768` single tile = 258 tokens; up to 4 tiles = 1,032 tokens) plus ~200 prompt tokens, returning structured JSON tags and a summary.
+- **CameraX Photo / Tutorial Step Analysis (~1,250 input / ~350 output tokens):** A downscaled tablet image (`<= 768x768` single tile = 258 tokens; up to 4 tiles = 1,032 tokens) plus ~200 prompt tokens, returning structured JSON tags, step title, and action instruction.
 - **QR / Markdown / JSON Analysis (~1,500 input / ~400 output tokens):** Artifact text + schema prompt, returning action items or summaries.
 - **Short 15s Video Clip Inspection (~4,200 input / ~450 output tokens):** ~263 tokens/sec × 15s (~3,945 tokens) + prompt.
 
 ### Annual Workload Scenarios (300 Active Days / Year)
 - **Scenario A — Solo Tablet Operator (15 AI actions/day = 4,500/yr):**
-  - 8 photos + 6 docs/QR + 1 short 15s video per day -> **6.96M input** + **1.70M output** tokens/year.
+  - 8 photos/steps + 6 docs/QR + 1 short 15s video per day → **6.96M input** + **1.70M output** tokens/year.
 - **Scenario B — 5-User Agent-Native Team (100 AI actions/day = 30,000/yr):**
-  - 50 photos + 45 docs/QR + 5 short 15s videos per day -> **45.30M input** + **11.33M output** tokens/year.
+  - 50 photos/steps + 45 docs/QR + 5 short 15s videos per day → **45.30M input** + **11.33M output** tokens/year.
 - **Scenario C — 25-User Field Operations Team (500 AI actions/day = 150,000/yr):**
-  - 250 photos + 225 docs/QR + 25 short 15s videos per day -> **226.50M input** + **56.63M output** tokens/year.
+  - 250 photos/steps + 225 docs/QR + 25 short 15s videos per day → **226.50M input** + **56.63M output** tokens/year.
 
 ---
 
@@ -62,9 +65,9 @@ In the Gemini API, multimodal files convert to tokens billed at standard model r
 
 ## 5. Best-Practice Cost Optimizations for MOBANT
 
-1. **Resize Photos Before Upload (Up to 75% Savings):** Downscale CameraX JPEGs to `768x768` (1 tile = **258 tokens**) before calling `Firebase.ai`, while keeping the full-resolution file locally in `mobant_workspace/captures/`.
-2. **Keep QR & Metadata Indexing On-Device:** Continue decoding QR codes with offline ZXing and indexing via Room (`$0`), invoking Gemini only when the user taps **"Analyze"** or **"Summarize"**.
-3. **Model Tier Routing:** Default to **Flash-Lite** for tagging/OCR/classification (`~$4–$28/yr`) and escalate to **Flash** or **Pro** only for deep multi-file reasoning.
-4. **Enforce Firebase App Check:** Zero platform fee, and blocks unauthorized callers from draining your token budget.
-5. **Use Batch API & Context Caching:** Async workspace audits qualify for a **50% Batch API discount**, and caching repeated system/agent instructions avoids re-billing boilerplate tokens.
-6. **Cap Thinking Budget & Output Length:** Set structured JSON output schemas (`maxOutputTokens`) so reasoning models do not inflate output token spend unnecessarily.
+1. **Pre-Filter With Local `dHash` & Video Frame Extractor:** MOBANT already deduplicates screen/camera/video frames on-device using `PerceptualFrameHasher` (`$0`), drastically cutting the number of redundant images ever sent to Gemini.
+2. **Resize Photos & Tutorial Slides Before Upload (Up to 75% Savings):** Downscale upload copies to `<= 768x768` (1 tile = **258 tokens**) before calling `Firebase.ai`, while retaining full-resolution files locally in `mobant_workspace/captures/` and `tutorials/`.
+3. **Keep QR, PDF & Metadata Indexing On-Device:** Continue decoding QR codes with offline ZXing, generating PDFs via `PdfDocument`, and indexing via Room v3 (`$0`), invoking Gemini only when the user taps **"Analyze"**, **"Auto-Caption"**, or **"Summarize"**.
+4. **Model Tier Routing:** Default to **Flash-Lite** for tagging, OCR, and step captioning (`~$4–$28/yr`) and escalate to **Flash** or **Pro** only for deep multi-file reasoning.
+5. **Enforce Firebase App Check:** Zero platform fee, and blocks unauthorized callers from draining your token budget.
+6. **Use Batch API, Context Caching & Bounded Output:** Async tutorial/workspace audits qualify for a **50% Batch API discount**; cache repeated system prompts and set structured JSON schemas (`maxOutputTokens`) to prevent runaway thinking/output token spend.

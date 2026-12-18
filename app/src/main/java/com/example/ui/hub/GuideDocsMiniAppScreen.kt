@@ -94,20 +94,21 @@ fun GuideDocsMiniAppScreen(
 @Composable
 private fun TabletApkInstallGuideSection(onCopy: (String) -> Unit) {
     DocSectionCard(
-        title = "1. Get the MOBANT APK from Google AI Studio (Tablet Workflow)",
+        title = "1. Get & Update MOBANT on Your Tablet",
         bullets = listOf(
-            "Push to GitHub (Recommended for Tablets): Sync MOBANT via Google AI Studio's GitHub panel. The included .github/workflows/build-apk.yml workflow automatically compiles app-debug.apk in the cloud.",
-            "Download on Tablet: Open your GitHub repo -> Actions -> latest run -> download 'mobant-debug-apk' and unzip app-debug.apk.",
-            "Publish Panel: Use Google AI Studio's Publish panel for Google Play Internal Testing tracks (where supported).",
+            "Push to GitHub (Recommended): .github/workflows/build-apk.yml runs Node.js 24 actions and Gradle 9.9.4 to compile mobant.apk, sign it consistently with debug.keystore.base64, bump version (1.0.<run>), and publish directly to GitHub Releases.",
+            "In-App Updates Mini-App: Automatically checks your GitHub repo releases, compares installed version code/SemVer, shows release notes, and launches 1-tap APK upgrades.",
+            "Direct Browser / Obtainium: Bookmark /releases/latest/download/mobant.apk or add the repo URL in Obtainium for automatic updates.",
             "Missing Toolbar Menu on Tablet? Enable 'Desktop site' in your tablet browser to reveal Download ZIP and Install on Device (WebUSB).",
         ),
     )
 
     DocSectionCard(
-        title = "2. Sideload app-debug.apk on Your Tablet",
+        title = "2. Sideload & Update mobant.apk",
         bullets = listOf(
-            "Tap app-debug.apk in Android Files. If prompted about unknown apps, tap Settings -> Allow from this source -> go back -> Install.",
-            "Optional local build if you exported ZIP or cloned via git:",
+            "Tap mobant.apk in Android Files or start the upgrade from the Updates mini-app. If prompted about unknown apps, tap Settings -> Allow from this source -> go back -> Install.",
+            "Consistent CI signing lets future versions update in place without losing Workspace files, SAF folder pins, or Tutorial projects.",
+            "Optional local build commands:",
         ),
     )
 
@@ -119,9 +120,9 @@ private fun TabletApkInstallGuideSection(onCopy: (String) -> Unit) {
     DocSectionCard(
         title = "3. Android 17+ Tablet Behavior Checklist",
         bullets = listOf(
-            "No locked portrait orientation: Rotate your tablet freely or run MOBANT in split-screen / desktop windowing.",
-            "No broad storage prompts: MOBANT uses Scoped Workspace + SAF Folder Picker + Photo Picker.",
-            "Repository reference: Full Markdown guide lives at docs/USER_GUIDE.md.",
+            "No locked portrait orientation: Rotate freely or run MOBANT in split-screen / desktop windowing.",
+            "No broad storage prompts: Uses Scoped Workspace, SAF Folder Picker, and zero-permission Photo Picker.",
+            "Repository reference: Full guide lives at docs/USER_GUIDE.md.",
         ),
     )
 }
@@ -131,8 +132,8 @@ private fun UserGuideSection() {
     DocSectionCard(
         title = "Camera & QR Mini-App",
         bullets = listOf(
-            "Photo Mode: Captures full JPEG images straight into the selected Workspace folder.",
-            "Video Mode: Records MP4 clips via CameraX VideoCapture; toggle Microphone Audio only when needed.",
+            "Photo Mode: Captures full JPEGs with flash, camera switch, zoom, and exposure controls straight into the active Workspace folder.",
+            "Video Mode: Records MP4 clips with selectable quality (480p SD, 720p HD, 1080p FHD, 4K UHD) and opt-in microphone audio.",
             "QR Scan Mode: Decodes QR/DataMatrix/Aztec payloads completely offline and saves structured mobant.qr.v1 JSON files.",
             "Cross-App Handoff: Tap 'Open in Files' or the Latest Artifact pill to inspect, edit, or share immediately.",
         ),
@@ -141,10 +142,28 @@ private fun UserGuideSection() {
     DocSectionCard(
         title = "File Manager Mini-App",
         bullets = listOf(
-            "Workspace Tab: Browse /captures, /qr_scans, /notes, /imports, or create custom project folders.",
-            "Tablet Folders (SAF) Tab: Tap 'Mount Tablet Folder' to pin Downloads, Documents, or SD/USB folders persistently.",
-            "Inline Inspector: View images, launch videos, edit Markdown/JSON/Text inline, rename, delete, or export via FileProvider.",
+            "Workspace Tab: Browse /captures, /qr_scans, /notes, /imports, /tutorials, or create custom folders.",
+            "Tablet Folders (SAF) Tab: Pin Downloads, Documents, or SD/USB folders persistently across restarts.",
+            "Inline Inspector: Preview photos, open videos/PDFs, edit Markdown/JSON/Text inline, rename, delete, or share via FileProvider.",
             "Capture Here: Jump from any File Manager folder straight into Camera pre-targeted to that folder.",
+        ),
+    )
+
+    DocSectionCard(
+        title = "Tutorials Mini-App (Slideshow Builder)",
+        bullets = listOf(
+            "9 Input Sources: Live Screen Capture (MediaProjection + Quick Settings tile), Camera Video Stream, Video File Extractor, Workspace Videos, Photo Picker, Workspace Photos, Clipboard Paste, SAF Documents, and 1280x720 Title Cards.",
+            "Smart Capture: Configurable interval (0.1s–60s) with perceptual dHash duplicate-frame skip and sensitivity presets (High, Balanced, Low).",
+            "Edit & Present: Reorder steps, toggle inclusion, draw normalized spotlight callouts, and present full-screen slideshows.",
+            "PDF & Markdown Export: Full Walkthrough or Images Only, Auto/Portrait/Landscape orientation, and A4, US Letter, 1080p Slide, or Native Image presets.",
+        ),
+    )
+
+    DocSectionCard(
+        title = "Updates Mini-App (GitHub Releases)",
+        bullets = listOf(
+            "Auto-configured from DEFAULT_GITHUB_REPO in CI builds, or set any public owner/repo URL manually.",
+            "Navigation badge alerts you when a newer GitHub Release is available; download to Workspace, launch 1-tap upgrade, or open Releases in browser.",
         ),
     )
 }
@@ -154,10 +173,11 @@ private fun DeveloperGuideSection() {
     DocSectionCard(
         title = "Architecture & Android 17+ (API 37) Compliance",
         bullets = listOf(
-            "Adaptive UI: NavigationSuiteScaffold + BoxWithConstraints List-Detail panes respond seamlessly to Android 17+ unrestricted resizability.",
-            "CameraX LifecycleCameraController: Handles sensor-to-display rotation and aspect ratios automatically in multi-window tablets.",
-            "Persistence: Room + KSP indexes workspace artifacts, SAF tree URIs, and cross-app handoff events; DataStore stores user preferences.",
-            "Adding Mini-Apps: Register a new MiniAppId + MiniAppDescriptor in MiniAppRegistry and add a route in MobantApp.",
+            "Plugin Registry: New mini-apps implement MiniAppModule and register in MiniAppRegistry.modules to wire navigation, Hub cards, badges, and routing automatically.",
+            "Adaptive UI: NavigationSuiteScaffold + BoxWithConstraints split-pane layouts (>=720dp) support Android 17+ unrestricted resizability.",
+            "MediaProjection & QS Tile: TutorialCaptureService starts foreground with FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION before getMediaProjection() and handles dynamic content resize.",
+            "Persistence (Room v3 + KSP): workspace_artifacts, pinned_folders, handoff_events, tutorial_projects (with captureIntervalMs), and tutorial_steps (CASCADE FK).",
+            "CI/CD: .github/workflows/build-apk.yml runs actions/checkout@v7, setup-java@v6, cache@v6, setup-gradle@v6 (Gradle 9.9.4, basic cache), and upload-artifact@v7.",
             "Full documentation: See docs/DEVELOPER_GUIDE.md in the repository.",
         ),
     )
@@ -169,9 +189,10 @@ private fun AgentContractSection() {
         title = "AI Agent Native Specification (docs/AGENTS.md)",
         bullets = listOf(
             "App Identity: MOBANT (applicationId com.aistudio.mobant.k7vpxm, namespace com.example).",
-            "Inter-Mini-App Protocol: All cross-app jumps must flow through MobantViewModel handoff methods and log HandoffEventEntity.",
-            "Storage Invariant: Never request MANAGE_EXTERNAL_STORAGE or READ_MEDIA_*; always use WorkspaceStorageEngine, SafFolderManager, or PickVisualMedia.",
-            "Future AI Studio Integration: Firebase AI Logic (Firebase.ai) can plug directly into WorkspaceArtifactEntity text/image inputs as a new GEMINI mini-app.",
+            "Plugin & Handoff Protocol: Register new mini-apps via MiniAppModule; route cross-app jumps through MobantViewModel and log HandoffEventEntity.",
+            "Storage & FGS Invariants: Never request MANAGE_EXTERNAL_STORAGE or READ_MEDIA_*; keep Room migrations explicit (v3+).",
+            "CI Currency: Keep GitHub Actions on Node.js 24 tags and keep local gradle-wrapper.properties at 9.3.1 inside AI Studio.",
+            "Future AI Studio Integration: Firebase AI Logic (Firebase.ai) can auto-caption TutorialStepEntity images and summarize WorkspaceArtifactEntity text.",
         ),
     )
 }
@@ -181,7 +202,7 @@ private fun CostAnalysisSection() {
     DocSectionCard(
         title = "Annual AI Cost Estimation (300 Active Days/Yr)",
         bullets = listOf(
-            "Current On-Device Baseline (CameraX + ZXing QR + File Manager): $0 / year.",
+            "Current On-Device Baseline (CameraX, ZXing QR, dHash, Screen Capture, PDF Export, File Manager, Updater): $0 / year.",
             "Firebase AI Logic SDK + App Check: $0 platform markup (pay only for underlying Gemini tokens).",
             "Solo Operator (15 AI ops/day = 4,500/yr): $0/yr on AI Studio Free Tier, ~$4.29/yr on Flash-Lite, ~$11.60-$23.19/yr on Flash, ~$34.32/yr on Pro.",
             "5-User Team (100 AI ops/day = 30,000/yr): ~$28.33/yr on Flash-Lite, ~$76.47-$152.93/yr on Flash, ~$226.56/yr on Pro.",
@@ -192,8 +213,9 @@ private fun CostAnalysisSection() {
     DocSectionCard(
         title = "Token Optimization & Provider Best Practices",
         bullets = listOf(
-            "Downscale upload copies of CameraX photos to <=768x768 (258 tokens/tile) while keeping full resolution locally.",
-            "Route routine tagging/OCR to Flash-Lite and reserve Pro for complex multi-artifact reasoning.",
+            "PerceptualFrameHasher (dHash) deduplicates screen/camera/video frames locally before any AI upload ($0).",
+            "Downscale upload copies of photos/slides to <=768x768 (258 tokens/tile) while keeping full resolution locally.",
+            "Route routine tagging/step captioning to Flash-Lite and reserve Pro for complex multi-artifact reasoning.",
             "Enable Firebase App Check to block unauthorized API abuse and cap token spend.",
             "Full breakdown & Vertex AI vs Developer API comparison: See docs/COST_ANALYSIS.md.",
         ),
