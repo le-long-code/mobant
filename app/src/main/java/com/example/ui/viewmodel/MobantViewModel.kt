@@ -1,0 +1,625 @@
+package com.example.ui.viewmodel
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.core.miniapp.ArtifactKind
+import com.example.core.miniapp.MiniAppId
+import com.example.data.local.HandoffEventEntity
+import com.example.data.local.PinnedFolderEntity
+import com.example.data.local.WorkspaceArtifactEntity
+import com.example.data.repository.MobantRepository
+import com.example.data.storage.SafEntry
+import com.example.data.storage.WorkspaceStorageEngine
+import java.io.File
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+enum class FileSourceMode {
+    WORKSPACE,
+    SAF_TREE,
+}
+
+enum class ArtifactFilter(val label: String) {
+    ALL("All"),
+    PHOTOS("Photos"),
+    VIDEOS("Videos"),
+    QR("QR Scans"),
+    DOCS("Docs"),
+}
+
+data class QrDetectionState(
+    val rawValue: String,
+    val payloadType: String,
+    val detectedAtMs: Long,
+)
+
+data class MobantUiState(
+    val currentMiniApp: MiniAppId = MiniAppId.HUB,
+    val workspaceFolders: List<String> = WorkspaceStorageEngine.DEFAULT_FOLDERS,
+    val activeTargetFolder: String = WorkspaceStorageEngine.FOLDER_CAPTURES,
+    val selectedWorkspaceFolderFilter: String? = null,
+    val artifactFilter: ArtifactFilter = ArtifactFilter.ALL,
+    val searchQuery: String = "",
+    val artifacts: List<WorkspaceArtifactEntity> = emptyList(),
+    val filteredArtifacts: List<WorkspaceArtifactEntity> = emptyList(),
+    val selectedArtifact: WorkspaceArtifactEntity? = null,
+    val selectedArtifactText: String = "",
+    val isEditingText: Boolean = false,
+    val fileSourceMode: FileSourceMode = FileSourceMode.WORKSPACE,
+    val pinnedFolders: List<PinnedFolderEntity> = emptyList(),
+    val selectedSafTree: PinnedFolderEntity? = null,
+    val safBreadcrumb: List<SafEntry> = emptyList(),
+    val safEntries: List<SafEntry> = emptyList(),
+    val selectedSafEntry: SafEntry? = null,
+    val selectedSafText: String = "",
+    val isSafLoading: Boolean = false,
+    val recentHandoffs: List<HandoffEventEntity> = emptyList(),
+    val lastCapturedArtifact: WorkspaceArtifactEntity? = null,
+    val latestQrDetection: QrDetectionState? = null,
+    val darkThemeOverride: Boolean? = null,
+)
+
+sealed interface UiMessage {
+    data class Snackbar(
+        val text: String,
+        val actionLabel: String? = null,
+        val targetArtifactId: Long? = null,
+        val targetFolder: String? = null,
+    ) : UiMessage
+}
+
+class MobantViewModel(application: Application) : AndroidViewModel(application) {
+
+    val repository = MobantRepository(application.applicationContext)
+
+    private val _currentMiniApp = MutableStateFlow(MiniAppId.HUB)
+    private val _workspaceFolders = MutableStateFlow(WorkspaceStorageEngine.DEFAULT_FOLDERS)
+    private val _selectedFolderFilter = MutableStateFlow<String?>(null)
+    private val _artifactFilter = MutableStateFlow(ArtifactFilter.ALL)
+    private val _searchQuery = MutableStateFlow("")
+    private val _selectedArtifactId = MutableStateFlow<Long?>(null)
+    private val _selectedArtifactText = MutableStateFlow("")
+    private val _isEditingText = MutableStateFlow(false)
+
+    private val _fileSourceMode = MutableStateFlow(FileSourceMode.WORKSPACE)
+    private val _selectedSafTree = MutableStateFlow<PinnedFolderEntity?>(null)
+    private val _safBreadcrumb = MutableStateFlow<List<SafEntry>>(emptyList())
+    private val _safEntries = MutableStateFlow<List<SafEntry>>(emptyList())
+    private val _selectedSafEntry = MutableStateFlow<SafEntry?>(null)
+    private val _selectedSafText = MutableStateFlow("")
+    private val _isSafLoading = MutableStateFlow(false)
+
+    private val _lastCapturedArtifact = MutableStateFlow<WorkspaceArtifactEntity?>(null)
+    private val _latestQrDetection = MutableStateFlow<QrDetectionState?>(null)
+
+    private val _messages = MutableSharedFlow<UiMessage>(extraBufferCapacity = 8)
+    val messages: SharedFlow<UiMessage> = _messages.asSharedFlow()
+
+    val uiState: StateFlow<MobantUiState> = combine(
+        _currentMiniApp,
+        _workspaceFolders,
+        repository.activeTargetFolder,
+        _selectedFolderFilter,
+        _artifactFilter,
+        _searchQuery,
+        repository.artifacts,
+        _selectedArtifactId,
+        _selectedArtifactText,
+        _isEditingText,
+        _fileSourceMode,
+        repository.pinnedFolders,
+        _selectedSafTree,
+        _safBreadcrumb,
+        _safEntries,
+        _selectedSafEntry,
+        _selectedSafText,
+        _isSafLoading,
+        repository.recentHandoffs,
+        _lastCapturedArtifact,
+        _latestQrDetection,
+        repository.darkThemePreference,
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val miniApp = values[0] as MiniAppId
+        @Suppress("UNCHECKED_CAST")
+        val folders = values[1] as List<String>
+        val activeTarget = values[2] as String
+        val folderFilter = values[3] as String?
+        val filter = values[4] as ArtifactFilter
+        val query = values[5] as String
+        @Suppress("UNCHECKED_CAST")
+        val allArtifacts = values[6] as List<WorkspaceArtifactEntity>
+        val selectedId = values[7] as Long?
+        val selectedText = values[8] as String
+        val editing = values[9] as Boolean
+        val sourceMode = values[10] as FileSourceMode
+        @Suppress("UNCHECKED_CAST")
+        val pinned = values[11] as List<PinnedFolderEntity>
+        val safTree = values[12] as PinnedFolderEntity?
+        @Suppress("UNCHECKED_CAST")
+        val breadcrumb = values[13] as List<SafEntry>
+        @Suppress("UNCHECKED_CAST")
+        val safList = values[14] as List<SafEntry>
+        val safEntry = values[15] as SafEntry?
+        val safText = values[16] as String
+        val safLoading = values[17] as Boolean
+        @Suppress("UNCHECKED_CAST")
+        val handoffs = values[18] as List<HandoffEventEntity>
+        val lastCaptured = values[19] as WorkspaceArtifactEntity?
+        val latestQr = values[20] as QrDetectionState?
+        val darkPref = values[21] as Boolean?
+
+        val filtered = allArtifacts.filter { item ->
+            val matchesFolder = folderFilter == null || item.folderName == folderFilter
+            val matchesKind = when (filter) {
+                ArtifactFilter.ALL -> true
+                ArtifactFilter.PHOTOS -> item.kind == ArtifactKind.PHOTO.name
+                ArtifactFilter.VIDEOS -> item.kind == ArtifactKind.VIDEO.name
+                ArtifactFilter.QR -> item.kind == ArtifactKind.QR_ARTIFACT.name
+                ArtifactFilter.DOCS -> item.kind == ArtifactKind.DOCUMENT.name || item.kind == ArtifactKind.OTHER.name
+            }
+            val matchesQuery = query.isBlank() ||
+                item.name.contains(query, ignoreCase = true) ||
+                item.metadataSummary.contains(query, ignoreCase = true) ||
+                item.tags.contains(query, ignoreCase = true)
+            matchesFolder && matchesKind && matchesQuery
+        }
+
+        val selected = allArtifacts.firstOrNull { it.id == selectedId } ?: filtered.firstOrNull()
+
+        MobantUiState(
+            currentMiniApp = miniApp,
+            workspaceFolders = folders,
+            activeTargetFolder = activeTarget,
+            selectedWorkspaceFolderFilter = folderFilter,
+            artifactFilter = filter,
+            searchQuery = query,
+            artifacts = allArtifacts,
+            filteredArtifacts = filtered,
+            selectedArtifact = selected,
+            selectedArtifactText = selectedText,
+            isEditingText = editing,
+            fileSourceMode = sourceMode,
+            pinnedFolders = pinned,
+            selectedSafTree = safTree,
+            safBreadcrumb = breadcrumb,
+            safEntries = safList,
+            selectedSafEntry = safEntry,
+            selectedSafText = safText,
+            isSafLoading = safLoading,
+            recentHandoffs = handoffs,
+            lastCapturedArtifact = lastCaptured,
+            latestQrDetection = latestQr,
+            darkThemeOverride = darkPref,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = MobantUiState(),
+    )
+
+    init {
+        viewModelScope.launch {
+            val folders = repository.initializeWorkspaceIfNeeded()
+            _workspaceFolders.value = folders
+        }
+    }
+
+    fun navigateTo(miniAppId: MiniAppId) {
+        _currentMiniApp.value = miniAppId
+    }
+
+    fun toggleDarkTheme(dark: Boolean?) {
+        viewModelScope.launch {
+            repository.setDarkThemeOverride(dark)
+        }
+    }
+
+    fun setCameraTargetFolder(folderName: String) {
+        viewModelScope.launch {
+            repository.setActiveTargetFolder(folderName)
+            _workspaceFolders.value = repository.listWorkspaceFolders()
+        }
+    }
+
+    fun setWorkspaceFolderFilter(folderName: String?) {
+        _selectedFolderFilter.value = folderName
+        _fileSourceMode.value = FileSourceMode.WORKSPACE
+    }
+
+    fun setArtifactFilter(filter: ArtifactFilter) {
+        _artifactFilter.value = filter
+    }
+
+    fun setSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun selectWorkspaceArtifact(artifact: WorkspaceArtifactEntity) {
+        _selectedArtifactId.value = artifact.id
+        _isEditingText.value = false
+        _fileSourceMode.value = FileSourceMode.WORKSPACE
+        if (isTextReadable(artifact.mimeType, artifact.name)) {
+            viewModelScope.launch {
+                _selectedArtifactText.value = repository.readWorkspaceText(artifact.relativePath)
+            }
+        } else {
+            _selectedArtifactText.value = ""
+        }
+    }
+
+    fun setEditingText(editing: Boolean) {
+        _isEditingText.value = editing
+    }
+
+    fun saveEditedArtifactText(artifact: WorkspaceArtifactEntity, updatedContent: String) {
+        viewModelScope.launch {
+            val updated = repository.updateWorkspaceText(artifact, updatedContent)
+            _selectedArtifactText.value = updatedContent
+            _isEditingText.value = false
+            _messages.tryEmit(UiMessage.Snackbar("Saved changes to ${updated.name}"))
+        }
+    }
+
+    fun createFolder(name: String) {
+        if (name.isBlank()) return
+        viewModelScope.launch {
+            val created = repository.createWorkspaceFolder(name)
+            _workspaceFolders.value = repository.listWorkspaceFolders()
+            repository.setActiveTargetFolder(created)
+            _selectedFolderFilter.value = created
+            _fileSourceMode.value = FileSourceMode.WORKSPACE
+            _messages.tryEmit(UiMessage.Snackbar("Created folder /$created"))
+        }
+    }
+
+    fun createTextDocument(folderName: String, fileName: String, content: String) {
+        if (fileName.isBlank()) return
+        viewModelScope.launch {
+            val artifact = repository.createTextArtifact(folderName, fileName, content)
+            _workspaceFolders.value = repository.listWorkspaceFolders()
+            selectWorkspaceArtifact(artifact)
+            _messages.tryEmit(UiMessage.Snackbar("Created ${artifact.name}"))
+        }
+    }
+
+    fun importMediaUris(uris: List<Uri>, folderName: String) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            var lastImported: WorkspaceArtifactEntity? = null
+            var count = 0
+            for (uri in uris) {
+                val imported = repository.importFromUri(uri, folderName)
+                if (imported != null) {
+                    lastImported = imported
+                    count++
+                }
+            }
+            _workspaceFolders.value = repository.listWorkspaceFolders()
+            if (lastImported != null) {
+                selectWorkspaceArtifact(lastImported)
+                _messages.tryEmit(UiMessage.Snackbar("Imported $count item(s) into /$folderName"))
+            } else {
+                _messages.tryEmit(UiMessage.Snackbar("Could not import selected media"))
+            }
+        }
+    }
+
+    fun renameArtifact(artifact: WorkspaceArtifactEntity, newName: String) {
+        if (newName.isBlank()) return
+        viewModelScope.launch {
+            val renamed = repository.renameWorkspaceArtifact(artifact, newName)
+            if (renamed != null) {
+                selectWorkspaceArtifact(renamed)
+                _messages.tryEmit(UiMessage.Snackbar("Renamed to ${renamed.name}"))
+            } else {
+                _messages.tryEmit(UiMessage.Snackbar("Rename failed (name may already exist)"))
+            }
+        }
+    }
+
+    fun deleteArtifact(artifact: WorkspaceArtifactEntity) {
+        viewModelScope.launch {
+            val ok = repository.deleteWorkspaceArtifact(artifact)
+            if (ok) {
+                if (_selectedArtifactId.value == artifact.id) {
+                    _selectedArtifactId.value = null
+                    _selectedArtifactText.value = ""
+                    _isEditingText.value = false
+                }
+                _messages.tryEmit(UiMessage.Snackbar("Deleted ${artifact.name}"))
+            }
+        }
+    }
+
+    fun handoffCaptureIntoFolder(folderName: String) {
+        viewModelScope.launch {
+            repository.setActiveTargetFolder(folderName)
+            repository.recordHandoff(
+                fromMiniApp = "File Manager",
+                toMiniApp = "Camera",
+                actionLabel = "Capture into /$folderName",
+                artifactName = "/$folderName",
+            )
+            _currentMiniApp.value = MiniAppId.CAMERA
+        }
+    }
+
+    fun handoffOpenArtifactInFiles(artifact: WorkspaceArtifactEntity, fromMiniApp: String = "Camera") {
+        viewModelScope.launch {
+            _fileSourceMode.value = FileSourceMode.WORKSPACE
+            _selectedFolderFilter.value = artifact.folderName
+            _artifactFilter.value = ArtifactFilter.ALL
+            selectWorkspaceArtifact(artifact)
+            repository.recordHandoff(
+                fromMiniApp = fromMiniApp,
+                toMiniApp = "File Manager",
+                actionLabel = "Inspect artifact",
+                artifactName = artifact.name,
+            )
+            _currentMiniApp.value = MiniAppId.FILES
+        }
+    }
+
+    fun handoffOpenArtifactById(artifactId: Long, folderName: String) {
+        viewModelScope.launch {
+            val artifact = uiState.value.artifacts.firstOrNull { it.id == artifactId } ?: return@launch
+            handoffOpenArtifactInFiles(artifact, fromMiniApp = "Camera")
+        }
+    }
+
+    suspend fun allocatePhotoFile(): Pair<File, String> {
+        val folder = uiState.value.activeTargetFolder
+        return repository.createPhotoTargetFile(folder) to folder
+    }
+
+    suspend fun allocateVideoFile(): Pair<File, String> {
+        val folder = uiState.value.activeTargetFolder
+        return repository.createVideoTargetFile(folder) to folder
+    }
+
+    fun onPhotoSaved(file: File, folderName: String) {
+        viewModelScope.launch {
+            val artifact = repository.registerCapturedMedia(
+                file = file,
+                folderName = folderName,
+                kind = ArtifactKind.PHOTO,
+                mimeType = "image/jpeg",
+                summary = "CameraX photo capture in /$folderName",
+                tags = "camera,photo",
+            )
+            _lastCapturedArtifact.value = artifact
+            _messages.tryEmit(
+                UiMessage.Snackbar(
+                    text = "Photo saved: ${artifact.name}",
+                    actionLabel = "Open in Files",
+                    targetArtifactId = artifact.id,
+                    targetFolder = artifact.folderName,
+                ),
+            )
+        }
+    }
+
+    fun onVideoSaved(file: File, folderName: String, hasAudio: Boolean) {
+        viewModelScope.launch {
+            val artifact = repository.registerCapturedMedia(
+                file = file,
+                folderName = folderName,
+                kind = ArtifactKind.VIDEO,
+                mimeType = "video/mp4",
+                summary = if (hasAudio) "CameraX video with audio" else "CameraX silent video",
+                tags = "camera,video",
+            )
+            _lastCapturedArtifact.value = artifact
+            _messages.tryEmit(
+                UiMessage.Snackbar(
+                    text = "Video saved: ${artifact.name}",
+                    actionLabel = "Open in Files",
+                    targetArtifactId = artifact.id,
+                    targetFolder = artifact.folderName,
+                ),
+            )
+        }
+    }
+
+    fun onQrDecoded(rawValue: String) {
+        val now = System.currentTimeMillis()
+        val existing = _latestQrDetection.value
+        if (existing != null && existing.rawValue == rawValue && now - existing.detectedAtMs < 2_500L) {
+            return
+        }
+        val payloadType = classifyQrPayload(rawValue)
+        _latestQrDetection.value = QrDetectionState(
+            rawValue = rawValue,
+            payloadType = payloadType,
+            detectedAtMs = now,
+        )
+    }
+
+    fun clearQrDetection() {
+        _latestQrDetection.value = null
+    }
+
+    fun saveLatestQrToWorkspace(openAfterSave: Boolean = false) {
+        val detection = _latestQrDetection.value ?: return
+        viewModelScope.launch {
+            val targetFolder = WorkspaceStorageEngine.FOLDER_QR_SCANS
+            val artifact = repository.saveQrArtifact(
+                folderName = targetFolder,
+                rawPayload = detection.rawValue,
+                formatName = "QR_CODE",
+                payloadType = detection.payloadType,
+            )
+            _lastCapturedArtifact.value = artifact
+            if (openAfterSave) {
+                handoffOpenArtifactInFiles(artifact, fromMiniApp = "Camera QR")
+            } else {
+                _messages.tryEmit(
+                    UiMessage.Snackbar(
+                        text = "QR artifact saved to /$targetFolder",
+                        actionLabel = "Open in Files",
+                        targetArtifactId = artifact.id,
+                        targetFolder = artifact.folderName,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun pinSafFolder(treeUri: Uri) {
+        viewModelScope.launch {
+            val pinned = repository.pinSafFolder(treeUri)
+            if (pinned != null) {
+                openSafTree(pinned)
+                _messages.tryEmit(UiMessage.Snackbar("Mounted tablet folder: ${pinned.displayName}"))
+            } else {
+                _messages.tryEmit(UiMessage.Snackbar("Unable to persist folder access"))
+            }
+        }
+    }
+
+    fun unpinSafFolder(folder: PinnedFolderEntity) {
+        viewModelScope.launch {
+            repository.unpinSafFolder(folder.treeUri)
+            if (_selectedSafTree.value?.treeUri == folder.treeUri) {
+                _selectedSafTree.value = null
+                _safBreadcrumb.value = emptyList()
+                _safEntries.value = emptyList()
+                _selectedSafEntry.value = null
+                _fileSourceMode.value = FileSourceMode.WORKSPACE
+            }
+            _messages.tryEmit(UiMessage.Snackbar("Unmounted ${folder.displayName}"))
+        }
+    }
+
+    fun openSafTree(folder: PinnedFolderEntity) {
+        _fileSourceMode.value = FileSourceMode.SAF_TREE
+        _selectedSafTree.value = folder
+        _safBreadcrumb.value = emptyList()
+        _selectedSafEntry.value = null
+        _selectedSafText.value = ""
+        loadSafDirectory(folder.treeUri, null)
+    }
+
+    fun openSafSubfolder(entry: SafEntry) {
+        val tree = _selectedSafTree.value ?: return
+        _safBreadcrumb.update { it + entry }
+        _selectedSafEntry.value = null
+        _selectedSafText.value = ""
+        loadSafDirectory(tree.treeUri, entry.uriString)
+    }
+
+    fun navigateSafBreadcrumb(index: Int) {
+        val tree = _selectedSafTree.value ?: return
+        if (index < 0) {
+            _safBreadcrumb.value = emptyList()
+            loadSafDirectory(tree.treeUri, null)
+        } else {
+            val sliced = _safBreadcrumb.value.take(index + 1)
+            _safBreadcrumb.value = sliced
+            loadSafDirectory(tree.treeUri, sliced.lastOrNull()?.uriString)
+        }
+    }
+
+    fun selectSafEntry(entry: SafEntry) {
+        if (entry.isDirectory) {
+            openSafSubfolder(entry)
+            return
+        }
+        _selectedSafEntry.value = entry
+        if (isTextReadable(entry.mimeType, entry.name)) {
+            viewModelScope.launch {
+                _selectedSafText.value = repository.readSafText(entry.uriString)
+            }
+        } else {
+            _selectedSafText.value = ""
+        }
+    }
+
+    fun importSafEntryToWorkspace(entry: SafEntry) {
+        val folder = uiState.value.activeTargetFolder
+        viewModelScope.launch {
+            val imported = repository.importFromUri(Uri.parse(entry.uriString), folder)
+            if (imported != null) {
+                _messages.tryEmit(
+                    UiMessage.Snackbar(
+                        text = "Copied ${imported.name} to Workspace /$folder",
+                        actionLabel = "View",
+                        targetArtifactId = imported.id,
+                        targetFolder = imported.folderName,
+                    ),
+                )
+            } else {
+                _messages.tryEmit(UiMessage.Snackbar("Failed to copy ${entry.name}"))
+            }
+        }
+    }
+
+    fun exportArtifactToSafTree(artifact: WorkspaceArtifactEntity, folder: PinnedFolderEntity) {
+        viewModelScope.launch {
+            val copied = repository.copyArtifactToSafFolder(artifact, folder.treeUri)
+            if (copied != null) {
+                _messages.tryEmit(UiMessage.Snackbar("Exported ${artifact.name} to ${folder.displayName}"))
+            } else {
+                _messages.tryEmit(UiMessage.Snackbar("Target folder is read-only or unavailable"))
+            }
+        }
+    }
+
+    fun exportArtifactToUri(artifact: WorkspaceArtifactEntity, destinationUri: Uri) {
+        viewModelScope.launch {
+            val ok = repository.storageEngine.exportToUri(artifact.relativePath, destinationUri)
+            _messages.tryEmit(
+                UiMessage.Snackbar(
+                    if (ok) "Exported ${artifact.name} to tablet storage" else "Export failed",
+                ),
+            )
+        }
+    }
+
+    private fun loadSafDirectory(treeUri: String, subDirUri: String?) {
+        viewModelScope.launch {
+            _isSafLoading.value = true
+            _safEntries.value = repository.listSafEntries(treeUri, subDirUri)
+            _isSafLoading.value = false
+        }
+    }
+
+    private fun classifyQrPayload(raw: String): String {
+        val trimmed = raw.trim()
+        return when {
+            trimmed.startsWith("http://", ignoreCase = true) ||
+                trimmed.startsWith("https://", ignoreCase = true) -> "url"
+            trimmed.startsWith("{") || trimmed.startsWith("[") -> "json"
+            trimmed.startsWith("WIFI:", ignoreCase = true) -> "wifi"
+            trimmed.startsWith("BEGIN:VCARD", ignoreCase = true) -> "vcard"
+            else -> "text"
+        }
+    }
+
+    companion object {
+        fun isTextReadable(mimeType: String, name: String): Boolean {
+            val lower = name.lowercase()
+            return mimeType.startsWith("text/") ||
+                mimeType == "application/json" ||
+                lower.endsWith(".json") ||
+                lower.endsWith(".md") ||
+                lower.endsWith(".txt") ||
+                lower.endsWith(".kt") ||
+                lower.endsWith(".xml") ||
+                lower.endsWith(".yaml") ||
+                lower.endsWith(".yml") ||
+                lower.endsWith(".csv")
+        }
+    }
+}

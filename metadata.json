@@ -1,0 +1,6 @@
+{
+  "name": "MOBANT",
+  "description": "Mobile Assistant for Agent Native Teams — adaptive Android 17+ tablet workspace embedding interacting CameraX/QR and Scoped/SAF File Manager mini-apps.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,522 @@
+package com.example.ui.files
+
+import android.content.Intent
+import android.net.Uri
+import android.text.format.Formatter
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.core.miniapp.ArtifactKind
+import com.example.data.local.PinnedFolderEntity
+import com.example.data.local.WorkspaceArtifactEntity
+import com.example.data.storage.SafEntry
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.viewmodel.MobantViewModel
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun WorkspaceArtifactInspector(
+    artifact: WorkspaceArtifactEntity,
+    textContent: String,
+    isEditing: Boolean,
+    pinnedFolders: List<PinnedFolderEntity>,
+    resolveFile: (String) -> File,
+    getShareUri: (String) -> Uri,
+    showBackButton: Boolean,
+    onBack: () -> Unit,
+    onToggleEdit: (Boolean) -> Unit,
+    onSaveText: (String) -> Unit,
+    onRename: (String) -> Unit,
+    onDelete: () -> Unit,
+    onExportToUri: (Uri) -> Unit,
+    onCopyToSaf: (PinnedFolderEntity) -> Unit,
+    onCaptureIntoFolder: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    var editorText by remember(artifact.id, textContent) { mutableStateOf(textContent) }
+    LaunchedEffect(textContent, artifact.id) {
+        editorText = textContent
+    }
+
+    var showRenameDialog by remember { mutableStateOf(false) }
+    var showDeleteDialog by remember { mutableStateOf(false) }
+    var showSafExportMenu by remember { mutableStateOf(false) }
+
+    val exportDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(artifact.mimeType),
+    ) { destUri ->
+        if (destUri != null) {
+            onExportToUri(destUri)
+        }
+    }
+
+    Card(
+        modifier = modifier.fillMaxSize(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (showBackButton) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("inspector_back_button"),
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to list")
+                    }
+                }
+                Icon(
+                    imageVector = when (artifact.kind) {
+                        ArtifactKind.PHOTO.name -> Icons.Filled.Image
+                        ArtifactKind.VIDEO.name -> Icons.Filled.PlayCircle
+                        ArtifactKind.QR_ARTIFACT.name -> Icons.Filled.QrCode2
+                        else -> Icons.Filled.Description
+                    },
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(28.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = artifact.name,
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "/${artifact.folderName} • ${artifact.mimeType} • ${Formatter.formatShortFileSize(context, artifact.sizeBytes)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AssistChip(
+                    onClick = onCaptureIntoFolder,
+                    leadingIcon = { Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("Capture into /${artifact.folderName}") },
+                    modifier = Modifier.testTag("inspector_capture_here_button"),
+                )
+                AssistChip(
+                    onClick = {
+                        val uri = getShareUri(artifact.relativePath)
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = artifact.mimeType
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(Intent.createChooser(shareIntent, "Share ${artifact.name}"))
+                    },
+                    leadingIcon = { Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("Share") },
+                    modifier = Modifier.testTag("inspector_share_button"),
+                )
+                AssistChip(
+                    onClick = { exportDocumentLauncher.launch(artifact.name) },
+                    leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("Save to Tablet") },
+                    modifier = Modifier.testTag("inspector_export_button"),
+                )
+                if (pinnedFolders.isNotEmpty()) {
+                    Box {
+                        AssistChip(
+                            onClick = { showSafExportMenu = true },
+                            leadingIcon = { Icon(Icons.Filled.DriveFileMove, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("Copy to Mounted Folder") },
+                        )
+                        DropdownMenu(
+                            expanded = showSafExportMenu,
+                            onDismissRequest = { showSafExportMenu = false },
+                        ) {
+                            pinnedFolders.forEach { folder ->
+                                DropdownMenuItem(
+                                    text = { Text(folder.displayName) },
+                                    leadingIcon = { Icon(Icons.Filled.FolderOpen, contentDescription = null) },
+                                    onClick = {
+                                        showSafExportMenu = false
+                                        onCopyToSaf(folder)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+                AssistChip(
+                    onClick = { showRenameDialog = true },
+                    leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("Rename") },
+                )
+                AssistChip(
+                    onClick = { showDeleteDialog = true },
+                    leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("Delete") },
+                    modifier = Modifier.testTag("inspector_delete_button"),
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Media / Text Content Preview
+            when {
+                artifact.kind == ArtifactKind.PHOTO.name || artifact.mimeType.startsWith("image/") -> {
+                    val file = resolveFile(artifact.relativePath)
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 220.dp, max = 380.dp),
+                    ) {
+                        AsyncImage(
+                            model = file,
+                            contentDescription = "Preview of ${artifact.name}",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(16.dp)),
+                        )
+                    }
+                }
+
+                artifact.kind == ArtifactKind.VIDEO.name || artifact.mimeType.startsWith("video/") -> {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.PlayCircle,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(56.dp),
+                            )
+                            Text("Video clip ready for playback", style = MaterialTheme.typography.titleMedium)
+                            Button(
+                                onClick = {
+                                    val uri = getShareUri(artifact.relativePath)
+                                    val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                                        setDataAndType(uri, artifact.mimeType)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    runCatching { context.startActivity(viewIntent) }
+                                },
+                            ) {
+                                Text("Open in Video Player")
+                            }
+                        }
+                    }
+                }
+
+                MobantViewModel.isTextReadable(artifact.mimeType, artifact.name) -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Content Inspector", style = MaterialTheme.typography.titleMedium)
+                        if (isEditing) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = {
+                                    editorText = textContent
+                                    onToggleEdit(false)
+                                }) {
+                                    Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Cancel")
+                                }
+                                Button(
+                                    onClick = { onSaveText(editorText) },
+                                    modifier = Modifier.testTag("inspector_save_text_button"),
+                                ) {
+                                    Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Save")
+                                }
+                            }
+                        } else {
+                            FilledTonalButton(
+                                onClick = { onToggleEdit(true) },
+                                modifier = Modifier.testTag("inspector_edit_text_button"),
+                            ) {
+                                Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Edit Inline")
+                            }
+                        }
+                    }
+
+                    if (isEditing) {
+                        OutlinedTextField(
+                            value = editorText,
+                            onValueChange = { editorText = it },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 220.dp, max = 420.dp)
+                                .testTag("inspector_text_editor"),
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                        )
+                    } else {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = textContent.ifBlank { "(Empty file)" },
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                modifier = Modifier.padding(16.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Metadata card
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text("Agent & Workspace Metadata", style = MaterialTheme.typography.labelLarge)
+                    Text("Source Mini-App: ${artifact.sourceMiniApp}", style = MaterialTheme.typography.bodySmall)
+                    Text("Path: mobant_workspace/${artifact.relativePath}", style = MaterialTheme.typography.labelSmall)
+                    Text(
+                        "Updated: ${formatTimestamp(artifact.updatedAtEpochMs)}",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    if (artifact.metadataSummary.isNotBlank()) {
+                        Text("Summary: ${artifact.metadataSummary}", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+    }
+
+    if (showRenameDialog) {
+        var newName by remember(artifact.name) { mutableStateOf(artifact.name) }
+        AlertDialog(
+            onDismissRequest = { showRenameDialog = false },
+            title = { Text("Rename Artifact") },
+            text = {
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    singleLine = true,
+                    label = { Text("New file name") },
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showRenameDialog = false
+                    onRename(newName)
+                }) {
+                    Text("Rename")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameDialog = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (showDeleteDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteDialog = false },
+            title = { Text("Delete ${artifact.name}?") },
+            text = { Text("This removes the file permanently from your local MOBANT workspace.") },
+            confirmButton = {
+                Button(onClick = {
+                    showDeleteDialog = false
+                    onDelete()
+                }) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteDialog = false }) { Text("Cancel") }
+            },
+        )
+    }
+}
+
+@Composable
+fun SafEntryInspector(
+    entry: SafEntry,
+    textContent: String,
+    activeTargetFolder: String,
+    showBackButton: Boolean,
+    onBack: () -> Unit,
+    onImportToWorkspace: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    Card(
+        modifier = modifier.fillMaxSize(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (showBackButton) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to list")
+                    }
+                }
+                Icon(Icons.Filled.FolderOpen, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(entry.name, style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "${entry.mimeType} • ${Formatter.formatShortFileSize(context, entry.sizeBytes)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            Button(
+                onClick = onImportToWorkspace,
+                modifier = Modifier.testTag("saf_import_to_workspace_button"),
+            ) {
+                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Import Copy to Workspace /$activeTargetFolder")
+            }
+
+            if (entry.mimeType.startsWith("image/")) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 200.dp, max = 360.dp),
+                ) {
+                    AsyncImage(
+                        model = Uri.parse(entry.uriString),
+                        contentDescription = "Preview of ${entry.name}",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            } else if (MobantViewModel.isTextReadable(entry.mimeType, entry.name)) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = textContent.ifBlank { "(Empty or unreadable text)" },
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun formatTimestamp(epochMs: Long): String {
+    val formatter = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+    return formatter.format(Date(epochMs))
+}

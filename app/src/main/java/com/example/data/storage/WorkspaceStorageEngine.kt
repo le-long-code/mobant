@@ -1,0 +1,201 @@
+package com.example.data.storage
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.core.content.FileProvider
+import java.io.File
+import java.io.IOException
+
+data class CopiedFileResult(
+    val file: File,
+    val relativePath: String,
+    val displayName: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+)
+
+class WorkspaceStorageEngine(private val context: Context) {
+
+    val rootDir: File
+        get() = File(context.filesDir, ROOT_FOLDER_NAME).apply { if (!exists()) mkdirs() }
+
+    fun ensureDefaultFolders(): List<String> {
+        DEFAULT_FOLDERS.forEach { folder ->
+            File(rootDir, folder).apply { if (!exists()) mkdirs() }
+        }
+        return listFolders()
+    }
+
+    fun sanitizeFolderName(raw: String): String {
+        val cleaned = raw.trim()
+            .replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+            .trim('_')
+        return cleaned.ifEmpty { FOLDER_CAPTURES }
+    }
+
+    fun sanitizeFileName(raw: String): String {
+        val cleaned = raw.trim()
+            .replace(Regex("[/\\\\:*?\"<>|]"), "_")
+        return cleaned.ifEmpty { "artifact_${System.currentTimeMillis()}.txt" }
+    }
+
+    fun createFolder(rawName: String): String {
+        val safeName = sanitizeFolderName(rawName)
+        val dir = File(rootDir, safeName)
+        if (!dir.exists()) dir.mkdirs()
+        return safeName
+    }
+
+    fun listFolders(): List<String> {
+        val dirs = rootDir.listFiles()?.filter { it.isDirectory }?.map { it.name } ?: emptyList()
+        return (DEFAULT_FOLDERS + dirs).distinct().sorted()
+    }
+
+    fun resolveFile(relativePath: String): File {
+        val candidate = File(rootDir, relativePath).canonicalFile
+        val rootCanonical = rootDir.canonicalFile
+        require(candidate.path.startsWith(rootCanonical.path)) {
+            "Invalid workspace path traversal attempt: $relativePath"
+        }
+        return candidate
+    }
+
+    fun createTargetFile(folderName: String, fileName: String): File {
+        val safeFolder = createFolder(folderName)
+        val safeName = sanitizeFileName(fileName)
+        val folderDir = File(rootDir, safeFolder)
+        var target = File(folderDir, safeName)
+        if (target.exists()) {
+            val base = safeName.substringBeforeLast('.', safeName)
+            val ext = safeName.substringAfterLast('.', "")
+            val suffix = System.currentTimeMillis().toString().takeLast(4)
+            val unique = if (ext.isNotEmpty() && base != safeName) "${base}_$suffix.$ext" else "${safeName}_$suffix"
+            target = File(folderDir, unique)
+        }
+        return target
+    }
+
+    fun relativePathFor(file: File): String {
+        return file.canonicalFile.relativeTo(rootDir.canonicalFile).path.replace(File.separatorChar, '/')
+    }
+
+    fun writeTextFile(folderName: String, fileName: String, content: String): File {
+        val target = createTargetFile(folderName, fileName)
+        target.writeText(content, Charsets.UTF_8)
+        return target
+    }
+
+    fun overwriteTextFile(relativePath: String, content: String): File {
+        val file = resolveFile(relativePath)
+        file.parentFile?.mkdirs()
+        file.writeText(content, Charsets.UTF_8)
+        return file
+    }
+
+    fun readTextFile(relativePath: String, maxBytes: Int = 256_000): String {
+        val file = resolveFile(relativePath)
+        if (!file.exists()) return ""
+        val bytes = file.inputStream().use { input ->
+            val buffer = ByteArray(minOf(file.length().toInt().coerceAtLeast(1), maxBytes))
+            val read = input.read(buffer)
+            if (read <= 0) ByteArray(0) else buffer.copyOf(read)
+        }
+        return bytes.toString(Charsets.UTF_8)
+    }
+
+    fun copyFromUri(sourceUri: Uri, folderName: String, desiredName: String? = null): CopiedFileResult? {
+        val resolver = context.contentResolver
+        val detectedMime = resolver.getType(sourceUri) ?: "application/octet-stream"
+        val queriedName = desiredName ?: queryDisplayName(sourceUri) ?: inferDefaultName(detectedMime)
+        val target = createTargetFile(folderName, queriedName)
+
+        return try {
+            resolver.openInputStream(sourceUri)?.use { input ->
+                target.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            } ?: return null
+
+            CopiedFileResult(
+                file = target,
+                relativePath = relativePathFor(target),
+                displayName = target.name,
+                mimeType = detectedMime,
+                sizeBytes = target.length(),
+            )
+        } catch (_: IOException) {
+            target.delete()
+            null
+        }
+    }
+
+    fun renameFile(relativePath: String, newNameRaw: String): File? {
+        val source = resolveFile(relativePath)
+        if (!source.exists()) return null
+        val safeName = sanitizeFileName(newNameRaw)
+        val parent = source.parentFile ?: rootDir
+        val dest = File(parent, safeName)
+        if (dest.exists()) return null
+        return if (source.renameTo(dest)) dest else null
+    }
+
+    fun deleteFile(relativePath: String): Boolean {
+        val target = resolveFile(relativePath)
+        return !target.exists() || target.delete()
+    }
+
+    fun getShareUri(relativePath: String): Uri {
+        val file = resolveFile(relativePath)
+        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    }
+
+    fun exportToUri(relativePath: String, destinationUri: Uri): Boolean {
+        val file = resolveFile(relativePath)
+        if (!file.exists()) return false
+        return try {
+            context.contentResolver.openOutputStream(destinationUri)?.use { output ->
+                file.inputStream().use { input ->
+                    input.copyTo(output)
+                }
+            } != null
+        } catch (_: IOException) {
+            false
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        return context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) cursor.getString(idx) else null
+            } else null
+        }
+    }
+
+    private fun inferDefaultName(mimeType: String): String {
+        val ts = System.currentTimeMillis()
+        return when {
+            mimeType.startsWith("image/") -> "import_$ts.jpg"
+            mimeType.startsWith("video/") -> "import_$ts.mp4"
+            mimeType == "application/json" -> "artifact_$ts.json"
+            mimeType.startsWith("text/") -> "note_$ts.txt"
+            else -> "file_$ts.bin"
+        }
+    }
+
+    companion object {
+        const val ROOT_FOLDER_NAME = "mobant_workspace"
+        const val FOLDER_CAPTURES = "captures"
+        const val FOLDER_QR_SCANS = "qr_scans"
+        const val FOLDER_NOTES = "notes"
+        const val FOLDER_IMPORTS = "imports"
+
+        val DEFAULT_FOLDERS = listOf(
+            FOLDER_CAPTURES,
+            FOLDER_QR_SCANS,
+            FOLDER_NOTES,
+            FOLDER_IMPORTS,
+        )
+    }
+}

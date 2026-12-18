@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <files-path
+        name="mobant_workspace"
+        path="mobant_workspace/" />
+    <cache-path
+        name="mobant_cache"
+        path="." />
+</paths>

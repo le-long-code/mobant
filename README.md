@@ -1,11 +1,15 @@
-<div align="center">
+# MOBANT — Mobile Assistant for Agent Native Teams
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+**MOBANT** is an Android 17+ (API 37) adaptive tablet-first application built with Jetpack Compose and Material 3 that embeds modular, interacting mini-applications inside a single Command Deck.
 
-  <h1>Built with AI Studio</h2>
+## Included Mini-Applications
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+1. **Hub & Guide** — Workspace metrics, mini-app launcher, live cross-app handoff log, theme toggle, and built-in offline documentation.
+2. **Camera & QR** — CameraX Photo Capture, Video Capture (with opt-in microphone audio), and offline ZXing Live QR Scanner writing directly into MOBANT Workspace folders.
+3. **File Manager** — Adaptive List-Detail split-pane browser for the internal **MOBANT Workspace**, zero-permission **Android Photo Picker** media imports, persistent **Storage Access Framework (SAF)** tablet folder mounting, inline text/JSON/Markdown editing, and `FileProvider` sharing/exporting.
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## Documentation Suite
 
-</div>
+- **[User Guide & Tablet APK Install](docs/USER_GUIDE.md)** — How to download the APK from Google AI Studio, sideload it on your Android tablet, and use Camera + File Manager workflows.
+- **[Developer Guide](docs/DEVELOPER_GUIDE.md)** — Architecture, Android 17+ adaptive rules, CameraX/SAF/Room implementation, and how to register new mini-apps.
+- **[AI Agent Specification](docs/AGENTS.md)** — Contract, invariants, schemas, and Google AI Studio best practices for AI agents extending MOBANT.
