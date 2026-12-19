@@ -152,8 +152,11 @@ All actions run natively on **Node.js 24** (no Node.js 20 deprecation warnings):
 ### Local Build & Test Commands
 
 ```bash
-# Compile debug APK (uses local Gradle wrapper)
+# Compile universal debug APK (default, keeps x86_64 for emulators)
 ./gradlew :app:assembleDebug
+
+# Compile download-optimized GitHub Release APK (~34 MB, arm64-v8a + compressed native libs)
+./gradlew :app:assembleDebug -PmobantAbiFilters=arm64-v8a -PmobantCompressNativeLibs=true
 
 # Run local JVM & Robolectric unit tests (including Phase 1 & 2 Smart Capture suite)
 ./gradlew :app:testDebugUnitTest
@@ -169,3 +172,40 @@ All actions run natively on **Node.js 24** (no Node.js 20 deprecation warnings):
 ```
 
 > **Robolectric Graphics Note:** Tests touching `Canvas.drawRoundRect`, crop/scale, or pixel sampling (like `MobantSmartCapturePhase12Test`) annotate with `@GraphicsMode(GraphicsMode.Mode.NATIVE)` so bitmap assertions reflect real Android rendering behavior.
+
+---
+
+## 8. APK Size & GitHub Release Download Strategies
+
+Bundling offline **ML Kit Text Recognition (`16.0.1`)** raised the universal debug APK from ~28 MB to **~69 MB** (`68.41 MB` compressed / `120.67 MB` uncompressed) because `libmlkit_google_ocr_pipeline.so` is packaged **uncompressed across all 4 CPU ABIs** (`x86_64` 11.16 MB, `x86` 11.08 MB, `arm64-v8a` 10.60 MB, `armeabi-v7a` 6.51 MB) plus `assets/mlkit-google-ocr-models` (1.22 MB).
+
+### Measured APK Composition (Before vs. Active Rapid-Dev CI Build)
+
+| Component | Universal Debug APK (AI Studio) | Active CI `mobant.apk` (`arm64-v8a` + Compressed) |
+| :--- | :---: | :---: |
+| `dex` (unminified debug bytecode, 14 dex files) | **24.65 MB** | **24.65 MB** |
+| `lib/` (native `.so` libs, ML Kit OCR) | **39.35 MB** (4 ABIs, stored) | **4.50 MB** (`arm64-v8a`, deflated) |
+| `res/drawable` (`mobant_icon_clean.png` + 2 JPG banners) | **1.94 MB** | **1.94 MB** |
+| `assets/mlkit-google-ocr-models` | **1.22 MB** | **1.22 MB** |
+| `resources.arsc` + misc | **1.25 MB** | **1.25 MB** |
+| **Total APK Download Size** | **~69 MB** (`68.41 MB`) | **~34 MB** (`33.56 MB`, **-51%**) |
+
+### Active Rapid-Development Strategy (Implemented in CI)
+
+Two **opt-in Gradle properties** in `app/build.gradle.kts` keep AI Studio emulator builds universal while minimizing GitHub Release downloads during rapid iteration:
+- **`-PmobantAbiFilters=arm64-v8a`**: Strips `x86`, `x86_64`, and `armeabi-v7a` from the CI tablet APK. *(Pass `arm64-v8a,armeabi-v7a` if older 32-bit tablets are needed; adds ~3.3 MB compressed.)*
+- **`-PmobantCompressNativeLibs=true`**: Enables `packaging.jniLibs.useLegacyPackaging = true`, deflating `libmlkit_google_ocr_pipeline.so` from `10.55 MB` down to `4.19 MB` (trade-off: Android extracts `.so` files during install, slightly increasing installed storage).
+- **Zero R8 Risk & Fast Builds:** Leaves `debug` unminified and preserves `debugConfig` signing for seamless in-place tablet updates and fast CI turnaround.
+
+### Further Optimization Roadmap (For Smaller Production Releases)
+
+| Strategy | Estimated APK Size | Trade-Offs |
+| :--- | :---: | :--- |
+| **Current rapid-dev CI (`arm64-v8a` + compressed libs)** | **~34 MB** | 100% offline ML Kit, fast builds, zero R8 risk *(active)* |
+| + **Convert large drawables to WebP** (`mobant_icon_clean.png`, banner JPGs) | **~32 MB** | ~1.5 MB saved with negligible visual difference |
+| + **R8 Shrinking (`isMinifyEnabled = true` + `isShrinkResources = true`)** | **~13–16 MB** | Strips unused `material-icons-extended` & archive libs; requires Room/Moshi/ML Kit ProGuard keep rules and slower release builds |
+| **Unbundled Play Services ML Kit (`play-services-mlkit-text-recognition`)** + R8 + WebP | **~6–10 MB** | Requires Google Play Services & one-time model download on first OCR run |
+| **Android App Bundle (`.aab`)** (Google Play distribution) | **Per-device ABI** | Automatic per-ABI & density delivery; not directly sideloadable from GitHub Releases |
+
+> **Rule of Thumb:** During rapid development, keep the active **`arm64-v8a` + compressed native libs** CI flags (`~34 MB`, 100% offline). When ready for stable public releases, layer **WebP drawables** and **R8 shrinking** (with verified keep rules) to reach **`~13–16 MB`**—or switch to **unbundled Play Services ML Kit** only if devices always have Google Play Services and initial connectivity.
+

@@ -96,7 +96,7 @@ private fun TabletApkInstallGuideSection(onCopy: (String) -> Unit) {
     DocSectionCard(
         title = "1. Get & Update MOBANT on Your Tablet",
         bullets = listOf(
-            "Push to GitHub (Recommended): .github/workflows/build-apk.yml runs Node.js 24 actions and Gradle 9.9.4 to compile mobant.apk, sign it consistently with debug.keystore.base64, bump version (1.0.<run>), and publish directly to GitHub Releases.",
+            "Push to GitHub (Recommended): .github/workflows/build-apk.yml runs Node.js 24 actions and Gradle 9.9.4 to compile a download-optimized arm64-v8a mobant.apk (~34 MB, down from ~69 MB), sign it consistently with debug.keystore.base64, bump version (1.0.<run>), and publish directly to GitHub Releases.",
             "In-App Updates Mini-App: Automatically checks your GitHub repo releases, compares installed version code/SemVer, shows release notes, and launches 1-tap APK upgrades.",
             "Direct Browser / Obtainium: Bookmark /releases/latest/download/mobant.apk or add the repo URL in Obtainium for automatic updates.",
             "Missing Toolbar Menu on Tablet? Enable 'Desktop site' in your tablet browser to reveal Download ZIP and Install on Device (WebUSB).",
@@ -194,6 +194,16 @@ private fun DeveloperGuideSection() {
             "Full documentation: See docs/DEVELOPER_GUIDE.md in the repository.",
         ),
     )
+
+    DocSectionCard(
+        title = "APK Size & GitHub Release Strategies",
+        bullets = listOf(
+            "Why Universal Debug Grew (~69 MB): Bundled ML Kit OCR (16.0.1) adds uncompressed libmlkit_google_ocr_pipeline.so across 4 ABIs (~39.4 MB) plus models (~1.2 MB); unminified debug DEX is ~24.7 MB.",
+            "Active Rapid-Dev CI Build (~34 MB, -51%): CI passes -PmobantAbiFilters=arm64-v8a and -PmobantCompressNativeLibs=true (useLegacyPackaging) while keeping AI Studio local emulator builds universal and fast.",
+            "Further Reduction Options: Convert large drawables to WebP (~1.5 MB saved), enable R8 + resource shrinking on release builds (~13–16 MB total offline), or switch to unbundled Play Services ML Kit (~6–10 MB total, requires Play Services).",
+            "Older 32-bit Tablets & Play Store: Pass arm64-v8a,armeabi-v7a in CI if needed (+~3.3 MB), or publish an .aab bundle on Google Play for per-device ABI delivery.",
+        ),
+    )
 }
 
 @Composable
@@ -205,7 +215,7 @@ private fun AgentContractSection() {
             "Plugin & Handoff Protocol: Register new mini-apps via MiniAppModule; route cross-app jumps through MobantViewModel and log HandoffEventEntity.",
             "Storage, FGS & Migration Invariants: Never request MANAGE_EXTERNAL_STORAGE or READ_MEDIA_*; keep startForeground() before getMediaProjection(); Room is at v5 with explicit migrations only.",
             "Offline ML Kit & Redaction: Use bundled text-recognition:16.0.1 locally; keep PII regex helpers pure Kotlin; Redact writes a new timestamped PNG so Coil reloads automatically.",
-            "CI Currency: Keep GitHub Actions on Node.js 24 tags and keep local gradle-wrapper.properties at 9.3.1 inside AI Studio.",
+            "CI & APK Size Guardrails: Keep GitHub Actions on Node.js 24 tags, local gradle-wrapper.properties at 9.3.1, and preserve opt-in -PmobantAbiFilters / -PmobantCompressNativeLibs flags (CI ~34 MB arm64-v8a; local universal).",
             "Optional Cloud AI Extension: When requested, use Firebase AI Logic (Firebase.ai) + App Check with gemini-4-hydrogen (ThinkingLevel.LOW) and gemini-3.5-flash-lite fallback after local triage & redaction.",
         ),
     )

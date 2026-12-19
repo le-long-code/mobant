@@ -10,7 +10,7 @@ Google AI Studio previews Android apps in a cloud emulator and does not always s
 
 1. **Method A — Push to GitHub + Direct APK Release (Recommended for Tablets)**
    - Push this project to GitHub using the **GitHub** workspace action in Google AI Studio.
-   - `.github/workflows/build-apk.yml` automatically builds `mobant.apk` with **Gradle 9.9.4** and Node.js 24-native GitHub Actions, signs it consistently using `debug.keystore.base64`, increments the version (`1.0.<run>`), embeds `DEFAULT_GITHUB_REPO`, and publishes directly to **GitHub Releases**.
+   - `.github/workflows/build-apk.yml` automatically builds a download-optimized **`arm64-v8a` `mobant.apk` (~34 MB, compressed native libs + offline ML Kit OCR included)** with **Gradle 9.9.4** and Node.js 24-native GitHub Actions, signs it consistently using `debug.keystore.base64`, increments the version (`1.0.<run>`), embeds `DEFAULT_GITHUB_REPO`, and publishes directly to **GitHub Releases**. *(For older 32-bit `armeabi-v7a` tablets, see the ABI note in `docs/DEVELOPER_GUIDE.md`.)*
    - **In-App Updates:** Open the **Updates** mini-app inside MOBANT to automatically detect new releases, read release notes, and launch 1-tap upgrades.
    - **Browser 1-Tap Bookmark:** Bookmark `https://github.com/<your-user>/<your-repo>/releases/latest/download/mobant.apk` on your tablet to fetch the newest build directly.
    - **Obtainium Auto-Updater:** Install [Obtainium](https://obtainium.im/) and add your GitHub repository URL for automatic release checks.

@@ -33,7 +33,7 @@ This document is the authoritative contract for AI coding agents (including Goog
    - Keep `detectSensitiveRegions` / `classifySensitiveText` pure Kotlin so JVM tests pass without ML Kit native binaries; wrap `TextRecognition.getClient(...)` calls safely so failures degrade cleanly.
    - `TutorialRepository.replaceStepWithRedactedBitmap(...)` writes a **new timestamped PNG** (`redacted_<stepId>_<ts>.png`) so Coil refreshes step thumbnails automatically without needing a cache-bust token.
 8. **GitHub Actions Currency:** Keep all workflow actions in `.github/workflows/build-apk.yml` on **Node.js 24-native** major tags (`actions/checkout@v7`, `actions/setup-java@v6`, `actions/cache@v6`, `gradle/actions/setup-gradle@v6`, `actions/upload-artifact@v7`).
-9. **Keep Files Modular & APK Lean:** Keep new Kotlin source files focused (~under 500 lines), preserve `signingConfigs` in `app/build.gradle.kts`, and keep unused dependencies commented out (`firebase-ai`, `firebase-bom`, `firebase-appcheck-*` remain commented until explicitly requested).
+9. **Keep Files Modular & APK Download Lean:** Keep new Kotlin source files focused (~under 500 lines), preserve `signingConfigs` in `app/build.gradle.kts`, and keep unused dependencies commented out (`firebase-ai`, `firebase-bom`, `firebase-appcheck-*` remain commented until explicitly requested). Preserve the opt-in `-PmobantAbiFilters` and `-PmobantCompressNativeLibs` Gradle properties used by `.github/workflows/build-apk.yml` so GitHub Release downloads stay minimized (`~34 MB` `arm64-v8a` with compressed native libs) while AI Studio emulator builds remain universal (`x86_64`). See `docs/DEVELOPER_GUIDE.md` Section 8 before adding large native SDKs or toggling R8 / unbundled ML Kit.
 
 ---
 

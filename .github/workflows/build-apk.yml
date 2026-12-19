@@ -79,21 +79,25 @@ jobs:
         with:
           gradle-version: "9.9.4"
 
-      - name: Build Debug APK
-        run: gradle :app:assembleDebug --no-daemon
+      - name: Build Debug APK (download-optimized for arm64-v8a tablets)
+        run: |
+          gradle :app:assembleDebug --no-daemon \
+            -PmobantAbiFilters=arm64-v8a \
+            -PmobantCompressNativeLibs=true
 
       - name: Publish Direct APK to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/mobant.apk
+          APK_SIZE=$(du -h app/build/outputs/apk/debug/mobant.apk | cut -f1)
           if [[ "${{ github.ref }}" == refs/tags/* ]]; then
             TAG="${{ github.ref_name }}"
           else
             TAG="build-${{ github.run_number }}"
           fi
           TITLE="MOBANT v1.0.${{ github.run_number }}"
-          NOTES="Direct APK build from commit \`${{ github.sha }}\` (signed consistently for in-place tablet updates)."
+          NOTES="Direct \`arm64-v8a\` APK build (${APK_SIZE}) from commit \`${{ github.sha }}\` (compressed native libs, offline ML Kit OCR included, signed consistently for in-place tablet updates)."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" app/build/outputs/apk/debug/mobant.apk --clobber
           else

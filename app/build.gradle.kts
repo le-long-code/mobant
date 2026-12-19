@@ -24,6 +24,16 @@ android {
     buildConfigField("String", "DEFAULT_GITHUB_REPO", "\"$ciRepo\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    val abiFilterProp = providers.gradleProperty("mobantAbiFilters").orNull
+      ?.split(",")
+      ?.map { it.trim() }
+      ?.filter { it.isNotEmpty() }
+    if (!abiFilterProp.isNullOrEmpty()) {
+      ndk {
+        abiFilters.addAll(abiFilterProp)
+      }
+    }
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -71,6 +81,17 @@ android {
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
+  }
+  val compressNativeLibs = providers.gradleProperty("mobantCompressNativeLibs")
+    .map { it.equals("true", ignoreCase = true) }
+    .orElse(false)
+    .get()
+  if (compressNativeLibs) {
+    packaging {
+      jniLibs {
+        useLegacyPackaging = true
+      }
+    }
   }
 }
 

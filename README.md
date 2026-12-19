@@ -23,12 +23,12 @@
 ## CI/CD & Build Toolchain
 
 - **Android Toolchain:** AGP `9.1.1`, Kotlin `2.4.21`, KSP `2.3.14`, Compose BOM `2026.06.01`, Room `2.7.0`, CameraX `1.5.0`, ZXing `3.5.3`, zip4j `2.11.5`, bundled ML Kit Text Recognition `16.0.1`, `compileSdk = 37`, `targetSdk = 37`, `minSdk = 24`.
-- **GitHub Actions (`.github/workflows/build-apk.yml`):** Upgraded to Node.js 24-native actions (`actions/checkout@v7`, `actions/setup-java@v6`, `actions/cache@v6`, `gradle/actions/setup-gradle@v6`, `actions/upload-artifact@v7`) running **Gradle `9.9.4`**. The workflow signs `mobant.apk` consistently with `debug.keystore.base64` and publishes directly to **GitHub Releases** for in-place tablet updates.
+- **GitHub Actions (`.github/workflows/build-apk.yml`):** Upgraded to Node.js 24-native actions (`actions/checkout@v7`, `actions/setup-java@v6`, `actions/cache@v6`, `gradle/actions/setup-gradle@v6`, `actions/upload-artifact@v7`) running **Gradle `9.9.4`**. Builds a download-optimized **`arm64-v8a` APK (`~34 MB`, down from `~69 MB`)** via `-PmobantAbiFilters=arm64-v8a -PmobantCompressNativeLibs=true`, signs `mobant.apk` consistently with `debug.keystore.base64`, and publishes directly to **GitHub Releases** for in-place tablet updates.
 - **Local Wrapper Note:** `gradle/wrapper/gradle-wrapper.properties` remains pinned to `9.3.1` for AI Studio container cache compatibility; run `./gradlew :wrapper --gradle-version=9.9.4` if you want local wrapper parity outside AI Studio.
 
 ## Documentation Suite
 
 - **[User Guide & Tablet APK Install](docs/USER_GUIDE.md)** — Tablet APK install/auto-update workflows plus complete walkthroughs for Hub, Camera & QR, File Manager, Image Editor, Tutorials (Smart Capture, Triage, OCR & Redaction), and Updates.
-- **[Developer Guide](docs/DEVELOPER_GUIDE.md)** — Architecture, `MiniAppModule` plugin contract, Android 17+ adaptive & MediaProjection rules, Room schema (`v5`), Smart Capture / Triage / OCR pipelines, CI/CD workflow, and build/test commands.
-- **[AI Agent Specification](docs/AGENTS.md)** — Authoritative contract, invariants, data schemas (`v5`), offline ML Kit rules, permissions, and cost guardrails for AI coding agents extending MOBANT.
+- **[Developer Guide](docs/DEVELOPER_GUIDE.md)** — Architecture, `MiniAppModule` plugin contract, Android 17+ adaptive & MediaProjection rules, Room schema (`v5`), Smart Capture / Triage / OCR pipelines, **APK size & download optimization strategies**, CI/CD workflow, and build/test commands.
+- **[AI Agent Specification](docs/AGENTS.md)** — Authoritative contract, invariants, data schemas (`v5`), APK size guardrails, offline ML Kit rules, permissions, and cost guardrails for AI coding agents extending MOBANT.
 - **[AI Cost Analysis](docs/COST_ANALYSIS.md)** — Annual Gemini API / Firebase AI Logic cost estimation across solo and team scales, provider trade-offs, and pre-filtering/token optimizations.
