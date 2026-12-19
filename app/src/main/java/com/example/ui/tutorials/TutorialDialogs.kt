@@ -562,6 +562,7 @@ fun TutorialExportReadyDialog(
     onExportArtifactToUri: (WorkspaceArtifactEntity, Uri) -> Unit,
     onCopyAllToSaf: (List<WorkspaceArtifactEntity>, PinnedFolderEntity) -> Unit,
     onOpenInFiles: (WorkspaceArtifactEntity) -> Unit,
+    onInspectPdfLab: ((WorkspaceArtifactEntity) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -894,7 +895,18 @@ fun TutorialExportReadyDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Done") }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                val pdf = result.pdfArtifact
+                if (pdf != null && onInspectPdfLab != null) {
+                    TextButton(
+                        onClick = { onInspectPdfLab(pdf) },
+                        modifier = Modifier.testTag("tutorial_export_inspect_pdf_lab_button"),
+                    ) {
+                        Text("Inspect PDF Lab")
+                    }
+                }
+                TextButton(onClick = onDismiss) { Text("Done") }
+            }
         },
     )
 }

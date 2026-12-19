@@ -8,6 +8,7 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.AutoFixHigh
@@ -16,6 +17,7 @@ import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.runtime.Composable
@@ -27,6 +29,7 @@ import com.example.ui.editor.ImageEditorMiniAppScreen
 import com.example.ui.files.FileManagerMiniAppScreen
 import com.example.ui.hub.GuideDocsMiniAppScreen
 import com.example.ui.hub.HubMiniAppScreen
+import com.example.ui.pdfeditor.PdfEditorMiniAppScreen
 import com.example.ui.profile.ProfileSettingsScreen
 import com.example.ui.tutorials.TutorialsMiniAppScreen
 import com.example.ui.updater.UpdaterMiniAppScreen
@@ -143,6 +146,28 @@ object ImageEditorMiniAppModule : MiniAppModule {
     @Composable
     override fun Content(hostContext: MiniAppHostContext, modifier: Modifier) {
         ImageEditorMiniAppScreen(
+            uiState = hostContext.uiState,
+            viewModel = hostContext.viewModel,
+            modifier = modifier,
+        )
+    }
+}
+
+object PdfEditorMiniAppModule : MiniAppModule {
+    override val id = MiniAppId.PDF_EDITOR
+    override val navLabelRes = R.string.nav_pdf_editor
+    override val selectedIcon = Icons.Filled.PictureAsPdf
+    override val unselectedIcon = Icons.Outlined.PictureAsPdf
+    override val descriptor = MiniAppDescriptor(
+        id = MiniAppId.PDF_EDITOR,
+        title = "PDF Studio",
+        shortDescription = "Organize, annotate, destructively redact, inspect COS internals, and audit custom MOBANT tutorial PDF formats offline.",
+        capabilities = listOf("Page Organizer & Redact", "COS & Privacy Inspector", "Layer X-Ray & Patch Lab", "2-PDF Diff & Reports"),
+    )
+
+    @Composable
+    override fun Content(hostContext: MiniAppHostContext, modifier: Modifier) {
+        PdfEditorMiniAppScreen(
             uiState = hostContext.uiState,
             viewModel = hostContext.viewModel,
             modifier = modifier,

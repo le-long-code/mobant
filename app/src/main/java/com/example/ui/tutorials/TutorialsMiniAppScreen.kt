@@ -628,6 +628,10 @@ fun TutorialsMiniAppScreen(
                 viewModel.clearExportResult()
                 viewModel.handoffOpenArtifactInFiles(artifact, fromMiniApp = "Tutorials")
             },
+            onInspectPdfLab = { pdfArtifact ->
+                viewModel.clearExportResult()
+                viewModel.handoffInspectWorkspacePdf(pdfArtifact, fromMiniApp = "Tutorials", openFormatLab = true)
+            },
             onDismiss = viewModel::clearExportResult,
         )
     }

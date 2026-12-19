@@ -44,6 +44,7 @@ enum class ProfileFeatureGroup(
     TUTORIALS("Tutorials", "Choose capture sources, triage, OCR, and export tools."),
     FILES("File Manager", "Manage search, tablet SAF folders, archives, and inline editing."),
     IMAGE_EDITOR("Image Editor", "Reveal tone sliders, markup, histogram, and batch export."),
+    PDF_EDITOR("PDF Studio", "Unlock annotations, redaction, PDF inspector, and Format Lab."),
     CAMERA("Camera & QR", "Adjust pro controls, stream presets, and raw QR payloads."),
     UPDATES_DOCS("Updates & Docs", "Show repository settings and developer documentation tabs."),
 }
@@ -200,6 +201,30 @@ enum class ProfileFeatureKey(
         memberDefault = false,
         masterDefault = true,
     ),
+    PDF_ANNOTATE_AND_REDACT(
+        group = ProfileFeatureGroup.PDF_EDITOR,
+        label = "Merge, split, markup & manual redaction",
+        description = "Combine PDFs, draw callouts/shapes, and apply destructive redaction boxes.",
+        starterDefault = false,
+        memberDefault = true,
+        masterDefault = true,
+    ),
+    PDF_INSPECTOR_AND_XRAY(
+        group = ProfileFeatureGroup.PDF_EDITOR,
+        label = "PDF inspector, embedded files & Layer X-Ray",
+        description = "Inspect metadata, embedded archives, text extraction, and MOBANT layer diagram.",
+        starterDefault = false,
+        memberDefault = true,
+        masterDefault = true,
+    ),
+    PDF_FORMAT_LAB_DEEP_TOOLS(
+        group = ProfileFeatureGroup.PDF_EDITOR,
+        label = "COS tree, patch debugger, OCR PII & diff",
+        description = "Explore COS objects, alpha-mask patch diffs, two-PDF compare, and audit reports.",
+        starterDefault = false,
+        memberDefault = false,
+        masterDefault = true,
+    ),
     CAMERA_PRO_CONTROLS(
         group = ProfileFeatureGroup.CAMERA,
         label = "Quality, zoom, audio & target folder",
@@ -269,6 +294,9 @@ data class EffectiveProfileFeatures(
     val editorMarkupAndCompare: Boolean,
     val editorHistogramAndBatch: Boolean,
     val editorAdvancedExport: Boolean,
+    val pdfAnnotateAndRedact: Boolean,
+    val pdfInspectorAndXray: Boolean,
+    val pdfFormatLabDeepTools: Boolean,
     val cameraProControls: Boolean,
     val cameraStreamTuning: Boolean,
     val cameraRawQrJson: Boolean,
@@ -294,6 +322,9 @@ data class EffectiveProfileFeatures(
         ProfileFeatureKey.EDITOR_MARKUP_AND_COMPARE -> editorMarkupAndCompare
         ProfileFeatureKey.EDITOR_HISTOGRAM_AND_BATCH -> editorHistogramAndBatch
         ProfileFeatureKey.EDITOR_ADVANCED_EXPORT -> editorAdvancedExport
+        ProfileFeatureKey.PDF_ANNOTATE_AND_REDACT -> pdfAnnotateAndRedact
+        ProfileFeatureKey.PDF_INSPECTOR_AND_XRAY -> pdfInspectorAndXray
+        ProfileFeatureKey.PDF_FORMAT_LAB_DEEP_TOOLS -> pdfFormatLabDeepTools
         ProfileFeatureKey.CAMERA_PRO_CONTROLS -> cameraProControls
         ProfileFeatureKey.CAMERA_STREAM_TUNING -> cameraStreamTuning
         ProfileFeatureKey.CAMERA_RAW_QR_JSON -> cameraRawQrJson
@@ -339,6 +370,7 @@ object ProfileFeatureResolver {
         MiniAppId.TUTORIALS,
         MiniAppId.FILES,
         MiniAppId.IMAGE_EDITOR,
+        MiniAppId.PDF_EDITOR,
         MiniAppId.CAMERA,
         MiniAppId.UPDATES,
         MiniAppId.DOCS,
@@ -348,6 +380,7 @@ object ProfileFeatureResolver {
         MiniAppId.TUTORIALS,
         MiniAppId.FILES,
         MiniAppId.IMAGE_EDITOR,
+        MiniAppId.PDF_EDITOR,
         MiniAppId.CAMERA,
     )
 
@@ -375,6 +408,9 @@ object ProfileFeatureResolver {
             editorMarkupAndCompare = flag(ProfileFeatureKey.EDITOR_MARKUP_AND_COMPARE),
             editorHistogramAndBatch = flag(ProfileFeatureKey.EDITOR_HISTOGRAM_AND_BATCH),
             editorAdvancedExport = flag(ProfileFeatureKey.EDITOR_ADVANCED_EXPORT),
+            pdfAnnotateAndRedact = flag(ProfileFeatureKey.PDF_ANNOTATE_AND_REDACT),
+            pdfInspectorAndXray = flag(ProfileFeatureKey.PDF_INSPECTOR_AND_XRAY),
+            pdfFormatLabDeepTools = flag(ProfileFeatureKey.PDF_FORMAT_LAB_DEEP_TOOLS),
             cameraProControls = flag(ProfileFeatureKey.CAMERA_PRO_CONTROLS),
             cameraStreamTuning = flag(ProfileFeatureKey.CAMERA_STREAM_TUNING),
             cameraRawQrJson = flag(ProfileFeatureKey.CAMERA_RAW_QR_JSON),

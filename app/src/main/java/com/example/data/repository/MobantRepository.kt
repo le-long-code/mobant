@@ -19,6 +19,7 @@ import com.example.core.profile.UserProfileState
 import com.example.data.local.HandoffEventEntity
 import com.example.data.local.ImageEditRecipeEntity
 import com.example.data.local.MobantDatabase
+import com.example.data.local.PdfEditRecipeEntity
 import com.example.data.local.PinnedFolderEntity
 import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.storage.SafEntry
@@ -43,6 +44,7 @@ class MobantRepository(private val context: Context) {
     private val pinnedFolderDao = database.pinnedFolderDao()
     private val handoffEventDao = database.handoffEventDao()
     private val imageEditRecipeDao = database.imageEditRecipeDao()
+    private val pdfEditRecipeDao = database.pdfEditRecipeDao()
 
     val storageEngine = WorkspaceStorageEngine(context)
     val safFolderManager = SafFolderManager(context)
@@ -53,6 +55,7 @@ class MobantRepository(private val context: Context) {
     val editedRecipeKeys: Flow<Set<String>> = imageEditRecipeDao.observeAll().map { list ->
         list.mapTo(HashSet()) { it.sourceKey }
     }
+    val pdfEditRecipes: Flow<List<PdfEditRecipeEntity>> = pdfEditRecipeDao.observeAll()
 
     val activeTargetFolder: Flow<String> = context.mobantPrefsDataStore.data.map { prefs ->
         prefs[KEY_ACTIVE_TARGET_FOLDER] ?: WorkspaceStorageEngine.FOLDER_CAPTURES
@@ -296,6 +299,37 @@ class MobantRepository(private val context: Context) {
         entity.copy(id = id)
     }
 
+    suspend fun registerExistingWorkspaceFile(
+        file: File,
+        folderName: String,
+        kind: ArtifactKind,
+        mimeType: String,
+        sourceMiniApp: String,
+        metadataSummary: String,
+        tags: String,
+    ): WorkspaceArtifactEntity = withContext(Dispatchers.IO) {
+        val relPath = storageEngine.relativePathFor(file)
+        val existing = artifactDao.getByRelativePath(relPath)
+        val entity = (existing ?: WorkspaceArtifactEntity(
+            name = file.name,
+            folderName = folderName,
+            relativePath = relPath,
+            kind = kind.name,
+            mimeType = mimeType,
+            sizeBytes = file.length(),
+            sourceMiniApp = sourceMiniApp,
+            metadataSummary = metadataSummary,
+            tags = tags,
+        )).copy(
+            sizeBytes = file.length(),
+            metadataSummary = metadataSummary,
+            tags = tags,
+            updatedAtEpochMs = System.currentTimeMillis(),
+        )
+        val id = artifactDao.insert(entity)
+        entity.copy(id = id)
+    }
+
     suspend fun saveQrArtifact(
         folderName: String,
         rawPayload: String,
@@ -484,6 +518,18 @@ class MobantRepository(private val context: Context) {
 
     suspend fun deleteImageEditRecipe(sourceKey: String) = withContext(Dispatchers.IO) {
         imageEditRecipeDao.deleteBySourceKey(sourceKey)
+    }
+
+    suspend fun getPdfEditRecipe(sourceKey: String): PdfEditRecipeEntity? = withContext(Dispatchers.IO) {
+        pdfEditRecipeDao.getBySourceKey(sourceKey)
+    }
+
+    suspend fun savePdfEditRecipe(entity: PdfEditRecipeEntity) = withContext(Dispatchers.IO) {
+        pdfEditRecipeDao.upsert(entity)
+    }
+
+    suspend fun deletePdfEditRecipe(sourceKey: String) = withContext(Dispatchers.IO) {
+        pdfEditRecipeDao.deleteBySourceKey(sourceKey)
     }
 
     suspend fun inspectZipFromUri(zipUri: Uri, archiveFileName: String = "archive.zip"): ZipArchiveSummary? =

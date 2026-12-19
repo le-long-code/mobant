@@ -13,7 +13,7 @@ This document is the authoritative contract for AI coding agents (including Goog
 - **Build Toolchain:** AGP `9.1.1`, Kotlin `2.4.21`, KSP `2.3.14`, Compose BOM `2026.06.01`, Room `2.7.0`, CameraX `1.5.0`, ZXing `3.5.3`, zip4j `2.11.5`, bundled ML Kit Text Recognition `16.0.1`, CI Gradle `9.9.4` (Node.js 24 GitHub Actions)
 - **Local Wrapper Note:** Keep `gradle/wrapper/gradle-wrapper.properties` at `9.3.1` inside AI Studio so builds use the pre-cached container distribution; CI pins `gradle-version: "9.9.4"` in `.github/workflows/build-apk.yml`.
 - **UI Framework:** Jetpack Compose + Material 3 + `MobantTheme` (Studio Command Deck palette; bundled local fonts `Space Grotesk`, `Plus Jakarta Sans`, `JetBrains Mono` in `res/font/`)
-- **Registered Mini-Apps (`MiniAppId`):** `HUB`, `CAMERA`, `FILES`, `IMAGE_EDITOR`, `TUTORIALS`, `UPDATES`, `DOCS`
+- **Registered Mini-Apps (`MiniAppId`):** `HUB`, `CAMERA`, `FILES`, `IMAGE_EDITOR`, `PDF_EDITOR`, `TUTORIALS`, `UPDATES`, `DOCS`, `PROFILE_SETTINGS`
 
 ---
 
@@ -33,7 +33,7 @@ This document is the authoritative contract for AI coding agents (including Goog
 3. **Plugin Registration via `MiniAppModule`:** Register new mini-apps in `MiniAppRegistry.modules` (`core/miniapp/MiniAppModule.kt`) rather than hardcoding tabs or Hub cards directly in `MobantApp` or `HubMiniAppScreen`.
 4. **Cross-Mini-App Handoff Contract:** Mini-apps MUST interact through `MobantViewModel` handoff methods and record events in `HandoffEventEntity` (`fromMiniApp`, `toMiniApp`, `actionLabel`, `artifactName`).
 5. **Android 14–17 Foreground Service Safety:** In `TutorialCaptureService`, always call `startForeground()` with `FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION` **before** `getMediaProjection()`, and register `MediaProjection.Callback` before `createVirtualDisplay()`. Request `POST_NOTIFICATIONS` at runtime on API 33+. Keep `ACTION_UPDATE_SMART_CONFIG` extras in sync with `SmartCaptureConfig`.
-6. **Room Migration Discipline:** `MobantDatabase` is at **version 5** (`MIGRATION_1_2`, `MIGRATION_2_3`, `MIGRATION_3_4`, `MIGRATION_4_5`). Never use destructive fallback; always add an explicit `Migration(from, to)` and register it in `MobantDatabase.getInstance(...)`.
+6. **Room Migration Discipline:** `MobantDatabase` is at **version 7** (`MIGRATION_1_2` through `MIGRATION_6_7`). Never use destructive fallback; always add an explicit `Migration(from, to)` and register it in `MobantDatabase.getInstance(...)`.
 7. **Offline ML Kit & Redaction Invariants:**
    - Use bundled `com.google.mlkit:text-recognition:16.0.1` (`OcrAndRedactionEngine`) for on-device OCR—never require network access or cloud API keys for baseline OCR or PII redaction.
    - Keep `detectSensitiveRegions` / `classifySensitiveText` pure Kotlin so JVM tests pass without ML Kit native binaries; wrap `TextRecognition.getClient(...)` calls safely so failures degrade cleanly.
@@ -48,13 +48,14 @@ This document is the authoritative contract for AI coding agents (including Goog
 ### Workspace Folders (`WorkspaceStorageEngine.DEFAULT_FOLDERS`)
 `captures`, `qr_scans`, `notes`, `imports`, `tutorials` (plus user-created sanitized folders). All paths are resolved relative to `filesDir/mobant_workspace/` with canonical path-traversal validation (including `ZipArchiveExtractor` for `ZIP`/`7Z` archives).
 
-### Room Entities (`MobantDatabase`, v5)
-- **`WorkspaceArtifactEntity` (`workspace_artifacts`):** `name`, `folderName`, `relativePath`, `kind` (`PHOTO | VIDEO | QR_ARTIFACT | DOCUMENT | OTHER`), `mimeType`, `sizeBytes`, `sourceMiniApp` (e.g., `CAMERA | FILES | IMPORT | SAF_IMPORT | TUTORIALS | CAMERA_STREAM | VIDEO_FRAME | TITLE_CARD | REDACTION | UPDATES | SYSTEM`), `metadataSummary`, `tags`.
+### Room Entities (`MobantDatabase`, v7)
+- **`WorkspaceArtifactEntity` (`workspace_artifacts`):** `name`, `folderName`, `relativePath`, `kind` (`PHOTO | VIDEO | QR_ARTIFACT | DOCUMENT | OTHER`), `mimeType`, `sizeBytes`, `sourceMiniApp` (e.g., `CAMERA | FILES | IMPORT | SAF_IMPORT | TUTORIALS | CAMERA_STREAM | VIDEO_FRAME | TITLE_CARD | REDACTION | PDF_STUDIO | UPDATES | SYSTEM`), `metadataSummary`, `tags`.
 - **`PinnedFolderEntity` (`pinned_folders`):** `treeUri`, `displayName`, `pinnedAtEpochMs`.
 - **`HandoffEventEntity` (`handoff_events`):** `fromMiniApp`, `toMiniApp`, `actionLabel`, `artifactName`, `timestampEpochMs`.
-- **`TutorialProjectEntity` (`tutorial_projects`):** `title`, `targetAppName`, `sessionFolder`, `status` (`DRAFT | CAPTURING | PAUSED`), `captureIntervalMs` (`100L..60_000L`, default `10_000L`).
-- **`TutorialStepEntity` (`tutorial_steps`):** FK `tutorialId` (`ON DELETE CASCADE`), `orderIndex`, `artifactId`, `imageRelativePath`, `stepTitle`, `actionInstruction`, normalized spotlight (`focusX`, `focusY`, `focusWidth`, `focusHeight`), `isIncluded`, `ocrText` (v5), `ocrStatus` (v5).
+- **`TutorialProjectEntity` (`tutorial_projects`):** `title`, `targetAppName`, `sessionFolder`, `status` (`DRAFT | CAPTURING | PAUSED`), `captureIntervalMs` (`100L..60_000L`, default `10_000L`), `tutorialUid`, `revision`, `lastSyncedHash`, `lastSyncedRevision`, `lastSyncedPdfPath`.
+- **`TutorialStepEntity` (`tutorial_steps`):** FK `tutorialId` (`ON DELETE CASCADE`), `orderIndex`, `artifactId`, `imageRelativePath`, `stepTitle`, `actionInstruction`, normalized spotlight (`focusX`, `focusY`, `focusWidth`, `focusHeight`), `isIncluded`, `ocrText` (v5), `ocrStatus` (v5), `stepUid` (v6), `sourceContentHash` (v6).
 - **`ImageEditRecipeEntity` (`image_edit_recipes`, v4):** `sourceKey` (PK), `displayName`, `recipeJson`, `exportFormat` (`PNG | JPEG | WEBP`), `exportQuality`, `exportResize`, `updatedAtEpochMs`.
+- **`PdfEditRecipeEntity` (`pdf_edit_recipes`, v7):** `sourceKey` (PK), `displayName`, `recipeJson`, `exportPreset`, `hasEmbeddedManifest`, `pageCount`, `updatedAtEpochMs`.
 
 ### QR Artifact JSON Schema (`mobant.qr.v1`)
 ```json

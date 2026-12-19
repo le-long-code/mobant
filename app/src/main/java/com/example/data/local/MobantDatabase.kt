@@ -15,8 +15,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TutorialProjectEntity::class,
         TutorialStepEntity::class,
         ImageEditRecipeEntity::class,
+        PdfEditRecipeEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = false,
 )
 abstract class MobantDatabase : RoomDatabase() {
@@ -25,6 +26,7 @@ abstract class MobantDatabase : RoomDatabase() {
     abstract fun handoffEventDao(): HandoffEventDao
     abstract fun tutorialDao(): TutorialDao
     abstract fun imageEditRecipeDao(): ImageEditRecipeDao
+    abstract fun pdfEditRecipeDao(): PdfEditRecipeDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -146,6 +148,25 @@ abstract class MobantDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `pdf_edit_recipes` (
+                        `sourceKey` TEXT NOT NULL,
+                        `displayName` TEXT NOT NULL,
+                        `recipeJson` TEXT NOT NULL,
+                        `exportPreset` TEXT NOT NULL,
+                        `hasEmbeddedManifest` INTEGER NOT NULL,
+                        `pageCount` INTEGER NOT NULL,
+                        `updatedAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`sourceKey`)
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: MobantDatabase? = null
 
@@ -162,6 +183,7 @@ abstract class MobantDatabase : RoomDatabase() {
                         MIGRATION_3_4,
                         MIGRATION_4_5,
                         MIGRATION_5_6,
+                        MIGRATION_6_7,
                     )
                     .build()
                     .also { INSTANCE = it }

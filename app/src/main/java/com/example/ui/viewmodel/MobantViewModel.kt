@@ -51,6 +51,8 @@ import com.example.ui.editor.BatchEditProgress
 import com.example.ui.editor.ImageBatchProcessor
 import com.example.ui.editor.ImageEditorController
 import com.example.ui.editor.ImageEditorSource
+import com.example.ui.pdfeditor.PdfEditorController
+import com.example.ui.pdfeditor.PdfWorkspaceMode
 import com.example.ui.tutorials.NormalizedFocusRect
 import com.example.ui.updater.GitHubReleaseItem
 import com.example.ui.updater.UpdaterController
@@ -370,6 +372,16 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         emitMessage = { _messages.tryEmit(it) },
     )
 
+    val pdfEditorController = PdfEditorController(
+        application = application,
+        repository = repository,
+        scope = viewModelScope,
+        emitMessage = { _messages.tryEmit(it) },
+        onSendBitmapToImageEditor = { bitmap, label, fromMiniApp ->
+            handoffEditBitmapInEditor(bitmap = bitmap, label = label, fromMiniApp = fromMiniApp)
+        },
+    )
+
     private val unzipStateFlow = combine(
         _isUnzipping,
         _unzipStatusLabel,
@@ -547,6 +559,13 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val folders = repository.initializeWorkspaceIfNeeded()
             _workspaceFolders.value = folders
+        }
+        viewModelScope.launch {
+            combine(repository.artifacts, repository.pdfEditRecipes) { artifacts, recipes ->
+                artifacts to recipes
+            }.collect { (artifacts, recipes) ->
+                pdfEditorController.syncWorkspacePdfs(artifacts, recipes)
+            }
         }
         updaterController.startAutoCheckIfEnabled()
     }
@@ -834,6 +853,37 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
     fun handoffEditBitmapInEditor(bitmap: android.graphics.Bitmap, label: String, fromMiniApp: String) {
         imageEditorController.saveTempBitmapAndOpen(bitmap = bitmap, label = label, fromMiniApp = fromMiniApp)
         _currentMiniApp.value = MiniAppId.IMAGE_EDITOR
+    }
+
+    fun handoffEditWorkspacePdf(artifact: WorkspaceArtifactEntity, fromMiniApp: String) {
+        pdfEditorController.openWorkspaceArtifact(
+            artifact = artifact,
+            fromMiniApp = fromMiniApp,
+            initialMode = PdfWorkspaceMode.EDIT,
+        )
+        _currentMiniApp.value = MiniAppId.PDF_EDITOR
+    }
+
+    fun handoffInspectWorkspacePdf(
+        artifact: WorkspaceArtifactEntity,
+        fromMiniApp: String,
+        openFormatLab: Boolean = false,
+    ) {
+        pdfEditorController.openWorkspaceArtifact(
+            artifact = artifact,
+            fromMiniApp = fromMiniApp,
+            initialMode = if (openFormatLab) PdfWorkspaceMode.FORMAT_LAB else PdfWorkspaceMode.INSPECT,
+        )
+        _currentMiniApp.value = MiniAppId.PDF_EDITOR
+    }
+
+    fun handoffEditSafPdf(uri: Uri, fromMiniApp: String = "Tablet Storage", openFormatLab: Boolean = false) {
+        pdfEditorController.openSafUri(
+            uri = uri,
+            fromMiniApp = fromMiniApp,
+            initialMode = if (openFormatLab) PdfWorkspaceMode.FORMAT_LAB else PdfWorkspaceMode.EDIT,
+        )
+        _currentMiniApp.value = MiniAppId.PDF_EDITOR
     }
 
     fun unzipWorkspaceArtifact(artifact: WorkspaceArtifactEntity, password: String? = null) {

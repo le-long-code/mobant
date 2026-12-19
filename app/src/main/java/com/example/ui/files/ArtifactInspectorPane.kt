@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material3.AlertDialog
@@ -113,6 +114,8 @@ fun WorkspaceArtifactInspector(
     onUnzipToWorkspace: () -> Unit,
     onUnzipToSafFolder: (Uri) -> Unit,
     onImportPdfToTutorials: (() -> Unit)? = null,
+    onOpenInPdfStudio: (() -> Unit)? = null,
+    onInspectPdfFormatLab: (() -> Unit)? = null,
     isUnzipping: Boolean = false,
     cacheBustToken: Long = 0L,
     modifier: Modifier = Modifier,
@@ -235,6 +238,26 @@ fun WorkspaceArtifactInspector(
                         Icon(Icons.Filled.AutoStories, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Import to Tutorials")
+                    }
+                }
+                if (isPdf && onOpenInPdfStudio != null) {
+                    FilledTonalButton(
+                        onClick = onOpenInPdfStudio,
+                        modifier = Modifier.testTag("inspector_open_pdf_studio_button"),
+                    ) {
+                        Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Edit / Redact PDF")
+                    }
+                }
+                if (isPdf && onInspectPdfFormatLab != null) {
+                    OutlinedButton(
+                        onClick = onInspectPdfFormatLab,
+                        modifier = Modifier.testTag("inspector_inspect_pdf_lab_button"),
+                    ) {
+                        Icon(Icons.Filled.Science, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Inspect / Format Lab")
                     }
                 }
                 AssistChip(
@@ -567,6 +590,7 @@ fun SafEntryInspector(
     onUnzipToChosenSafFolder: (Uri) -> Unit,
     onUnzipToWorkspace: () -> Unit,
     onImportPdfToTutorials: (() -> Unit)? = null,
+    onOpenInPdfStudio: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -646,6 +670,16 @@ fun SafEntryInspector(
                         Icon(Icons.Filled.AutoStories, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Import to Tutorials")
+                    }
+                }
+                if (isPdf && onOpenInPdfStudio != null) {
+                    FilledTonalButton(
+                        onClick = onOpenInPdfStudio,
+                        modifier = Modifier.testTag("saf_open_pdf_studio_button"),
+                    ) {
+                        Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Edit / Inspect in PDF Studio")
                     }
                 }
 

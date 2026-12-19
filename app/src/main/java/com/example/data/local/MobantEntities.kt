@@ -108,4 +108,14 @@ data class ImageEditRecipeEntity(
     val updatedAtEpochMs: Long = System.currentTimeMillis(),
 )
 
+@Entity(tableName = "pdf_edit_recipes")
+data class PdfEditRecipeEntity(
+    @PrimaryKey val sourceKey: String,
+    val displayName: String,
+    val recipeJson: String,
+    val exportPreset: String = "HYBRID_REDACT",
+    val hasEmbeddedManifest: Boolean = false,
+    val pageCount: Int = 0,
+    val updatedAtEpochMs: Long = System.currentTimeMillis(),
+)
 

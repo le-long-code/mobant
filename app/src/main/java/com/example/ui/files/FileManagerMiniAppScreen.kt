@@ -1009,6 +1009,9 @@ private fun InspectorOrEmptyPane(
             onImportPdfToTutorials = {
                 viewModel.inspectPdfFromUri(Uri.parse(safEntry.uriString), navigateToTutorials = true)
             },
+            onOpenInPdfStudio = {
+                viewModel.handoffEditSafPdf(Uri.parse(safEntry.uriString), fromMiniApp = "File Manager")
+            },
             modifier = modifier,
         )
     } else if (uiState.fileSourceMode == FileSourceMode.WORKSPACE && uiState.selectedArtifact != null) {
@@ -1034,6 +1037,12 @@ private fun InspectorOrEmptyPane(
             onUnzipToSafFolder = { destTreeUri -> viewModel.unzipWorkspaceArtifactToSafFolder(artifact, destTreeUri) },
             onImportPdfToTutorials = {
                 viewModel.inspectPdfFromWorkspaceArtifact(artifact, navigateToTutorials = true)
+            },
+            onOpenInPdfStudio = {
+                viewModel.handoffEditWorkspacePdf(artifact, fromMiniApp = "File Manager")
+            },
+            onInspectPdfFormatLab = {
+                viewModel.handoffInspectWorkspacePdf(artifact, fromMiniApp = "File Manager", openFormatLab = true)
             },
             isUnzipping = uiState.isUnzipping,
             cacheBustToken = uiState.imageCacheBustToken,

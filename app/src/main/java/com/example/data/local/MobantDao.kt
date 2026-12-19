@@ -124,4 +124,18 @@ interface ImageEditRecipeDao {
     suspend fun deleteBySourceKey(sourceKey: String)
 }
 
+@Dao
+interface PdfEditRecipeDao {
+    @Query("SELECT * FROM pdf_edit_recipes WHERE sourceKey = :sourceKey LIMIT 1")
+    suspend fun getBySourceKey(sourceKey: String): PdfEditRecipeEntity?
+
+    @Query("SELECT * FROM pdf_edit_recipes ORDER BY updatedAtEpochMs DESC")
+    fun observeAll(): Flow<List<PdfEditRecipeEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: PdfEditRecipeEntity)
+
+    @Query("DELETE FROM pdf_edit_recipes WHERE sourceKey = :sourceKey")
+    suspend fun deleteBySourceKey(sourceKey: String)
+}
 

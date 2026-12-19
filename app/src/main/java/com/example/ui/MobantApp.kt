@@ -200,6 +200,7 @@ private fun featureGroupForMiniApp(id: MiniAppId): ProfileFeatureGroup = when (i
     MiniAppId.TUTORIALS -> ProfileFeatureGroup.TUTORIALS
     MiniAppId.FILES -> ProfileFeatureGroup.FILES
     MiniAppId.IMAGE_EDITOR -> ProfileFeatureGroup.IMAGE_EDITOR
+    MiniAppId.PDF_EDITOR -> ProfileFeatureGroup.PDF_EDITOR
     MiniAppId.CAMERA -> ProfileFeatureGroup.CAMERA
     MiniAppId.UPDATES, MiniAppId.DOCS -> ProfileFeatureGroup.UPDATES_DOCS
     else -> ProfileFeatureGroup.SHELL
