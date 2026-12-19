@@ -90,6 +90,7 @@ fun ImageEditorMiniAppScreen(
     val editorState by controller.stateFlow.collectAsStateWithLifecycle()
     val previewBitmap by controller.previewBitmap.collectAsStateWithLifecycle()
     val preCropBitmap by controller.preCropBitmap.collectAsStateWithLifecycle()
+    val originalBmp by controller.originalBitmap.collectAsStateWithLifecycle()
     val filterThumbnails by controller.filterThumbnails.collectAsStateWithLifecycle()
 
     var showWorkspacePicker by remember { mutableStateOf(false) }
@@ -172,9 +173,6 @@ fun ImageEditorMiniAppScreen(
                     .fillMaxWidth(),
             ) {
                 val isSplitPane = maxWidth >= 720.dp
-                val originalBmp = remember(editorState.source, editorState.cacheBustToken) {
-                    controller.getOriginalPreviewBitmap()
-                }
 
                 if (isSplitPane) {
                     Row(

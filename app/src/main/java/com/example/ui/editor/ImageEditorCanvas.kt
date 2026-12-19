@@ -19,10 +19,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -143,57 +148,82 @@ fun ImageEditorCanvasStage(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    val containerRatio = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else bmpAspect
-                    val imageBoxMod = if (bmpAspect >= containerRatio) {
-                        Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(bmpAspect)
-                    } else {
-                        Modifier
-                            .height(maxHeight)
-                            .aspectRatio(bmpAspect)
-                    }
+                    if (maxWidth > 0.dp && maxHeight > 0.dp) {
+                        val containerRatio = maxWidth.value / maxHeight.value
+                        val imageBoxMod = if (bmpAspect >= containerRatio) {
+                            Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(bmpAspect)
+                        } else {
+                            Modifier
+                                .height(maxHeight)
+                                .aspectRatio(bmpAspect)
+                        }
+                        val imageBitmap = remember(displayBitmap) { displayBitmap.asImageBitmap() }
 
-                    Box(
-                        modifier = imageBoxMod.graphicsLayer {
-                            if (!showingCrop && !showingMarkup) {
-                                scaleX = zoomScale
-                                scaleY = zoomScale
-                                translationX = panOffset.x
-                                translationY = panOffset.y
+                        Box(
+                            modifier = imageBoxMod.graphicsLayer {
+                                if (!showingCrop && !showingMarkup) {
+                                    scaleX = zoomScale
+                                    scaleY = zoomScale
+                                    translationX = panOffset.x
+                                    translationY = panOffset.y
+                                }
+                            },
+                        ) {
+                            Image(
+                                bitmap = imageBitmap,
+                                contentDescription = "Edited image preview for ${editorState.source?.displayName.orEmpty()}",
+                                contentScale = ContentScale.FillBounds,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+
+                            if (showingCrop) {
+                                CropOverlayLayer(
+                                    cropRect = editorState.recipe.cropRect,
+                                    aspectRatioLock = editorState.recipe.cropAspectRatio.ratio,
+                                    imageAspectRatio = bmpAspect,
+                                    onCropChange = onCropRectChange,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
                             }
-                        },
-                    ) {
-                        Image(
-                            bitmap = displayBitmap.asImageBitmap(),
-                            contentDescription = "Edited image preview for ${editorState.source?.displayName.orEmpty()}",
-                            contentScale = ContentScale.FillBounds,
-                            modifier = Modifier.fillMaxSize(),
-                        )
 
-                        if (showingCrop) {
-                            CropOverlayLayer(
-                                cropRect = editorState.recipe.cropRect,
-                                aspectRatioLock = editorState.recipe.cropAspectRatio.ratio,
-                                imageAspectRatio = bmpAspect,
-                                onCropChange = onCropRectChange,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-
-                        if (showingMarkup) {
-                            MarkupDrawingLayer(
-                                activeTool = editorState.activeMarkupTool,
-                                activeColorArgb = editorState.activeMarkupColorArgb,
-                                activeStrokeFraction = editorState.activeStrokeWidthFraction,
-                                textOverlays = editorState.recipe.textOverlays,
-                                onAddStroke = onAddStroke,
-                                onTapForText = onTapForText,
-                                onMoveTextOverlay = onMoveTextOverlay,
-                                modifier = Modifier.fillMaxSize(),
-                            )
+                            if (showingMarkup) {
+                                MarkupDrawingLayer(
+                                    activeTool = editorState.activeMarkupTool,
+                                    activeColorArgb = editorState.activeMarkupColorArgb,
+                                    activeStrokeFraction = editorState.activeStrokeWidthFraction,
+                                    textOverlays = editorState.recipe.textOverlays,
+                                    onAddStroke = onAddStroke,
+                                    onTapForText = onTapForText,
+                                    onMoveTextOverlay = onMoveTextOverlay,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
                         }
                     }
+                }
+            } else if (!editorState.isLoadingSource && editorState.errorMessage != null) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(24.dp)
+                        .testTag("editor_canvas_error"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.BrokenImage,
+                        contentDescription = "Image failed to load",
+                        tint = Color(0xFFEF5350),
+                        modifier = Modifier.size(40.dp),
+                    )
+                    Text(
+                        text = editorState.errorMessage,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.9f),
+                        textAlign = TextAlign.Center,
+                    )
                 }
             }
 
@@ -210,13 +240,18 @@ fun ImageEditorCanvasStage(
                     color = Color.Black.copy(alpha = 0.68f),
                 ) {
                     Text(
-                        text = if (editorState.compareOriginal) {
-                            "ORIGINAL"
-                        } else {
-                            "${editorState.outputWidth} × ${editorState.outputHeight}"
+                        text = when {
+                            editorState.compareOriginal -> "ORIGINAL"
+                            editorState.isLoadingSource && editorState.outputWidth == 0 -> "Loading…"
+                            editorState.errorMessage != null && displayBitmap == null -> "Unavailable"
+                            else -> "${editorState.outputWidth} × ${editorState.outputHeight}"
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (editorState.compareOriginal) Color(0xFFFFCA28) else Color.White,
+                        color = when {
+                            editorState.compareOriginal -> Color(0xFFFFCA28)
+                            editorState.errorMessage != null && displayBitmap == null -> Color(0xFFEF9A9A)
+                            else -> Color.White
+                        },
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                     )
                 }

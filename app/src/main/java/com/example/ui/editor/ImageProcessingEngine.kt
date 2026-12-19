@@ -39,25 +39,30 @@ object ImageProcessingEngine {
     const val PREVIEW_MAX_EDGE = 1280
     const val EXPORT_MAX_EDGE = 4096
 
+    private fun openSourceStream(context: Context, source: ImageEditorSource): InputStream? {
+        return runCatching {
+            when (source) {
+                is ImageEditorSource.WorkspaceArtifact -> source.file.takeIf { it.exists() }?.inputStream()
+                is ImageEditorSource.TutorialStep -> source.file.takeIf { it.exists() }?.inputStream()
+                is ImageEditorSource.LocalFile -> source.file.takeIf { it.exists() }?.inputStream()
+                is ImageEditorSource.SafImage -> context.contentResolver.openInputStream(Uri.parse(source.entry.uriString))
+                is ImageEditorSource.ExternalUri -> context.contentResolver.openInputStream(source.uri)
+            }
+        }.getOrNull()
+    }
+
     fun loadBitmap(
         context: Context,
         source: ImageEditorSource,
         maxEdge: Int = PREVIEW_MAX_EDGE,
     ): Bitmap? {
-        val openStream: () -> InputStream? = when (source) {
-            is ImageEditorSource.WorkspaceArtifact -> { -> source.file.takeIf { it.exists() }?.inputStream() }
-            is ImageEditorSource.TutorialStep -> { -> source.file.takeIf { it.exists() }?.inputStream() }
-            is ImageEditorSource.LocalFile -> { -> source.file.takeIf { it.exists() }?.inputStream() }
-            is ImageEditorSource.SafImage -> { ->
-                runCatching { context.contentResolver.openInputStream(Uri.parse(source.entry.uriString)) }.getOrNull()
-            }
-            is ImageEditorSource.ExternalUri -> { ->
-                runCatching { context.contentResolver.openInputStream(source.uri) }.getOrNull()
-            }
-        }
-
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        openStream()?.use { BitmapFactory.decodeStream(it, null, boundsOpts) } ?: return null
+        val boundsStream = openSourceStream(context, source) ?: return null
+        // BitmapFactory.decodeStream always returns null when inJustDecodeBounds = true;
+        // inspect outWidth / outHeight instead of treating the null return as failure.
+        runCatching {
+            boundsStream.use { BitmapFactory.decodeStream(it, null, boundsOpts) }
+        }.onFailure { return null }
         if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return null
 
         val sampleSize = computeInSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, maxEdge)
@@ -65,34 +70,39 @@ object ImageProcessingEngine {
             inSampleSize = sampleSize
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
-        val decoded = openStream()?.use { BitmapFactory.decodeStream(it, null, decodeOpts) } ?: return null
+        val decoded = runCatching {
+            openSourceStream(context, source)?.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
+        }.getOrNull() ?: return null
 
         val exifOrientation = runCatching {
-            openStream()?.use { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }
-                ?: ExifInterface.ORIENTATION_NORMAL
+            openSourceStream(context, source)?.use {
+                ExifInterface(it).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL,
+                )
+            } ?: ExifInterface.ORIENTATION_NORMAL
         }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
 
         val oriented = applyExifOrientation(decoded, exifOrientation)
-        return scaleDownIfNeeded(oriented, maxEdge)
+        val scaled = scaleDownIfNeeded(oriented, maxEdge)
+        if (scaled !== oriented && !oriented.isRecycled) {
+            oriented.recycle()
+        }
+        return scaled
     }
 
     fun readOriginalDimensions(context: Context, source: ImageEditorSource): Pair<Int, Int> {
-        val openStream: () -> InputStream? = when (source) {
-            is ImageEditorSource.WorkspaceArtifact -> { -> source.file.takeIf { it.exists() }?.inputStream() }
-            is ImageEditorSource.TutorialStep -> { -> source.file.takeIf { it.exists() }?.inputStream() }
-            is ImageEditorSource.LocalFile -> { -> source.file.takeIf { it.exists() }?.inputStream() }
-            is ImageEditorSource.SafImage -> { ->
-                runCatching { context.contentResolver.openInputStream(Uri.parse(source.entry.uriString)) }.getOrNull()
-            }
-            is ImageEditorSource.ExternalUri -> { ->
-                runCatching { context.contentResolver.openInputStream(source.uri) }.getOrNull()
-            }
-        }
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        openStream()?.use { BitmapFactory.decodeStream(it, null, opts) }
+        runCatching {
+            openSourceStream(context, source)?.use { BitmapFactory.decodeStream(it, null, opts) }
+        }
         val orientation = runCatching {
-            openStream()?.use { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }
-                ?: ExifInterface.ORIENTATION_NORMAL
+            openSourceStream(context, source)?.use {
+                ExifInterface(it).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL,
+                )
+            } ?: ExifInterface.ORIENTATION_NORMAL
         }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
 
         val swap = orientation == ExifInterface.ORIENTATION_ROTATE_90 ||

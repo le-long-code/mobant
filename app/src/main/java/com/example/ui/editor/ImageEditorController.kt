@@ -46,21 +46,38 @@ class ImageEditorController(
     private val _preCropBitmap = MutableStateFlow<Bitmap?>(null)
     val preCropBitmap: StateFlow<Bitmap?> = _preCropBitmap.asStateFlow()
 
+    private val _originalBitmap = MutableStateFlow<Bitmap?>(null)
+    val originalBitmap: StateFlow<Bitmap?> = _originalBitmap.asStateFlow()
+
     private val _filterThumbnails = MutableStateFlow<Map<ImageFilterPreset, Bitmap>>(emptyMap())
     val filterThumbnails: StateFlow<Map<ImageFilterPreset, Bitmap>> = _filterThumbnails.asStateFlow()
 
     private var basePreviewBitmap: Bitmap? = null
+    private var loadSourceJob: Job? = null
     private var renderJob: Job? = null
     private var autoSaveRecipeJob: Job? = null
     private var nextOverlayId = System.currentTimeMillis()
 
     fun openSource(source: ImageEditorSource, fromMiniApp: String, restoreSavedRecipe: Boolean = true) {
         autoSaveRecipeJob?.cancel()
-        scope.launch {
+        renderJob?.cancel()
+        loadSourceJob?.cancel()
+        basePreviewBitmap = null
+        _originalBitmap.value = null
+        _previewBitmap.value = null
+        _preCropBitmap.value = null
+        _filterThumbnails.value = emptyMap()
+        loadSourceJob = scope.launch {
             _stateFlow.update {
                 it.copy(
                     source = source,
+                    originalWidth = 0,
+                    originalHeight = 0,
+                    outputWidth = 0,
+                    outputHeight = 0,
+                    histogram = null,
                     isLoadingSource = true,
+                    isProcessingPreview = false,
                     errorMessage = null,
                     recipe = ImageEditRecipe(),
                     undoStack = emptyList(),
@@ -83,7 +100,13 @@ class ImageEditorController(
             if (loaded == null) {
                 _stateFlow.update {
                     it.copy(
+                        originalWidth = 0,
+                        originalHeight = 0,
+                        outputWidth = 0,
+                        outputHeight = 0,
+                        histogram = null,
                         isLoadingSource = false,
+                        isProcessingPreview = false,
                         errorMessage = "Could not load image '${source.displayName}'.",
                     )
                 }
@@ -105,6 +128,7 @@ class ImageEditorController(
                 ?: ExportResizePreset.ORIGINAL
 
             basePreviewBitmap = loaded
+            _originalBitmap.value = loaded
             _stateFlow.update {
                 it.copy(
                     originalWidth = if (origDims.first > 0) origDims.first else loaded.width,
