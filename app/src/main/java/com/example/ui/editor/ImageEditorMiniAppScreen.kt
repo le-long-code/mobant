@@ -75,7 +75,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.core.miniapp.MiniAppId
+import com.example.core.profile.EffectiveProfileFeatures
+import com.example.core.profile.ProfileFeatureGroup
 import com.example.data.local.WorkspaceArtifactEntity
+import com.example.ui.profile.ProfileUpgradeHintPill
 import com.example.ui.viewmodel.MobantUiState
 import com.example.ui.viewmodel.MobantViewModel
 
@@ -132,19 +135,24 @@ fun ImageEditorMiniAppScreen(
         uiState.artifacts.filter { isEditableImageFile(it.mimeType, it.name) }
     }
 
+    val features = uiState.profile.features
+
     if (editorState.source == null) {
         ImageEditorEmptyState(
+            features = features,
             workspaceImageCount = workspaceImages.size,
             errorMessage = editorState.errorMessage,
             onPickPhoto = launchPhotoPicker,
             onBrowseWorkspace = { showWorkspacePicker = true },
             onOpenCamera = { viewModel.navigateTo(MiniAppId.CAMERA) },
             onOpenBatch = { showBatchEditor = true },
+            onCustomizeTools = { viewModel.openProfileSettings(ProfileFeatureGroup.IMAGE_EDITOR) },
             modifier = modifier,
         )
     } else {
         Column(modifier = modifier.fillMaxSize()) {
             EditorTopActionBar(
+                features = features,
                 editorState = editorState,
                 onPickNew = launchPhotoPicker,
                 onOpenWorkspace = { showWorkspacePicker = true },
@@ -196,6 +204,7 @@ fun ImageEditorMiniAppScreen(
                         )
 
                         EditorInspectorDeck(
+                            features = features,
                             editorState = editorState,
                             filterThumbnails = filterThumbnails,
                             activeTargetFolder = uiState.activeTargetFolder,
@@ -261,6 +270,7 @@ fun ImageEditorMiniAppScreen(
                         )
 
                         EditorInspectorDeck(
+                            features = features,
                             editorState = editorState,
                             filterThumbnails = filterThumbnails,
                             activeTargetFolder = uiState.activeTargetFolder,
@@ -359,6 +369,7 @@ fun ImageEditorMiniAppScreen(
 
 @Composable
 private fun EditorTopActionBar(
+    features: EffectiveProfileFeatures,
     editorState: ImageEditorUiState,
     onPickNew: () -> Unit,
     onOpenWorkspace: () -> Unit,
@@ -418,8 +429,10 @@ private fun EditorTopActionBar(
                 IconButton(onClick = onOpenWorkspace, modifier = Modifier.testTag("editor_open_workspace_button")) {
                     Icon(Icons.Filled.FolderCopy, contentDescription = "Open workspace image")
                 }
-                IconButton(onClick = onOpenBatch, modifier = Modifier.testTag("editor_open_batch_button")) {
-                    Icon(Icons.Filled.AutoAwesomeMotion, contentDescription = "Batch edit images")
+                if (features.editorHistogramAndBatch) {
+                    IconButton(onClick = onOpenBatch, modifier = Modifier.testTag("editor_open_batch_button")) {
+                        Icon(Icons.Filled.AutoAwesomeMotion, contentDescription = "Batch edit images")
+                    }
                 }
                 IconButton(
                     onClick = onUndo,
@@ -435,25 +448,29 @@ private fun EditorTopActionBar(
                 ) {
                     Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Redo")
                 }
-                IconButton(
-                    onClick = onToggleCompare,
-                    modifier = Modifier.testTag("editor_compare_button"),
-                ) {
-                    Icon(
-                        Icons.Filled.Compare,
-                        contentDescription = "Compare original",
-                        tint = if (editorState.compareOriginal) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface,
-                    )
+                if (features.editorMarkupAndCompare) {
+                    IconButton(
+                        onClick = onToggleCompare,
+                        modifier = Modifier.testTag("editor_compare_button"),
+                    ) {
+                        Icon(
+                            Icons.Filled.Compare,
+                            contentDescription = "Compare original",
+                            tint = if (editorState.compareOriginal) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                 }
-                IconButton(
-                    onClick = onToggleHistogram,
-                    modifier = Modifier.testTag("editor_histogram_toggle"),
-                ) {
-                    Icon(
-                        Icons.Filled.BarChart,
-                        contentDescription = "Toggle histogram",
-                        tint = if (editorState.showHistogram) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                    )
+                if (features.editorHistogramAndBatch) {
+                    IconButton(
+                        onClick = onToggleHistogram,
+                        modifier = Modifier.testTag("editor_histogram_toggle"),
+                    ) {
+                        Icon(
+                            Icons.Filled.BarChart,
+                            contentDescription = "Toggle histogram",
+                            tint = if (editorState.showHistogram) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                 }
                 IconButton(
                     onClick = onResetAll,
@@ -479,6 +496,7 @@ private fun EditorTopActionBar(
 
 @Composable
 private fun EditorInspectorDeck(
+    features: EffectiveProfileFeatures,
     editorState: ImageEditorUiState,
     filterThumbnails: Map<ImageFilterPreset, Bitmap>,
     activeTargetFolder: String,
@@ -513,6 +531,22 @@ private fun EditorInspectorDeck(
     onShare: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val availableTabs = remember(
+        features.editorToneAdjustments,
+        features.editorMarkupAndCompare,
+        features.editorAdvancedExport,
+    ) {
+        buildList {
+            if (features.editorToneAdjustments) add(EditorToolTab.ADJUST)
+            add(EditorToolTab.FILTERS)
+            add(EditorToolTab.CROP)
+            add(EditorToolTab.TRANSFORM)
+            if (features.editorMarkupAndCompare) add(EditorToolTab.MARKUP)
+            if (features.editorAdvancedExport) add(EditorToolTab.EXPORT)
+        }
+    }
+    val effectiveTab = if (editorState.activeTab in availableTabs) editorState.activeTab else EditorToolTab.FILTERS
+
     Card(
         modifier = modifier,
         shape = RoundedCornerShape(20.dp),
@@ -528,7 +562,7 @@ private fun EditorInspectorDeck(
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                EditorToolTab.entries.forEach { tab ->
+                availableTabs.forEach { tab ->
                     val icon = when (tab) {
                         EditorToolTab.ADJUST -> Icons.Filled.Tune
                         EditorToolTab.FILTERS -> Icons.Filled.AutoFixHigh
@@ -538,7 +572,7 @@ private fun EditorInspectorDeck(
                         EditorToolTab.EXPORT -> Icons.Filled.Download
                     }
                     FilterChip(
-                        selected = editorState.activeTab == tab,
+                        selected = effectiveTab == tab,
                         onClick = { onSelectTab(tab) },
                         leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         label = { Text(tab.label, maxLines = 1) },
@@ -554,7 +588,7 @@ private fun EditorInspectorDeck(
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 14.dp, vertical = 8.dp),
             ) {
-                when (editorState.activeTab) {
+                when (effectiveTab) {
                     EditorToolTab.ADJUST -> AdjustToolPanel(
                         adjustments = editorState.recipe.adjustments,
                         onAutoEnhance = onAutoEnhance,
@@ -620,12 +654,14 @@ private fun EditorInspectorDeck(
 
 @Composable
 private fun ImageEditorEmptyState(
+    features: EffectiveProfileFeatures,
     workspaceImageCount: Int,
     errorMessage: String?,
     onPickPhoto: () -> Unit,
     onBrowseWorkspace: () -> Unit,
     onOpenCamera: () -> Unit,
     onOpenBatch: () -> Unit,
+    onCustomizeTools: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Box(
@@ -659,9 +695,13 @@ private fun ImageEditorEmptyState(
                         )
                     }
                 }
-                Text("Expert Image Editor", style = MaterialTheme.typography.headlineSmall)
+                Text("Image Editor", style = MaterialTheme.typography.headlineSmall)
                 Text(
-                    "Non-destructive exposure & color grading, 10 film presets, live RGB histogram, crop & straighten, redaction/markup, and lossless export.",
+                    if (!features.editorToneAdjustments && !features.editorHistogramAndBatch) {
+                        "Pick a photo to apply filters, crop, rotate, and save right away."
+                    } else {
+                        "Non-destructive exposure & color grading, 10 film presets, live RGB histogram, crop & straighten, redaction/markup, and lossless export."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -704,15 +744,22 @@ private fun ImageEditorEmptyState(
                         Text("Camera")
                     }
                 }
-                OutlinedButton(
-                    onClick = onOpenBatch,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("editor_empty_batch_button"),
-                ) {
-                    Icon(Icons.Filled.AutoAwesomeMotion, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Batch Edit Workspace Images")
+                if (features.editorHistogramAndBatch) {
+                    OutlinedButton(
+                        onClick = onOpenBatch,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("editor_empty_batch_button"),
+                    ) {
+                        Icon(Icons.Filled.AutoAwesomeMotion, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Batch Edit Workspace Images")
+                    }
+                } else {
+                    ProfileUpgradeHintPill(
+                        text = "Adjust sliders, markup, histogram, and batch tools are hidden on this profile.",
+                        onAction = onCustomizeTools,
+                    )
                 }
             }
         }

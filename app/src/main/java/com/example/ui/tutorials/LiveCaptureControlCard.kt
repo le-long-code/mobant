@@ -96,6 +96,7 @@ fun LiveCaptureControlCard(
     onStopCapture: () -> Unit,
     onPinQuickTile: () -> Unit,
     onSmartConfigChange: (SmartCaptureConfig) -> Unit = {},
+    allowSmartFilters: Boolean = true,
     compactDocked: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -198,22 +199,24 @@ fun LiveCaptureControlCard(
                         modifier = Modifier.testTag("capture_timer_toggle_chip"),
                     )
 
-                    FilterChip(
-                        selected = showSmartFilters,
-                        onClick = {
-                            showSmartFilters = !showSmartFilters
-                            if (showSmartFilters) showTimerPicker = false
-                        },
-                        label = { Text("Smart") },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Filled.Tune,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        },
-                        modifier = Modifier.testTag("capture_smart_filters_toggle_chip"),
-                    )
+                    if (allowSmartFilters) {
+                        FilterChip(
+                            selected = showSmartFilters,
+                            onClick = {
+                                showSmartFilters = !showSmartFilters
+                                if (showSmartFilters) showTimerPicker = false
+                            },
+                            label = { Text("Smart") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Tune,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
+                            modifier = Modifier.testTag("capture_smart_filters_toggle_chip"),
+                        )
+                    }
 
                     if (!compactDocked) {
                         TextButton(
@@ -257,7 +260,7 @@ fun LiveCaptureControlCard(
                 }
             }
 
-            AnimatedVisibility(visible = showSmartFilters) {
+            AnimatedVisibility(visible = allowSmartFilters && showSmartFilters) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),

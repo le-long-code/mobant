@@ -11,6 +11,11 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.BuildConfig
 import com.example.core.miniapp.ArtifactKind
+import com.example.core.miniapp.MiniAppId
+import com.example.core.profile.ProfileFeatureKey
+import com.example.core.profile.ProfileFeatureResolver
+import com.example.core.profile.UserProfileLevel
+import com.example.core.profile.UserProfileState
 import com.example.data.local.HandoffEventEntity
 import com.example.data.local.ImageEditRecipeEntity
 import com.example.data.local.MobantDatabase
@@ -55,6 +60,22 @@ class MobantRepository(private val context: Context) {
 
     val darkThemePreference: Flow<Boolean?> = context.mobantPrefsDataStore.data.map { prefs ->
         prefs[KEY_DARK_THEME_OVERRIDE]
+    }
+
+    val userProfileState: Flow<UserProfileState> = context.mobantPrefsDataStore.data.map { prefs ->
+        val base = UserProfileLevel.fromStored(prefs[KEY_PROFILE_BASE])
+        val overrides = ProfileFeatureResolver.decodeOverrides(prefs[KEY_PROFILE_OVERRIDES])
+        val sortByUsage = prefs[KEY_PROFILE_SORT_BY_USAGE] ?: false
+        val pinned = ProfileFeatureResolver.decodePinned(prefs[KEY_PROFILE_PINNED_APPS])
+        val counts = ProfileFeatureResolver.decodeLaunchCounts(prefs[KEY_PROFILE_LAUNCH_COUNTS])
+        UserProfileState(
+            baseProfile = base,
+            overrides = overrides,
+            features = ProfileFeatureResolver.resolve(base, overrides),
+            sortByUsage = sortByUsage,
+            pinnedMiniApps = pinned,
+            launchCounts = counts,
+        )
     }
 
     val githubRepoSlug: Flow<String> = context.mobantPrefsDataStore.data.map { prefs ->
@@ -588,6 +609,81 @@ class MobantRepository(private val context: Context) {
         )
     }
 
+    suspend fun setBaseProfile(level: UserProfileLevel, clearOverrides: Boolean = true) {
+        context.mobantPrefsDataStore.edit { prefs ->
+            prefs[KEY_PROFILE_BASE] = level.name
+            if (clearOverrides) {
+                prefs.remove(KEY_PROFILE_OVERRIDES)
+            }
+        }
+    }
+
+    suspend fun restoreProfileSnapshot(
+        level: UserProfileLevel,
+        overrides: Map<ProfileFeatureKey, Boolean>,
+    ) {
+        context.mobantPrefsDataStore.edit { prefs ->
+            prefs[KEY_PROFILE_BASE] = level.name
+            if (overrides.isEmpty()) {
+                prefs.remove(KEY_PROFILE_OVERRIDES)
+            } else {
+                prefs[KEY_PROFILE_OVERRIDES] = ProfileFeatureResolver.encodeOverrides(overrides)
+            }
+        }
+    }
+
+    suspend fun setProfileOverride(key: ProfileFeatureKey, value: Boolean) {
+        context.mobantPrefsDataStore.edit { prefs ->
+            val base = UserProfileLevel.fromStored(prefs[KEY_PROFILE_BASE])
+            val current = ProfileFeatureResolver.decodeOverrides(prefs[KEY_PROFILE_OVERRIDES]).toMutableMap()
+            if (value == key.defaultFor(base)) {
+                current.remove(key)
+            } else {
+                current[key] = value
+            }
+            if (current.isEmpty()) {
+                prefs.remove(KEY_PROFILE_OVERRIDES)
+            } else {
+                prefs[KEY_PROFILE_OVERRIDES] = ProfileFeatureResolver.encodeOverrides(current)
+            }
+        }
+    }
+
+    suspend fun resetProfileOverrides() {
+        context.mobantPrefsDataStore.edit { prefs ->
+            prefs.remove(KEY_PROFILE_OVERRIDES)
+        }
+    }
+
+    suspend fun setSortMiniAppsByUsage(enabled: Boolean) {
+        context.mobantPrefsDataStore.edit { prefs ->
+            prefs[KEY_PROFILE_SORT_BY_USAGE] = enabled
+        }
+    }
+
+    suspend fun togglePinnedMiniApp(id: MiniAppId) {
+        context.mobantPrefsDataStore.edit { prefs ->
+            val current = ProfileFeatureResolver.decodePinned(prefs[KEY_PROFILE_PINNED_APPS]).toMutableSet()
+            if (!current.add(id)) {
+                current.remove(id)
+            }
+            if (current.isEmpty()) {
+                prefs.remove(KEY_PROFILE_PINNED_APPS)
+            } else {
+                prefs[KEY_PROFILE_PINNED_APPS] = ProfileFeatureResolver.encodePinned(current)
+            }
+        }
+    }
+
+    suspend fun incrementMiniAppLaunchCount(id: MiniAppId) {
+        if (id == MiniAppId.HUB || id == MiniAppId.PROFILE_SETTINGS) return
+        context.mobantPrefsDataStore.edit { prefs ->
+            val current = ProfileFeatureResolver.decodeLaunchCounts(prefs[KEY_PROFILE_LAUNCH_COUNTS]).toMutableMap()
+            current[id] = (current[id] ?: 0) + 1
+            prefs[KEY_PROFILE_LAUNCH_COUNTS] = ProfileFeatureResolver.encodeLaunchCounts(current)
+        }
+    }
+
     companion object {
         private val KEY_WORKSPACE_SEEDED = booleanPreferencesKey("workspace_seeded_v1")
         private val KEY_ACTIVE_TARGET_FOLDER = stringPreferencesKey("active_target_folder")
@@ -601,5 +697,10 @@ class MobantRepository(private val context: Context) {
         private val KEY_STREAM_SENSITIVITY = stringPreferencesKey("stream_sensitivity")
         private val KEY_STREAM_FORMAT = stringPreferencesKey("stream_format")
         private val KEY_STREAM_MIRROR_FRONT = booleanPreferencesKey("stream_mirror_front")
+        private val KEY_PROFILE_BASE = stringPreferencesKey("profile_base_level")
+        private val KEY_PROFILE_OVERRIDES = stringPreferencesKey("profile_overrides_kv")
+        private val KEY_PROFILE_SORT_BY_USAGE = booleanPreferencesKey("profile_sort_by_usage")
+        private val KEY_PROFILE_PINNED_APPS = stringPreferencesKey("profile_pinned_apps")
+        private val KEY_PROFILE_LAUNCH_COUNTS = stringPreferencesKey("profile_launch_counts")
     }
 }

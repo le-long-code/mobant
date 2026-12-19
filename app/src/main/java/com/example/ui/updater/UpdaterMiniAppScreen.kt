@@ -111,6 +111,7 @@ fun UpdaterMiniAppScreen(
                 ) {
                     InstalledAndConfigCard(
                         updater = updater,
+                        showRepoConfig = uiState.profile.features.updatesRepoConfig,
                         repoInput = repoInput,
                         onRepoInputChange = { repoInput = it },
                         showRepoEditor = showRepoEditor,
@@ -196,6 +197,7 @@ fun UpdaterMiniAppScreen(
                 ) {
                     InstalledAndConfigCard(
                         updater = updater,
+                        showRepoConfig = uiState.profile.features.updatesRepoConfig,
                         repoInput = repoInput,
                         onRepoInputChange = { repoInput = it },
                         showRepoEditor = showRepoEditor,
@@ -240,6 +242,7 @@ fun UpdaterMiniAppScreen(
 @Composable
 private fun InstalledAndConfigCard(
     updater: UpdaterUiState,
+    showRepoConfig: Boolean,
     repoInput: String,
     onRepoInputChange: (String) -> Unit,
     showRepoEditor: Boolean,
@@ -276,53 +279,61 @@ private fun InstalledAndConfigCard(
                     Column {
                         Text("App Updater", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "Installed: v${updater.installedVersionName} (build ${updater.installedVersionCode})",
+                            if (showRepoConfig) {
+                                "Installed: v${updater.installedVersionName} (build ${updater.installedVersionCode})"
+                            } else {
+                                "Version ${updater.installedVersionName}"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
-                IconButton(
-                    onClick = onToggleRepoEditor,
-                    modifier = Modifier.testTag("updater_toggle_repo_editor"),
-                ) {
-                    Icon(Icons.Filled.Settings, contentDescription = "Configure GitHub repository")
-                }
-            }
-
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Release Source", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(
-                            text = updater.repoSlug.ifBlank { "Not configured (enter owner/repo)" },
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (updater.lastCheckedAtMs != null) {
-                        val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
-                        Text(
-                            "Checked ${fmt.format(Date(updater.lastCheckedAtMs))}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                if (showRepoConfig || updater.repoSlug.isBlank()) {
+                    IconButton(
+                        onClick = onToggleRepoEditor,
+                        modifier = Modifier.testTag("updater_toggle_repo_editor"),
+                    ) {
+                        Icon(Icons.Filled.Settings, contentDescription = "Configure GitHub repository")
                     }
                 }
             }
 
-            AnimatedVisibility(visible = showRepoEditor) {
+            if (showRepoConfig || updater.repoSlug.isBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Release Source", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                text = updater.repoSlug.ifBlank { "Not configured (enter owner/repo)" },
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (updater.lastCheckedAtMs != null) {
+                            val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+                            Text(
+                                "Checked ${fmt.format(Date(updater.lastCheckedAtMs))}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = (showRepoConfig || updater.repoSlug.isBlank()) && showRepoEditor) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = repoInput,

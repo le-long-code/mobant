@@ -8,6 +8,9 @@
     <string name="nav_tutorials">Tutorials</string>
     <string name="nav_updates">Updates</string>
     <string name="nav_docs">Guide &amp; Docs</string>
+    <string name="nav_profile">Profile</string>
+    <string name="profile_back_home">Back to Home</string>
+    <string name="profile_customize_badge">Customize</string>
     <string name="camera_permission_title">Camera access required</string>
     <string name="camera_permission_rationale">MOBANT uses CameraX to capture photos, record video clips, and decode QR codes directly into your File Manager workspace.</string>
     <string name="grant_camera_permission">Enable Camera</string>

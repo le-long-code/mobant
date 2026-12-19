@@ -98,8 +98,11 @@ import com.example.capture.LiveCaptureState
 import com.example.capture.TutorialCaptureController
 import com.example.capture.formatCaptureInterval
 import com.example.core.miniapp.ArtifactKind
+import com.example.core.profile.EffectiveProfileFeatures
+import com.example.core.profile.ProfileFeatureGroup
 import com.example.data.local.TutorialProjectEntity
 import com.example.data.local.TutorialStepEntity
+import com.example.ui.profile.ProfileUpgradeHintPill
 import com.example.ui.viewmodel.MobantUiState
 import com.example.ui.viewmodel.MobantViewModel
 import kotlinx.coroutines.launch
@@ -263,8 +266,11 @@ fun TutorialsMiniAppScreen(
         }
     }
 
+    val features = uiState.profile.features
+
     if (selectedProject == null) {
         TutorialsEmptyZeroState(
+            features = features,
             liveCapture = liveCapture,
             onIntervalChange = { ms -> viewModel.setTutorialCaptureInterval(null, ms) },
             onCreateProject = { showCreateDialog = true },
@@ -278,6 +284,7 @@ fun TutorialsMiniAppScreen(
             onSmartConfigChange = viewModel::setSmartCaptureConfig,
             onImportPdf = launchPdfPicker,
             onOpenPdfRepo = openPdfRepo,
+            onCustomizeTools = { viewModel.openProfileSettings(ProfileFeatureGroup.TUTORIALS) },
             modifier = modifier,
         )
     } else {
@@ -295,6 +302,7 @@ fun TutorialsMiniAppScreen(
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     TutorialProjectAndFilmstripPane(
+                        features = features,
                         projects = tutorialState.projects,
                         selectedProject = selectedProject,
                         steps = steps,
@@ -369,6 +377,7 @@ fun TutorialsMiniAppScreen(
                         )
                     } else {
                         TutorialProjectAndFilmstripPane(
+                            features = features,
                             projects = tutorialState.projects,
                             selectedProject = selectedProject,
                             steps = steps,
@@ -678,6 +687,7 @@ fun TutorialsMiniAppScreen(
 
 @Composable
 private fun TutorialsEmptyZeroState(
+    features: EffectiveProfileFeatures,
     liveCapture: LiveCaptureState,
     onIntervalChange: (Long) -> Unit,
     onCreateProject: () -> Unit,
@@ -691,8 +701,10 @@ private fun TutorialsEmptyZeroState(
     onSmartConfigChange: (com.example.capture.SmartCaptureConfig) -> Unit,
     onImportPdf: () -> Unit,
     onOpenPdfRepo: () -> Unit,
+    onCustomizeTools: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val isSimplified = !features.tutorialScreenCapture && !features.tutorialAdvancedExport
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -718,9 +730,13 @@ private fun TutorialsEmptyZeroState(
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(48.dp),
                 )
-                Text("Tutorial Slideshow Builder", style = MaterialTheme.typography.headlineSmall)
+                Text("Tutorials", style = MaterialTheme.typography.headlineSmall)
                 Text(
-                    "Capture live screen walkthroughs, snap frames from a CameraX video stream, extract video frames, import photos/documents, paste clipboard images, or generate section title cards.",
+                    if (isSimplified) {
+                        "Create a step-by-step guide from photos or camera shots, then present or export as PDF."
+                    } else {
+                        "Capture live screen walkthroughs, snap frames from a CameraX video stream, extract video frames, import photos/documents, paste clipboard images, or generate section title cards."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -743,45 +759,57 @@ private fun TutorialsEmptyZeroState(
                         Text("Open Camera")
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    FilledTonalButton(
-                        onClick = onOpenPdfRepo,
-                        modifier = Modifier.testTag("tutorials_open_repo_zero_button"),
-                    ) {
-                        Icon(Icons.Filled.Verified, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("PDF Repo")
-                    }
-                    OutlinedButton(
-                        onClick = onImportPdf,
-                        modifier = Modifier.testTag("tutorials_import_pdf_zero_button"),
-                    ) {
-                        Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Import PDF")
+                if (features.tutorialAdvancedExport) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        FilledTonalButton(
+                            onClick = onOpenPdfRepo,
+                            modifier = Modifier.testTag("tutorials_open_repo_zero_button"),
+                        ) {
+                            Icon(Icons.Filled.Verified, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("PDF Repo")
+                        }
+                        OutlinedButton(
+                            onClick = onImportPdf,
+                            modifier = Modifier.testTag("tutorials_import_pdf_zero_button"),
+                        ) {
+                            Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Import PDF")
+                        }
                     }
                 }
             }
         }
 
-        LiveCaptureControlCard(
-            liveCapture = liveCapture,
-            intervalMs = liveCapture.intervalMs,
-            onIntervalChange = onIntervalChange,
-            onSelectConsentMode = onSelectConsentMode,
-            onStartCapture = onStartLiveCapture,
-            onSnapNow = onSnapNow,
-            onTogglePause = onTogglePause,
-            onStopCapture = onStopCapture,
-            onPinQuickTile = onPinQuickTile,
-            onSmartConfigChange = onSmartConfigChange,
-            modifier = Modifier.fillMaxWidth(0.92f),
-        )
+        if (features.tutorialScreenCapture) {
+            LiveCaptureControlCard(
+                liveCapture = liveCapture,
+                intervalMs = liveCapture.intervalMs,
+                onIntervalChange = onIntervalChange,
+                onSelectConsentMode = onSelectConsentMode,
+                onStartCapture = onStartLiveCapture,
+                onSnapNow = onSnapNow,
+                onTogglePause = onTogglePause,
+                onStopCapture = onStopCapture,
+                onPinQuickTile = onPinQuickTile,
+                onSmartConfigChange = onSmartConfigChange,
+                allowSmartFilters = features.tutorialSmartCaptureFilters,
+                modifier = Modifier.fillMaxWidth(0.92f),
+            )
+        } else {
+            ProfileUpgradeHintPill(
+                text = "Screen capture, OCR, and PDF import are hidden on this profile.",
+                onAction = onCustomizeTools,
+                modifier = Modifier.fillMaxWidth(0.92f),
+            )
+        }
     }
 }
 
 @Composable
 private fun TutorialProjectAndFilmstripPane(
+    features: EffectiveProfileFeatures,
     projects: List<TutorialProjectEntity>,
     selectedProject: TutorialProjectEntity,
     steps: List<TutorialStepEntity>,
@@ -896,13 +924,15 @@ private fun TutorialProjectAndFilmstripPane(
                 Spacer(Modifier.width(4.dp))
                 Text("New")
             }
-            FilledTonalButton(
-                onClick = onOpenPdfRepo,
-                modifier = Modifier.testTag("tutorials_open_repo_button"),
-            ) {
-                Icon(Icons.Filled.Verified, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Repo")
+            if (features.tutorialAdvancedExport) {
+                FilledTonalButton(
+                    onClick = onOpenPdfRepo,
+                    modifier = Modifier.testTag("tutorials_open_repo_button"),
+                ) {
+                    Icon(Icons.Filled.Verified, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Repo")
+                }
             }
         }
 
@@ -981,15 +1011,17 @@ private fun TutorialProjectAndFilmstripPane(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Button(
-                                onClick = onOpenInputSources,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("tutorial_add_source_button"),
-                            ) {
-                                Icon(Icons.Filled.AddCircleOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Add Source", maxLines = 1)
+                            if (features.tutorialScreenCapture || features.tutorialVideoExtract || features.tutorialAdvancedExport) {
+                                Button(
+                                    onClick = onOpenInputSources,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("tutorial_add_source_button"),
+                                ) {
+                                    Icon(Icons.Filled.AddCircleOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Add Source", maxLines = 1)
+                                }
                             }
                             OutlinedButton(
                                 onClick = onImportScreenshots,
@@ -1013,58 +1045,64 @@ private fun TutorialProjectAndFilmstripPane(
                             }
                         }
 
-                        // Quick Input Source Chips
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            FilterChip(
-                                selected = false,
-                                onClick = onOpenCameraStream,
-                                label = { Text("Camera Stream") },
-                                leadingIcon = {
-                                    Icon(Icons.Filled.Videocam, contentDescription = null, modifier = Modifier.size(16.dp))
-                                },
-                                modifier = Modifier.testTag("tutorial_quick_camera_stream_chip"),
-                            )
-                            FilterChip(
-                                selected = false,
-                                onClick = onOpenVideoPicker,
-                                label = { Text("Video Frames") },
-                                leadingIcon = {
-                                    Icon(Icons.Filled.Movie, contentDescription = null, modifier = Modifier.size(16.dp))
-                                },
-                                modifier = Modifier.testTag("tutorial_quick_video_chip"),
-                            )
-                            FilterChip(
-                                selected = false,
-                                onClick = onPasteClipboard,
-                                label = { Text("Clipboard") },
-                                leadingIcon = {
-                                    Icon(Icons.Filled.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
-                                },
-                                modifier = Modifier.testTag("tutorial_quick_clipboard_chip"),
-                            )
-                            FilterChip(
-                                selected = false,
-                                onClick = onImportPdf,
-                                label = { Text("Import PDF") },
-                                leadingIcon = {
-                                    Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
-                                },
-                                modifier = Modifier.testTag("tutorial_quick_pdf_chip"),
-                            )
-                            FilterChip(
-                                selected = false,
-                                onClick = onOpenTitleCard,
-                                label = { Text("Title Card") },
-                                leadingIcon = {
-                                    Icon(Icons.Filled.Title, contentDescription = null, modifier = Modifier.size(16.dp))
-                                },
-                                modifier = Modifier.testTag("tutorial_quick_title_card_chip"),
-                            )
+                        if (features.tutorialVideoExtract || features.tutorialAdvancedExport) {
+                            // Quick Input Source Chips
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                if (features.tutorialVideoExtract) {
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = onOpenCameraStream,
+                                        label = { Text("Camera Stream") },
+                                        leadingIcon = {
+                                            Icon(Icons.Filled.Videocam, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        },
+                                        modifier = Modifier.testTag("tutorial_quick_camera_stream_chip"),
+                                    )
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = onOpenVideoPicker,
+                                        label = { Text("Video Frames") },
+                                        leadingIcon = {
+                                            Icon(Icons.Filled.Movie, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        },
+                                        modifier = Modifier.testTag("tutorial_quick_video_chip"),
+                                    )
+                                }
+                                if (features.tutorialAdvancedExport) {
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = onPasteClipboard,
+                                        label = { Text("Clipboard") },
+                                        leadingIcon = {
+                                            Icon(Icons.Filled.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        },
+                                        modifier = Modifier.testTag("tutorial_quick_clipboard_chip"),
+                                    )
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = onImportPdf,
+                                        label = { Text("Import PDF") },
+                                        leadingIcon = {
+                                            Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        },
+                                        modifier = Modifier.testTag("tutorial_quick_pdf_chip"),
+                                    )
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = onOpenTitleCard,
+                                        label = { Text("Title Card") },
+                                        leadingIcon = {
+                                            Icon(Icons.Filled.Title, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        },
+                                        modifier = Modifier.testTag("tutorial_quick_title_card_chip"),
+                                    )
+                                }
+                            }
                         }
 
                         Row(
@@ -1104,7 +1142,7 @@ private fun TutorialProjectAndFilmstripPane(
         }
 
         // Search OCR + titles + instructions & undo banner
-        if (steps.isNotEmpty()) {
+        if (features.tutorialTriageAndOcr && steps.isNotEmpty()) {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = onSearchQueryChange,
@@ -1177,20 +1215,22 @@ private fun TutorialProjectAndFilmstripPane(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                FilterChip(
-                    selected = false,
-                    onClick = onOpenTriage,
-                    enabled = steps.isNotEmpty(),
-                    label = { Text(if (isIndexingOcr) "OCR…" else "Triage") },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Filled.FilterAlt,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    },
-                    modifier = Modifier.testTag("tutorial_open_triage_chip"),
-                )
+                if (features.tutorialTriageAndOcr) {
+                    FilterChip(
+                        selected = false,
+                        onClick = onOpenTriage,
+                        enabled = steps.isNotEmpty(),
+                        label = { Text(if (isIndexingOcr) "OCR…" else "Triage") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.FilterAlt,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                        modifier = Modifier.testTag("tutorial_open_triage_chip"),
+                    )
+                }
                 if (isAwayFromLatest && displayedSteps.isNotEmpty() && searchQuery.isBlank()) {
                     TextButton(
                         onClick = {
@@ -1265,20 +1305,23 @@ private fun TutorialProjectAndFilmstripPane(
             }
         }
 
-        // Bottom-Docked Live Capture Controls: always visible & directly adjacent to the latest slides
-        LiveCaptureControlCard(
-            liveCapture = liveCapture,
-            intervalMs = selectedProject.captureIntervalMs,
-            onIntervalChange = { ms -> viewModel.setTutorialCaptureInterval(selectedProject.id, ms) },
-            onSelectConsentMode = viewModel::setCaptureConsentMode,
-            onStartCapture = onStartLiveCapture,
-            onSnapNow = viewModel::snapLiveCaptureNow,
-            onTogglePause = viewModel::togglePauseLiveCapture,
-            onStopCapture = viewModel::stopLiveCapture,
-            onPinQuickTile = onPinQuickTile,
-            onSmartConfigChange = viewModel::setSmartCaptureConfig,
-            compactDocked = true,
-        )
+        // Bottom-Docked Live Capture Controls (Member / Master or customized Starter)
+        if (features.tutorialScreenCapture) {
+            LiveCaptureControlCard(
+                liveCapture = liveCapture,
+                intervalMs = selectedProject.captureIntervalMs,
+                onIntervalChange = { ms -> viewModel.setTutorialCaptureInterval(selectedProject.id, ms) },
+                onSelectConsentMode = viewModel::setCaptureConsentMode,
+                onStartCapture = onStartLiveCapture,
+                onSnapNow = viewModel::snapLiveCaptureNow,
+                onTogglePause = viewModel::togglePauseLiveCapture,
+                onStopCapture = viewModel::stopLiveCapture,
+                onPinQuickTile = onPinQuickTile,
+                onSmartConfigChange = viewModel::setSmartCaptureConfig,
+                allowSmartFilters = features.tutorialSmartCaptureFilters,
+                compactDocked = true,
+            )
+        }
     }
 }
 

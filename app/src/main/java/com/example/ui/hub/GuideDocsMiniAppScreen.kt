@@ -40,31 +40,46 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import com.example.core.profile.ProfileFeatureGroup
+import com.example.ui.profile.ProfileUpgradeHintPill
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.viewmodel.MobantUiState
+import com.example.ui.viewmodel.MobantViewModel
 
 @Composable
 fun GuideDocsMiniAppScreen(
+    uiState: MobantUiState,
+    viewModel: MobantViewModel,
     modifier: Modifier = Modifier,
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val clipboard = LocalClipboardManager.current
+    val showDevTabs = uiState.profile.features.docsDeveloperTabs
 
-    val tabs = listOf(
-        "Tablet APK Install" to Icons.Filled.Android,
-        "User Guide" to Icons.Filled.MenuBook,
-        "Developer Guide" to Icons.Filled.Code,
-        "AI Agent Spec" to Icons.Filled.SmartToy,
-        "AI Cost Analysis" to Icons.Filled.AttachMoney,
-    )
+    val tabs = if (showDevTabs) {
+        listOf(
+            "Tablet APK Install" to Icons.Filled.Android,
+            "User Guide" to Icons.Filled.MenuBook,
+            "Developer Guide" to Icons.Filled.Code,
+            "AI Agent Spec" to Icons.Filled.SmartToy,
+            "AI Cost Analysis" to Icons.Filled.AttachMoney,
+        )
+    } else {
+        listOf(
+            "Quick Start" to Icons.Filled.Android,
+            "User Guide" to Icons.Filled.MenuBook,
+        )
+    }
+    val safeTab = selectedTab.coerceIn(0, tabs.lastIndex)
 
     Column(modifier = modifier.fillMaxSize()) {
         PrimaryScrollableTabRow(
-            selectedTabIndex = selectedTab,
+            selectedTabIndex = safeTab,
             edgePadding = 12.dp,
         ) {
             tabs.forEachIndexed { index, (title, icon) ->
                 Tab(
-                    selected = selectedTab == index,
+                    selected = safeTab == index,
                     onClick = { selectedTab = index },
                     text = { Text(title, maxLines = 1) },
                     icon = { Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp)) },
@@ -80,12 +95,19 @@ fun GuideDocsMiniAppScreen(
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            when (selectedTab) {
+            when (safeTab) {
                 0 -> TabletApkInstallGuideSection(onCopy = { clipboard.setText(AnnotatedString(it)) })
                 1 -> UserGuideSection()
                 2 -> DeveloperGuideSection()
                 3 -> AgentContractSection()
                 else -> CostAnalysisSection()
+            }
+
+            if (!showDevTabs) {
+                ProfileUpgradeHintPill(
+                    text = "Developer Guide, AI Agent Spec, and Cost Analysis are hidden on this profile.",
+                    onAction = { viewModel.openProfileSettings(ProfileFeatureGroup.UPDATES_DOCS) },
+                )
             }
         }
     }

@@ -419,39 +419,46 @@ fun CameraMiniAppScreen(
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                val features = uiState.profile.features
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box {
-                        AssistChip(
-                            onClick = { folderMenuExpanded = true },
-                            leadingIcon = { Icon(Icons.Filled.Folder, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                            label = { Text("Save -> /${uiState.activeTargetFolder}") },
-                            modifier = Modifier.testTag("camera_target_folder_chip"),
-                        )
-                        TargetFolderMenu(
-                            expanded = folderMenuExpanded,
-                            folders = uiState.workspaceFolders,
-                            onDismiss = { folderMenuExpanded = false },
-                            onSelect = {
-                                viewModel.setCameraTargetFolder(it)
-                                folderMenuExpanded = false
-                            },
-                        )
+                    if (features.cameraProControls) {
+                        Box {
+                            AssistChip(
+                                onClick = { folderMenuExpanded = true },
+                                leadingIcon = { Icon(Icons.Filled.Folder, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                label = { Text("Save -> /${uiState.activeTargetFolder}") },
+                                modifier = Modifier.testTag("camera_target_folder_chip"),
+                            )
+                            TargetFolderMenu(
+                                expanded = folderMenuExpanded,
+                                folders = uiState.workspaceFolders,
+                                onDismiss = { folderMenuExpanded = false },
+                                onSelect = {
+                                    viewModel.setCameraTargetFolder(it)
+                                    folderMenuExpanded = false
+                                },
+                            )
+                        }
+                    } else {
+                        Spacer(Modifier.width(4.dp))
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        IconButton(
-                            onClick = { showCameraSettings = !showCameraSettings },
-                            modifier = Modifier.testTag("camera_settings_toggle_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Tune,
-                                contentDescription = "Camera settings",
-                                tint = if (showCameraSettings) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                            )
+                        if (features.cameraProControls) {
+                            IconButton(
+                                onClick = { showCameraSettings = !showCameraSettings },
+                                modifier = Modifier.testTag("camera_settings_toggle_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Tune,
+                                    contentDescription = "Camera settings",
+                                    tint = if (showCameraSettings) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
                         }
                         IconButton(
                             onClick = { torchEnabled = !torchEnabled },
@@ -472,7 +479,7 @@ fun CameraMiniAppScreen(
                     }
                 }
 
-                AnimatedVisibility(visible = showCameraSettings) {
+                AnimatedVisibility(visible = features.cameraProControls && showCameraSettings) {
                     val (expSupported, expRange, expStep) = readExposureMeta(cameraController.cameraInfo)
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (captureMode == CameraCaptureMode.VIDEO) {
@@ -511,6 +518,7 @@ fun CameraMiniAppScreen(
                     QrResultBanner(
                         rawPayload = qr.rawValue,
                         payloadType = qr.payloadType,
+                        showPayloadType = features.cameraRawQrJson,
                         onCopy = { clipboard.setText(AnnotatedString(qr.rawValue)) },
                         onSaveAndOpen = { viewModel.saveLatestQrToWorkspace(openAfterSave = true) },
                         onDismiss = { viewModel.clearQrDetection() },
@@ -537,7 +545,7 @@ fun CameraMiniAppScreen(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (captureMode == CameraCaptureMode.VIDEO) {
+                    if (features.cameraProControls && captureMode == CameraCaptureMode.VIDEO) {
                         IconButton(
                             onClick = {
                                 if (!recordAudio && !hasAudioPermission) {
@@ -753,19 +761,25 @@ private fun CameraTabletControlRail(
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            val features = uiState.profile.features
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Camera & QR Deck", style = MaterialTheme.typography.titleLarge)
-                FilterChip(
-                    selected = showCameraSettings,
-                    onClick = onToggleCameraSettings,
-                    label = { Text("Settings") },
-                    leadingIcon = { Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    modifier = Modifier.testTag("camera_settings_toggle_button"),
+                Text(
+                    if (features.cameraProControls) "Camera & QR Deck" else "Camera",
+                    style = MaterialTheme.typography.titleLarge,
                 )
+                if (features.cameraProControls) {
+                    FilterChip(
+                        selected = showCameraSettings,
+                        onClick = onToggleCameraSettings,
+                        label = { Text("Settings") },
+                        leadingIcon = { Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        modifier = Modifier.testTag("camera_settings_toggle_button"),
+                    )
+                }
             }
 
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
@@ -781,26 +795,28 @@ private fun CameraTabletControlRail(
                 }
             }
 
-            Box {
-                OutlinedButton(
-                    onClick = { onFolderMenuChange(true) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("camera_target_folder_chip"),
-                ) {
-                    Icon(Icons.Filled.Folder, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Target Folder: /${uiState.activeTargetFolder}")
+            if (features.cameraProControls) {
+                Box {
+                    OutlinedButton(
+                        onClick = { onFolderMenuChange(true) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("camera_target_folder_chip"),
+                    ) {
+                        Icon(Icons.Filled.Folder, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Target Folder: /${uiState.activeTargetFolder}")
+                    }
+                    TargetFolderMenu(
+                        expanded = folderMenuExpanded,
+                        folders = uiState.workspaceFolders,
+                        onDismiss = { onFolderMenuChange(false) },
+                        onSelect = {
+                            onSelectTargetFolder(it)
+                            onFolderMenuChange(false)
+                        },
+                    )
                 }
-                TargetFolderMenu(
-                    expanded = folderMenuExpanded,
-                    folders = uiState.workspaceFolders,
-                    onDismiss = { onFolderMenuChange(false) },
-                    onSelect = {
-                        onSelectTargetFolder(it)
-                        onFolderMenuChange(false)
-                    },
-                )
             }
 
             Row(
@@ -835,7 +851,7 @@ private fun CameraTabletControlRail(
                 }
             }
 
-            if (captureMode == CameraCaptureMode.VIDEO) {
+            if (features.cameraProControls && captureMode == CameraCaptureMode.VIDEO) {
                 VideoQualitySelectorRow(
                     selected = selectedVideoQuality,
                     onSelect = onVideoQualityChange,
@@ -859,7 +875,7 @@ private fun CameraTabletControlRail(
                 }
             }
 
-            AnimatedVisibility(visible = showCameraSettings) {
+            AnimatedVisibility(visible = features.cameraProControls && showCameraSettings) {
                 val (expSupported, expRange, expStep) = readExposureMeta(cameraController.cameraInfo)
                 CameraZoomAndExposurePanel(
                     linearZoom = linearZoom,
@@ -878,6 +894,7 @@ private fun CameraTabletControlRail(
                 QrResultBanner(
                     rawPayload = qr.rawValue,
                     payloadType = qr.payloadType,
+                    showPayloadType = features.cameraRawQrJson,
                     onCopy = { onCopyQr(qr.rawValue) },
                     onSaveAndOpen = { onSaveQr(true) },
                     onDismiss = onDismissQr,
@@ -998,6 +1015,7 @@ private fun CameraShutterButton(
 private fun QrResultBanner(
     rawPayload: String,
     payloadType: String,
+    showPayloadType: Boolean = true,
     onCopy: () -> Unit,
     onSaveAndOpen: () -> Unit,
     onDismiss: () -> Unit,
@@ -1023,7 +1041,7 @@ private fun QrResultBanner(
                 ) {
                     Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
                     Text(
-                        "QR (${payloadType.uppercase()})",
+                        if (showPayloadType) "QR (${payloadType.uppercase()})" else "QR Detected",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                     )

@@ -9,6 +9,7 @@ import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.CameraAlt
@@ -16,6 +17,7 @@ import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -25,6 +27,7 @@ import com.example.ui.editor.ImageEditorMiniAppScreen
 import com.example.ui.files.FileManagerMiniAppScreen
 import com.example.ui.hub.GuideDocsMiniAppScreen
 import com.example.ui.hub.HubMiniAppScreen
+import com.example.ui.profile.ProfileSettingsScreen
 import com.example.ui.tutorials.TutorialsMiniAppScreen
 import com.example.ui.updater.UpdaterMiniAppScreen
 import com.example.ui.viewmodel.MobantUiState
@@ -207,6 +210,29 @@ object DocsMiniAppModule : MiniAppModule {
 
     @Composable
     override fun Content(hostContext: MiniAppHostContext, modifier: Modifier) {
-        GuideDocsMiniAppScreen(modifier = modifier)
+        GuideDocsMiniAppScreen(
+            uiState = hostContext.uiState,
+            viewModel = hostContext.viewModel,
+            modifier = modifier,
+        )
+    }
+}
+
+object ProfileSettingsMiniAppModule : MiniAppModule {
+    override val id = MiniAppId.PROFILE_SETTINGS
+    override val navLabelRes = R.string.nav_profile
+    override val selectedIcon = Icons.Filled.Tune
+    override val unselectedIcon = Icons.Outlined.Tune
+    override val showInNavigation: Boolean = true
+
+    override fun hasBadge(uiState: MobantUiState): Boolean = uiState.profile.customizedCount > 0
+
+    @Composable
+    override fun Content(hostContext: MiniAppHostContext, modifier: Modifier) {
+        ProfileSettingsScreen(
+            uiState = hostContext.uiState,
+            viewModel = hostContext.viewModel,
+            modifier = modifier,
+        )
     }
 }

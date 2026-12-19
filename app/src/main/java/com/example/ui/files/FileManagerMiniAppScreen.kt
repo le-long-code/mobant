@@ -89,6 +89,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.core.miniapp.ArtifactKind
+import com.example.core.profile.ProfileFeatureGroup
 import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.storage.SafEntry
 import com.example.data.storage.WorkspaceStorageEngine
@@ -474,34 +475,38 @@ private fun FileBrowserPane(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val features = uiState.profile.features
+    val showSafMode = features.filesSafFolders && uiState.fileSourceMode == FileSourceMode.SAF_TREE
 
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            SegmentedButton(
-                selected = uiState.fileSourceMode == FileSourceMode.WORKSPACE,
-                onClick = { viewModel.setWorkspaceFolderFilter(uiState.selectedWorkspaceFolderFilter) },
-                shape = SegmentedButtonDefaults.itemShape(0, 2),
-                modifier = Modifier.testTag("files_mode_workspace"),
-            ) {
-                Text("Workspace (${uiState.artifacts.size})", maxLines = 1)
-            }
-            SegmentedButton(
-                selected = uiState.fileSourceMode == FileSourceMode.SAF_TREE,
-                onClick = {
-                    val tree = uiState.selectedSafTree ?: uiState.pinnedFolders.firstOrNull()
-                    if (tree != null) {
-                        viewModel.openSafTree(tree)
-                    } else {
-                        onMountSafFolder()
-                    }
-                },
-                shape = SegmentedButtonDefaults.itemShape(1, 2),
-                modifier = Modifier.testTag("files_mode_saf"),
-            ) {
-                Text("Tablet Folders (${uiState.pinnedFolders.size})", maxLines = 1)
+        if (features.filesSafFolders) {
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                SegmentedButton(
+                    selected = uiState.fileSourceMode == FileSourceMode.WORKSPACE,
+                    onClick = { viewModel.setWorkspaceFolderFilter(uiState.selectedWorkspaceFolderFilter) },
+                    shape = SegmentedButtonDefaults.itemShape(0, 2),
+                    modifier = Modifier.testTag("files_mode_workspace"),
+                ) {
+                    Text("Workspace (${uiState.artifacts.size})", maxLines = 1)
+                }
+                SegmentedButton(
+                    selected = uiState.fileSourceMode == FileSourceMode.SAF_TREE,
+                    onClick = {
+                        val tree = uiState.selectedSafTree ?: uiState.pinnedFolders.firstOrNull()
+                        if (tree != null) {
+                            viewModel.openSafTree(tree)
+                        } else {
+                            onMountSafFolder()
+                        }
+                    },
+                    shape = SegmentedButtonDefaults.itemShape(1, 2),
+                    modifier = Modifier.testTag("files_mode_saf"),
+                ) {
+                    Text("Tablet Folders (${uiState.pinnedFolders.size})", maxLines = 1)
+                }
             }
         }
 
@@ -533,51 +538,57 @@ private fun FileBrowserPane(
                 Text("Import Media")
             }
 
-            OutlinedButton(
-                onClick = onOpenNewNote,
-                modifier = Modifier.testTag("files_new_doc_button"),
-            ) {
-                Icon(Icons.Filled.NoteAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("New Doc")
+            if (features.filesInlineEdit) {
+                OutlinedButton(
+                    onClick = onOpenNewNote,
+                    modifier = Modifier.testTag("files_new_doc_button"),
+                ) {
+                    Icon(Icons.Filled.NoteAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("New Doc")
+                }
+
+                OutlinedButton(
+                    onClick = onOpenNewFolder,
+                    modifier = Modifier.testTag("files_new_folder_button"),
+                ) {
+                    Icon(Icons.Filled.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Folder")
+                }
             }
 
-            OutlinedButton(
-                onClick = onOpenNewFolder,
-                modifier = Modifier.testTag("files_new_folder_button"),
-            ) {
-                Icon(Icons.Filled.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Folder")
+            if (features.filesSafFolders) {
+                OutlinedButton(
+                    onClick = onMountSafFolder,
+                    modifier = Modifier.testTag("files_mount_saf_button"),
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Mount Tablet Folder")
+                }
             }
 
-            OutlinedButton(
-                onClick = onMountSafFolder,
-                modifier = Modifier.testTag("files_mount_saf_button"),
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Mount Tablet Folder")
-            }
+            if (features.filesArchivesAndBatch) {
+                OutlinedButton(
+                    onClick = onPickZipArchive,
+                    enabled = !uiState.isUnzipping,
+                    modifier = Modifier.testTag("files_unzip_archive_button"),
+                ) {
+                    Icon(Icons.Filled.Unarchive, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Extract Archive")
+                }
 
-            OutlinedButton(
-                onClick = onPickZipArchive,
-                enabled = !uiState.isUnzipping,
-                modifier = Modifier.testTag("files_unzip_archive_button"),
-            ) {
-                Icon(Icons.Filled.Unarchive, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Extract Archive")
-            }
-
-            OutlinedButton(
-                onClick = onOpenBatchEdit,
-                enabled = !uiState.isBatchProcessing,
-                modifier = Modifier.testTag("files_batch_edit_button"),
-            ) {
-                Icon(Icons.Filled.AutoAwesomeMotion, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Batch Edit")
+                OutlinedButton(
+                    onClick = onOpenBatchEdit,
+                    enabled = !uiState.isBatchProcessing,
+                    modifier = Modifier.testTag("files_batch_edit_button"),
+                ) {
+                    Icon(Icons.Filled.AutoAwesomeMotion, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Batch Edit")
+                }
             }
         }
 
@@ -600,60 +611,62 @@ private fun FileBrowserPane(
             }
         }
 
-        if (uiState.fileSourceMode == FileSourceMode.WORKSPACE) {
-            OutlinedTextField(
-                value = uiState.searchQuery,
-                onValueChange = viewModel::setSearchQuery,
-                placeholder = { Text("Search artifacts, QR payloads, tags...") },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (uiState.searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { viewModel.setSearchQuery("") }) {
-                            Icon(Icons.Filled.Close, contentDescription = "Clear search")
+        if (!showSafMode) {
+            if (features.filesSearchAndFilters) {
+                OutlinedTextField(
+                    value = uiState.searchQuery,
+                    onValueChange = viewModel::setSearchQuery,
+                    placeholder = { Text("Search artifacts, QR payloads, tags...") },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (uiState.searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { viewModel.setSearchQuery("") }) {
+                                Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                            }
                         }
-                    }
-                },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("files_search_input"),
-            )
-
-            // Folder pills
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilterChip(
-                    selected = uiState.selectedWorkspaceFolderFilter == null,
-                    onClick = { viewModel.setWorkspaceFolderFilter(null) },
-                    label = { Text("All Folders") },
+                    },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("files_search_input"),
                 )
-                uiState.workspaceFolders.forEach { folder ->
-                    FilterChip(
-                        selected = uiState.selectedWorkspaceFolderFilter == folder,
-                        onClick = { viewModel.setWorkspaceFolderFilter(folder) },
-                        leadingIcon = { Icon(Icons.Filled.Folder, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text("/$folder") },
-                    )
-                }
-            }
 
-            // Type filter pills
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                ArtifactFilter.entries.forEach { filter ->
+                // Folder pills
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     FilterChip(
-                        selected = uiState.artifactFilter == filter,
-                        onClick = { viewModel.setArtifactFilter(filter) },
-                        label = { Text(filter.label) },
+                        selected = uiState.selectedWorkspaceFolderFilter == null,
+                        onClick = { viewModel.setWorkspaceFolderFilter(null) },
+                        label = { Text("All Folders") },
                     )
+                    uiState.workspaceFolders.forEach { folder ->
+                        FilterChip(
+                            selected = uiState.selectedWorkspaceFolderFilter == folder,
+                            onClick = { viewModel.setWorkspaceFolderFilter(folder) },
+                            leadingIcon = { Icon(Icons.Filled.Folder, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("/$folder") },
+                        )
+                    }
+                }
+
+                // Type filter pills
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ArtifactFilter.entries.forEach { filter ->
+                        FilterChip(
+                            selected = uiState.artifactFilter == filter,
+                            onClick = { viewModel.setArtifactFilter(filter) },
+                            label = { Text(filter.label) },
+                        )
+                    }
                 }
             }
 

@@ -8,6 +8,7 @@ enum class MiniAppId(val route: String) {
     TUTORIALS("tutorials"),
     UPDATES("updates"),
     DOCS("docs"),
+    PROFILE_SETTINGS("profile_settings"),
 }
 
 enum class ArtifactKind(val label: String) {
@@ -29,12 +30,13 @@ data class MiniAppDescriptor(
 object MiniAppRegistry {
     val modules: List<MiniAppModule> = listOf(
         HubMiniAppModule,
-        CameraMiniAppModule,
+        TutorialsMiniAppModule,
         FilesMiniAppModule,
         ImageEditorMiniAppModule,
-        TutorialsMiniAppModule,
+        CameraMiniAppModule,
         UpdatesMiniAppModule,
         DocsMiniAppModule,
+        ProfileSettingsMiniAppModule,
     )
 
     val navigationModules: List<MiniAppModule>

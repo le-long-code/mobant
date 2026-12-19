@@ -25,6 +25,10 @@ import com.example.capture.TutorialSlideTriage
 import com.example.capture.TutorialTriageReport
 import com.example.core.miniapp.ArtifactKind
 import com.example.core.miniapp.MiniAppId
+import com.example.core.profile.ProfileFeatureGroup
+import com.example.core.profile.ProfileFeatureKey
+import com.example.core.profile.UserProfileLevel
+import com.example.core.profile.UserProfileState
 import com.example.data.export.PdfExtractionMode
 import com.example.data.export.PdfImportConflictResolution
 import com.example.data.export.PdfImportInspection
@@ -115,6 +119,7 @@ data class MobantUiState(
     val archivePasswordRequest: ArchivePasswordRequest? = null,
     val isBatchProcessing: Boolean = false,
     val batchProgress: BatchEditProgress? = null,
+    val profile: UserProfileState = UserProfileState(),
 )
 
 sealed interface ArchivePasswordTarget {
@@ -137,6 +142,7 @@ sealed interface UiMessage {
         val targetArtifactId: Long? = null,
         val targetFolder: String? = null,
         val targetMiniApp: MiniAppId? = null,
+        val onAction: (() -> Unit)? = null,
     ) : UiMessage
 }
 
@@ -166,6 +172,7 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
     private val _archivePasswordRequest = MutableStateFlow<ArchivePasswordRequest?>(null)
     private val _isBatchProcessing = MutableStateFlow(false)
     private val _batchProgress = MutableStateFlow<BatchEditProgress?>(null)
+    private val _focusedSettingsGroup = MutableStateFlow<ProfileFeatureGroup?>(null)
 
     private val _lastCapturedArtifact = MutableStateFlow<WorkspaceArtifactEntity?>(null)
     private val _latestQrDetection = MutableStateFlow<QrDetectionState?>(null)
@@ -409,6 +416,9 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         imageEditorController.stateFlow,
         repository.editedRecipeKeys,
         batchStateFlow,
+        combine(repository.userProfileState, _focusedSettingsGroup) { profile, focusedGroup ->
+            profile.copy(focusedSettingsGroup = focusedGroup)
+        },
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val miniApp = values[0] as MiniAppId
@@ -448,6 +458,7 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         val editedKeys = values[26] as Set<String>
         @Suppress("UNCHECKED_CAST")
         val batchPair = values[27] as Pair<Boolean, BatchEditProgress?>
+        val profileState = values[28] as UserProfileState
 
         val filtered = allArtifacts.filter { item ->
             val matchesFolder = folderFilter == null || item.folderName == folderFilter
@@ -500,6 +511,7 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
             archivePasswordRequest = unzipTriple.third,
             isBatchProcessing = batchPair.first,
             batchProgress = batchPair.second,
+            profile = profileState,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -517,6 +529,79 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
 
     fun navigateTo(miniAppId: MiniAppId) {
         _currentMiniApp.value = miniAppId
+        if (miniAppId != MiniAppId.PROFILE_SETTINGS) {
+            _focusedSettingsGroup.value = null
+        }
+        if (miniAppId != MiniAppId.HUB && miniAppId != MiniAppId.PROFILE_SETTINGS) {
+            viewModelScope.launch {
+                repository.incrementMiniAppLaunchCount(miniAppId)
+            }
+        }
+    }
+
+    fun openProfileSettings(focusGroup: ProfileFeatureGroup? = null) {
+        _focusedSettingsGroup.value = focusGroup
+        _currentMiniApp.value = MiniAppId.PROFILE_SETTINGS
+    }
+
+    fun setBaseProfile(level: UserProfileLevel) {
+        val previous = uiState.value.profile
+        if (previous.baseProfile == level && previous.customizedCount == 0) return
+        viewModelScope.launch {
+            repository.setBaseProfile(level, clearOverrides = true)
+            _messages.tryEmit(
+                UiMessage.Snackbar(
+                    text = "Switched to ${level.displayName} profile",
+                    actionLabel = "Undo",
+                    onAction = {
+                        viewModelScope.launch {
+                            repository.restoreProfileSnapshot(previous.baseProfile, previous.overrides)
+                        }
+                    },
+                ),
+            )
+        }
+    }
+
+    fun setProfileFeatureOverride(key: ProfileFeatureKey, enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setProfileOverride(key, enabled)
+        }
+    }
+
+    fun resetProfileOverrides() {
+        val previous = uiState.value.profile
+        if (previous.customizedCount == 0) return
+        viewModelScope.launch {
+            repository.resetProfileOverrides()
+            _messages.tryEmit(
+                UiMessage.Snackbar(
+                    text = "Reset to ${previous.baseProfile.displayName} defaults",
+                    actionLabel = "Undo",
+                    onAction = {
+                        viewModelScope.launch {
+                            repository.restoreProfileSnapshot(previous.baseProfile, previous.overrides)
+                        }
+                    },
+                ),
+            )
+        }
+    }
+
+    fun setSortMiniAppsByUsage(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setSortMiniAppsByUsage(enabled)
+        }
+    }
+
+    fun togglePinnedMiniApp(id: MiniAppId) {
+        viewModelScope.launch {
+            repository.togglePinnedMiniApp(id)
+        }
+    }
+
+    fun clearFocusedSettingsGroup() {
+        _focusedSettingsGroup.value = null
     }
 
     fun saveGithubRepo(rawInput: String) = updaterController.saveGithubRepo(rawInput)
