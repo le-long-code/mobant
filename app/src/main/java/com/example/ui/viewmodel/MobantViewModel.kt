@@ -184,6 +184,10 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
     private val _isExportingTutorial = MutableStateFlow(false)
     private val _pdfExportOptions = MutableStateFlow(TutorialPdfExportOptions())
     private val _tutorialExportResult = MutableStateFlow<TutorialExportResult?>(null)
+    private val _isBenchmarkingPatch = MutableStateFlow(false)
+    private val _benchmarkProgressText = MutableStateFlow("")
+    private val _patchBenchmarkReport = MutableStateFlow<com.example.data.export.TutorialPatchBenchmarkReport?>(null)
+    private val _isBenchmarkDialogOpen = MutableStateFlow(false)
     private val _tutorialSearchQuery = MutableStateFlow("")
     private val _isRunningTriage = MutableStateFlow(false)
     private val _triageProgressText = MutableStateFlow("")
@@ -225,17 +229,33 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
+    private val benchmarkMetaFlow = combine(
+        _isBenchmarkingPatch,
+        _benchmarkProgressText,
+        _patchBenchmarkReport,
+        _isBenchmarkDialogOpen,
+    ) { isBenchmarking, progressText, report, isOpen ->
+        BenchmarkMetaSnapshot(
+            isBenchmarking = isBenchmarking,
+            progressText = progressText,
+            report = report,
+            isDialogOpen = isOpen,
+        )
+    }
+
     private val exportMetaFlow = combine(
         _isSlideshowOpen,
         _isExportingTutorial,
         _pdfExportOptions,
         _tutorialExportResult,
-    ) { isSlideshowOpen, isExporting, exportOptions, exportResult ->
+        benchmarkMetaFlow,
+    ) { isSlideshowOpen, isExporting, exportOptions, exportResult, benchmarkMeta ->
         ExportMetaSnapshot(
             isSlideshowOpen = isSlideshowOpen,
             isExporting = isExporting,
             exportOptions = exportOptions,
             exportResult = exportResult,
+            benchmark = benchmarkMeta,
         )
     }
 
@@ -325,6 +345,10 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
             pdfImportProgressText = repoMeta.progressText,
             pdfImportInspection = repoMeta.inspection,
             isCommittingPdfImport = repoMeta.isCommitting,
+            isBenchmarking = exportMeta.benchmark.isBenchmarking,
+            benchmarkProgressText = exportMeta.benchmark.progressText,
+            benchmarkReport = exportMeta.benchmark.report,
+            isBenchmarkDialogOpen = exportMeta.benchmark.isDialogOpen,
         )
     }
 
@@ -1659,6 +1683,74 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         _tutorialExportResult.value = null
     }
 
+    fun runTutorialPatchBenchmark(project: TutorialProjectEntity) {
+        if (_isBenchmarkingPatch.value) return
+        _isBenchmarkDialogOpen.value = true
+        viewModelScope.launch {
+            _isBenchmarkingPatch.value = true
+            _benchmarkProgressText.value = "Preparing slide images…"
+            val outcome = runCatching {
+                tutorialRepository.runPatchBenchmark(
+                    project = project,
+                    onProgress = { msg -> _benchmarkProgressText.value = msg },
+                )
+            }
+            _isBenchmarkingPatch.value = false
+            _benchmarkProgressText.value = ""
+            outcome.onSuccess { report ->
+                _patchBenchmarkReport.value = report
+            }.onFailure { err ->
+                _messages.tryEmit(
+                    UiMessage.Snackbar("Benchmark failed: ${err.message ?: "unexpected error"}"),
+                )
+            }
+        }
+    }
+
+    fun closePatchBenchmarkDialog() {
+        _isBenchmarkDialogOpen.value = false
+    }
+
+    fun openLastPatchBenchmark() {
+        if (_patchBenchmarkReport.value != null) {
+            _isBenchmarkDialogOpen.value = true
+        }
+    }
+
+    fun applyBenchmarkWinnerEncoding(encoding: com.example.data.export.RepoAssetEncoding) {
+        _pdfExportOptions.value = _pdfExportOptions.value.copy(
+            embedRepoPayload = true,
+            repoAssetEncoding = encoding,
+        )
+        _isBenchmarkDialogOpen.value = false
+        _messages.tryEmit(
+            UiMessage.Snackbar("Selected ${encoding.label} for Repo PDF export"),
+        )
+    }
+
+    fun exportPatchBenchmarkReport(format: String) {
+        val report = _patchBenchmarkReport.value ?: return
+        viewModelScope.launch {
+            val outcome = runCatching {
+                tutorialRepository.savePatchBenchmarkReport(report, format)
+            }
+            outcome.onSuccess { artifact ->
+                _messages.tryEmit(
+                    UiMessage.Snackbar(
+                        text = "Saved ${artifact.name} to /tutorials",
+                        actionLabel = "Open in Files",
+                        targetArtifactId = artifact.id,
+                        targetFolder = artifact.folderName,
+                    ),
+                )
+            }.onFailure { err ->
+                _messages.tryEmit(
+                    UiMessage.Snackbar("Report export failed: ${err.message ?: "unexpected error"}"),
+                )
+            }
+        }
+    }
+
     fun moveTutorialStep(tutorialId: Long, stepId: Long, delta: Int) {
         viewModelScope.launch {
             tutorialRepository.moveStep(tutorialId, stepId, delta)
@@ -2340,11 +2432,19 @@ private data class SmartTriageMeta(
     val isRedactingStep: Boolean,
 )
 
+private data class BenchmarkMetaSnapshot(
+    val isBenchmarking: Boolean,
+    val progressText: String,
+    val report: com.example.data.export.TutorialPatchBenchmarkReport?,
+    val isDialogOpen: Boolean,
+)
+
 private data class ExportMetaSnapshot(
     val isSlideshowOpen: Boolean,
     val isExporting: Boolean,
     val exportOptions: TutorialPdfExportOptions,
     val exportResult: TutorialExportResult?,
+    val benchmark: BenchmarkMetaSnapshot,
 )
 
 private data class PdfImportMeta(

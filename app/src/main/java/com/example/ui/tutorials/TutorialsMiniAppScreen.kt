@@ -588,12 +588,28 @@ fun TutorialsMiniAppScreen(
         TutorialExportOptionsDialog(
             projectTitle = selectedProject.title,
             slideCount = includedCount,
+            totalStepCount = steps.size,
             initialOptions = tutorialState.exportOptions,
             onDismiss = { showExportOptionsDialog = false },
+            onRunBenchmark = {
+                viewModel.runTutorialPatchBenchmark(selectedProject)
+            },
             onConfirmExport = { chosenOptions ->
                 showExportOptionsDialog = false
                 viewModel.exportTutorialSlideshow(selectedProject, chosenOptions)
             },
+        )
+    }
+
+    if (tutorialState.isBenchmarkDialogOpen) {
+        TutorialPatchBenchmarkDialog(
+            isBenchmarking = tutorialState.isBenchmarking,
+            progressText = tutorialState.benchmarkProgressText,
+            report = tutorialState.benchmarkReport,
+            onExportJson = { viewModel.exportPatchBenchmarkReport("json") },
+            onExportCsv = { viewModel.exportPatchBenchmarkReport("csv") },
+            onApplyWinner = { winner -> viewModel.applyBenchmarkWinnerEncoding(winner) },
+            onDismiss = viewModel::closePatchBenchmarkDialog,
         )
     }
 

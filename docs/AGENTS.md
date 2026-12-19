@@ -17,6 +17,12 @@ This document is the authoritative contract for AI coding agents (including Goog
 
 ---
 
+## 1b. Agent Collaboration & Questioning Protocol
+
+- **When Asking Questions:** Always present concrete proposed solutions alongside **pros**, **cons**, and an explicit **recommendation** so the user can evaluate trade-offs before deciding.
+
+---
+
 ## 2. Architectural Guardrails for Agents
 
 1. **No Broad Storage Permissions:** Never add `READ_EXTERNAL_STORAGE`, `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, or `MANAGE_EXTERNAL_STORAGE`. Use:

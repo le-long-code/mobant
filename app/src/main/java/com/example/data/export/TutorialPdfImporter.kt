@@ -176,21 +176,101 @@ class TutorialPdfImporter(private val context: Context) {
         }.getOrDefault(emptyMap())
 
         var fallbackWarnings = 0
+        var patchReconstructedCount = 0
         var visiblePageCursor = 0
-        val previewItems = manifest.steps.sortedBy { it.orderIndex }.mapIndexed { idx, step ->
+        val keyframePixelCache = mutableMapOf<String, DecodedPixelFrame>()
+        val orderedSteps = manifest.steps.sortedBy { it.orderIndex }
+
+        // Pre-populate keyframe cache with all FULL entries so patches can resolve regardless of order.
+        orderedSteps.forEach { step ->
+            val enc = runCatching { StepAssetEncoding.valueOf(step.assetEncoding) }.getOrDefault(StepAssetEncoding.FULL)
+            if (enc == StepAssetEncoding.FULL) {
+                val embeddedFile = extractedAssets[step.assetEntryName]
+                if (embeddedFile != null && embeddedFile.exists()) {
+                    TutorialPatchCodec.loadRawPixelFrame(embeddedFile)?.let { frame ->
+                        keyframePixelCache[step.stepUid] = frame
+                    }
+                }
+            }
+        }
+
+        val previewItems = orderedSteps.mapIndexed { idx, step ->
             val currentPageIdx = if (step.isIncluded) visiblePageCursor++ else (visiblePageCursor - 1).coerceAtLeast(0)
             val embeddedFile = extractedAssets[step.assetEntryName]
-            val hashValid = embeddedFile != null &&
-                embeddedFile.exists() &&
-                (step.assetSha256.isBlank() || PdfRepoCodec.sha256File(embeddedFile) == step.assetSha256)
+            val stepEncoding = runCatching { StepAssetEncoding.valueOf(step.assetEncoding) }
+                .getOrDefault(StepAssetEncoding.FULL)
 
-            val finalFile: File = if (hashValid && embeddedFile != null) {
-                embeddedFile
+            val reconstructedOrVerified: Pair<File, Boolean>? = if (stepEncoding != StepAssetEncoding.FULL) {
+                val baseFrame = step.baseStepUid?.let { keyframePixelCache[it] }
+                val patchFrame = embeddedFile?.takeIf { it.exists() }?.let { TutorialPatchCodec.loadRawPixelFrame(it) }
+                val px = step.patchX
+                val py = step.patchY
+                val pw = step.patchW
+                val ph = step.patchH
+                if (baseFrame != null && patchFrame != null && px != null && py != null && pw != null && ph != null) {
+                    val rebuilt = runCatching {
+                        TutorialPatchCodec.reconstructPatchFrame(
+                            baseFrame = baseFrame,
+                            patchFrame = patchFrame,
+                            encoding = stepEncoding,
+                            patchX = px,
+                            patchY = py,
+                            patchW = pw,
+                            patchH = ph,
+                        )
+                    }.getOrNull()
+                    val pixelHashMatches = rebuilt != null && (
+                        step.pixelSha256.isBlank() ||
+                            TutorialPatchCodec.computePixelSha256(rebuilt.width, rebuilt.height, rebuilt.pixels) == step.pixelSha256
+                        )
+                    if (rebuilt != null && pixelHashMatches) {
+                        val rebuiltFile = File(assetsDir, "rebuilt_step_${idx + 1}_${step.stepUid.take(8)}.png")
+                        TutorialPatchCodec.savePixelFrameToPng(rebuilt, rebuiltFile)
+                        patchReconstructedCount++
+                        rebuiltFile to true
+                    } else {
+                        null
+                    }
+                } else {
+                    null
+                }
+            } else {
+                val validFull = if (embeddedFile != null && embeddedFile.exists()) {
+                    if (step.pixelSha256.isNotBlank()) {
+                        val loaded = keyframePixelCache[step.stepUid]
+                            ?: TutorialPatchCodec.loadRawPixelFrame(embeddedFile)
+                        loaded != null &&
+                            TutorialPatchCodec.computePixelSha256(loaded.width, loaded.height, loaded.pixels) == step.pixelSha256
+                    } else {
+                        step.assetSha256.isBlank() || PdfRepoCodec.sha256File(embeddedFile) == step.assetSha256
+                    }
+                } else {
+                    false
+                }
+                if (validFull && embeddedFile != null) embeddedFile to true else null
+            }
+
+            val finalFile: File
+            val hashValid: Boolean
+            val resolvedMime: String
+            val resolvedSha: String
+            if (reconstructedOrVerified != null) {
+                finalFile = reconstructedOrVerified.first
+                hashValid = reconstructedOrVerified.second
+                resolvedMime = if (stepEncoding != StepAssetEncoding.FULL) "image/png" else step.assetMimeType
+                resolvedSha = if (stepEncoding != StepAssetEncoding.FULL) {
+                    step.assetSha256.ifBlank { PdfRepoCodec.sha256File(finalFile) }
+                } else {
+                    step.assetSha256
+                }
             } else {
                 fallbackWarnings++
                 val fallbackFile = File(assetsDir, "fallback_step_${idx + 1}.png")
                 renderSinglePdfPageToPng(pdfFile, currentPageIdx.coerceIn(0, (pageCount - 1).coerceAtLeast(0)), fallbackFile)
-                fallbackFile
+                finalFile = fallbackFile
+                hashValid = false
+                resolvedMime = "image/png"
+                resolvedSha = PdfRepoCodec.sha256File(finalFile)
             }
 
             PdfPreviewItem(
@@ -209,8 +289,8 @@ class TutorialPdfImporter(private val context: Context) {
                 focusWidth = step.focusWidth,
                 focusHeight = step.focusHeight,
                 assetFilePath = finalFile.absolutePath,
-                assetMimeType = if (hashValid) step.assetMimeType else "image/png",
-                assetSha256 = if (hashValid) step.assetSha256 else PdfRepoCodec.sha256File(finalFile),
+                assetMimeType = resolvedMime,
+                assetSha256 = resolvedSha,
             )
         }
 
@@ -227,11 +307,14 @@ class TutorialPdfImporter(private val context: Context) {
             null
         }
 
-        val warning = if (fallbackWarnings > 0) {
-            "$fallbackWarnings slide image(s) used PDF page render fallback (missing or modified embedded asset)."
-        } else {
-            null
-        }
+        val warning = buildList {
+            if (patchReconstructedCount > 0) {
+                add("Reconstructed $patchReconstructedCount step(s) from lossless patches (pixel SHA-256 verified).")
+            }
+            if (fallbackWarnings > 0) {
+                add("$fallbackWarnings slide image(s) used PDF page render fallback (missing or modified embedded asset).")
+            }
+        }.joinToString(" ").ifBlank { null }
 
         return PdfImportInspection(
             sourceDisplayName = sourceDisplayName,

@@ -5,6 +5,7 @@ import com.example.capture.TutorialTriageReport
 import com.example.data.export.PdfImportInspection
 import com.example.data.export.PdfRepoEntry
 import com.example.data.export.TutorialExportResult
+import com.example.data.export.TutorialPatchBenchmarkReport
 import com.example.data.export.TutorialPdfExportOptions
 import com.example.data.local.TutorialProjectEntity
 import com.example.data.local.TutorialStepEntity
@@ -37,4 +38,8 @@ data class TutorialUiState(
     val pdfImportProgressText: String = "",
     val pdfImportInspection: PdfImportInspection? = null,
     val isCommittingPdfImport: Boolean = false,
+    val isBenchmarking: Boolean = false,
+    val benchmarkProgressText: String = "",
+    val benchmarkReport: TutorialPatchBenchmarkReport? = null,
+    val isBenchmarkDialogOpen: Boolean = false,
 )

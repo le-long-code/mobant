@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.Card
@@ -63,6 +64,7 @@ fun GuideDocsMiniAppScreen(
             "Developer Guide" to Icons.Filled.Code,
             "AI Agent Spec" to Icons.Filled.SmartToy,
             "AI Cost Analysis" to Icons.Filled.AttachMoney,
+            "Patch Strategy" to Icons.Filled.Layers,
         )
     } else {
         listOf(
@@ -100,12 +102,13 @@ fun GuideDocsMiniAppScreen(
                 1 -> UserGuideSection()
                 2 -> DeveloperGuideSection()
                 3 -> AgentContractSection()
-                else -> CostAnalysisSection()
+                4 -> CostAnalysisSection()
+                else -> PatchStrategySection(onCopy = { clipboard.setText(AnnotatedString(it)) })
             }
 
             if (!showDevTabs) {
                 ProfileUpgradeHintPill(
-                    text = "Developer Guide, AI Agent Spec, and Cost Analysis are hidden on this profile.",
+                    text = "Developer Guide, AI Agent Spec, Cost Analysis, and Patch Strategy are hidden on this profile.",
                     onAction = { viewModel.openProfileSettings(ProfileFeatureGroup.UPDATES_DOCS) },
                 )
             }
@@ -265,6 +268,46 @@ private fun CostAnalysisSection() {
             "Route primary reasoning to gemini-4-hydrogen (ThinkingLevel.LOW) and high-volume tagging/fallback to gemini-3.5-flash-lite (ThinkingLevel.MINIMAL).",
             "Enable Firebase App Check and bounded Schema.obj(...) JSON outputs to block abuse and cap token spend.",
             "Full breakdown & Vertex AI vs Developer API comparison: See docs/COST_ANALYSIS.md.",
+        ),
+    )
+}
+
+@Composable
+private fun PatchStrategySection(onCopy: (String) -> Unit) {
+    DocSectionCard(
+        title = "Lossless Patch-Frame Strategy (docs/PATCH_STRATEGY.md)",
+        bullets = listOf(
+            "Scope: Applies strictly inside Repo PDF embedded assets (mobant_assets.zip). Standalone ZIP & Markdown exports always remain plain full images for universal portability.",
+            "Star-Topology Keyframes: Anchors patches directly to periodic keyframes (default every 6 compatible steps). Decoding any step reads at most 2 images and isolates corruption.",
+            "4 Benchmarked Modes: Full PNG baseline, Full Lossless WebP (API 30+ / PNG fallback on API 24–29), Single Dirty-Rect Bounding Box, and Alpha-Masked Sparse Patch.",
+            "Alpha-Masked Patch Advantage: Zeroes unchanged pixels inside the bounding box to ARGB(0,0,0,0) so distant changes (e.g., top status bar clock + bottom button) still compress tightly.",
+            "Automatic Guardrails: Forces FULL on dimension mismatch (FALLBACK_DIM), >85% dirty ratio (FALLBACK_NOISE), transparent-black pixel collision (FALLBACK_ALPHA_COLLISION), or <20% savings vs FULL (FALLBACK_GATE).",
+        ),
+    )
+
+    DocSectionCard(
+        title = "Pixel Integrity & Manifest v2 Invariants",
+        bullets = listOf(
+            "Why pixelSha256 Exists: Re-encoding a reconstructed Bitmap to PNG/WebP can yield different file bytes (zlib/metadata) even for identical pixels. Hashing raw ARGB_8888 pixels guarantees deterministic round-trip checks.",
+            "No Premultiplied Drift: TutorialPatchCodec decodes with inPremultiplied = false and composites directly on IntArray buffers instead of Canvas blending.",
+            "Backward Compatibility: PdfRepoCodec writes mobant.tutorial.manifest/v2 for non-PNG modes and reads both v1 and v2 seamlessly (missing fields default to FULL).",
+        ),
+    )
+
+    CodeSnippetCard(
+        code = "pixelSha256 = SHA-256(width_be32 || height_be32 || argb_pixels_be32...)\nkeepPatch   = patchBytes.size < fullBytes.size * (1.0 - 0.20)\nkeyframe    = every 6 compatible steps (star topology)",
+        onCopy = {
+            onCopy("pixelSha256 = SHA-256(width_be32 || height_be32 || argb_pixels_be32...)\nkeepPatch = patchBytes.size < fullBytes.size * (1.0 - 0.20)\nkeyframe = every 6 compatible steps (star topology)")
+        },
+    )
+
+    DocSectionCard(
+        title = "Opportunity Matrix & Benchmark Tips",
+        bullets = listOf(
+            "High dirty ratio (>60%): Photos or unrelated screens — Full Lossless WebP usually wins.",
+            "Low dirty ratio (<15%) + high bbox ratio (>65%): Status bar clock + bottom action — Alpha-Masked Patch dramatically beats Dirty-Rect.",
+            "Low dirty ratio (<15%) + low bbox ratio (<30%): Localized modal/toggle — Dirty-Rect and Alpha Patch perform similarly; compare encode/decode ms in the Benchmark dialog.",
+            "Exportable Reports: Run 'Benchmark All 4 Strategies' from the Export Tutorial dialog and save JSON (mobant.patch_benchmark/v1) or CSV directly into /tutorials.",
         ),
     )
 }

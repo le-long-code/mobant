@@ -37,6 +37,15 @@ data class TutorialRepoStepManifest(
     val assetSha256: String,
     val assetMimeType: String,
     val stepHash: String,
+    val assetEncoding: String = StepAssetEncoding.FULL.name,
+    val baseStepUid: String? = null,
+    val patchX: Int? = null,
+    val patchY: Int? = null,
+    val patchW: Int? = null,
+    val patchH: Int? = null,
+    val pixelWidth: Int? = null,
+    val pixelHeight: Int? = null,
+    val pixelSha256: String = "",
 )
 
 data class TutorialRepoManifest(
@@ -52,9 +61,13 @@ data class TutorialRepoManifest(
     val exportedAtEpochMs: Long,
     val exportOptionsSummary: String,
     val steps: List<TutorialRepoStepManifest>,
+    val repoAssetEncoding: String = RepoAssetEncoding.FULL_PNG.name,
+    val keyframeInterval: Int = TutorialPatchCodec.DEFAULT_KEYFRAME_INTERVAL,
+    val minPatchSavingsRatio: Double = TutorialPatchCodec.DEFAULT_MIN_SAVINGS_RATIO,
 ) {
     companion object {
         const val SCHEMA_VERSION = "mobant.tutorial.manifest/v1"
+        const val SCHEMA_VERSION_V2 = "mobant.tutorial.manifest/v2"
         const val MANIFEST_ENTRY_NAME = "mobant_manifest.json"
         const val ASSETS_ZIP_ENTRY_NAME = "mobant_assets.zip"
 
@@ -257,6 +270,9 @@ object PdfRepoCodec {
             put("renderedSlideCount", manifest.renderedSlideCount)
             put("exportedAtEpochMs", manifest.exportedAtEpochMs)
             put("exportOptionsSummary", manifest.exportOptionsSummary)
+            put("repoAssetEncoding", manifest.repoAssetEncoding)
+            put("keyframeInterval", manifest.keyframeInterval)
+            put("minPatchSavingsRatio", manifest.minPatchSavingsRatio)
             val stepsArr = JSONArray()
             manifest.steps.forEach { step ->
                 stepsArr.put(
@@ -276,6 +292,15 @@ object PdfRepoCodec {
                         put("assetSha256", step.assetSha256)
                         put("assetMimeType", step.assetMimeType)
                         put("stepHash", step.stepHash)
+                        put("assetEncoding", step.assetEncoding)
+                        if (step.baseStepUid != null) put("baseStepUid", step.baseStepUid) else put("baseStepUid", JSONObject.NULL)
+                        if (step.patchX != null) put("patchX", step.patchX) else put("patchX", JSONObject.NULL)
+                        if (step.patchY != null) put("patchY", step.patchY) else put("patchY", JSONObject.NULL)
+                        if (step.patchW != null) put("patchW", step.patchW) else put("patchW", JSONObject.NULL)
+                        if (step.patchH != null) put("patchH", step.patchH) else put("patchH", JSONObject.NULL)
+                        if (step.pixelWidth != null) put("pixelWidth", step.pixelWidth) else put("pixelWidth", JSONObject.NULL)
+                        if (step.pixelHeight != null) put("pixelHeight", step.pixelHeight) else put("pixelHeight", JSONObject.NULL)
+                        if (step.pixelSha256.isNotEmpty()) put("pixelSha256", step.pixelSha256)
                     },
                 )
             }
@@ -310,6 +335,16 @@ object PdfRepoCodec {
                         assetSha256 = obj.optString("assetSha256", ""),
                         assetMimeType = obj.optString("assetMimeType", "image/png"),
                         stepHash = obj.optString("stepHash", ""),
+                        assetEncoding = obj.optString("assetEncoding", StepAssetEncoding.FULL.name)
+                            .ifBlank { StepAssetEncoding.FULL.name },
+                        baseStepUid = obj.optNullableString("baseStepUid"),
+                        patchX = obj.optNullableInt("patchX"),
+                        patchY = obj.optNullableInt("patchY"),
+                        patchW = obj.optNullableInt("patchW"),
+                        patchH = obj.optNullableInt("patchH"),
+                        pixelWidth = obj.optNullableInt("pixelWidth"),
+                        pixelHeight = obj.optNullableInt("pixelHeight"),
+                        pixelSha256 = obj.optString("pixelSha256", ""),
                     ),
                 )
             }
@@ -327,6 +362,10 @@ object PdfRepoCodec {
             exportedAtEpochMs = root.optLong("exportedAtEpochMs", 0L),
             exportOptionsSummary = root.optString("exportOptionsSummary", ""),
             steps = parsedSteps.sortedBy { it.orderIndex },
+            repoAssetEncoding = root.optString("repoAssetEncoding", RepoAssetEncoding.FULL_PNG.name)
+                .ifBlank { RepoAssetEncoding.FULL_PNG.name },
+            keyframeInterval = root.optInt("keyframeInterval", TutorialPatchCodec.DEFAULT_KEYFRAME_INTERVAL),
+            minPatchSavingsRatio = root.optDouble("minPatchSavingsRatio", TutorialPatchCodec.DEFAULT_MIN_SAVINGS_RATIO),
         )
     }.getOrNull()
 
@@ -654,6 +693,16 @@ object PdfRepoCodec {
         if (!has(key) || isNull(key)) return null
         val d = optDouble(key, Double.NaN)
         return if (d.isNaN()) null else d.toFloat()
+    }
+
+    private fun JSONObject.optNullableInt(key: String): Int? {
+        if (!has(key) || isNull(key)) return null
+        return optInt(key)
+    }
+
+    private fun JSONObject.optNullableString(key: String): String? {
+        if (!has(key) || isNull(key)) return null
+        return optString(key).takeIf { it.isNotBlank() }
     }
 
     private fun ByteArray.toHexStringCompat(): String {

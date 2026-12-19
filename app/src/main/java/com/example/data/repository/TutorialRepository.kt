@@ -363,6 +363,75 @@ class TutorialRepository(
             result
         }
 
+    suspend fun runPatchBenchmark(
+        project: TutorialProjectEntity,
+        onProgress: (String) -> Unit = {},
+    ): com.example.data.export.TutorialPatchBenchmarkReport =
+        withContext(Dispatchers.IO) {
+            val steps = tutorialDao.getStepsForProjectSync(project.id)
+            com.example.data.export.TutorialPatchBenchmark.runBenchmark(
+                project = project,
+                allSteps = steps,
+                resolveFile = { rel -> runCatching { storageEngine.resolveFile(rel) }.getOrNull() },
+                onProgress = onProgress,
+            )
+        }
+
+    suspend fun savePatchBenchmarkReport(
+        report: com.example.data.export.TutorialPatchBenchmarkReport,
+        format: String,
+    ): com.example.data.local.WorkspaceArtifactEntity =
+        withContext(Dispatchers.IO) {
+            val normalizedFormat = format.lowercase(java.util.Locale.US)
+            val isJson = normalizedFormat == "json"
+            val ext = if (isJson) "json" else "csv"
+            val mime = if (isJson) "application/json" else "text/csv"
+            val slug = storageEngine.sanitizeFolderName(
+                report.projectTitle.lowercase(java.util.Locale.US).replace(' ', '_'),
+            ).take(24)
+            val suffix = report.generatedAtEpochMs.toString().takeLast(5)
+            val fileName = "patch_benchmark_${slug}_$suffix.$ext"
+            val content = if (isJson) {
+                com.example.data.export.TutorialPatchBenchmark.toJson(report)
+            } else {
+                com.example.data.export.TutorialPatchBenchmark.toCsv(report)
+            }
+            val file = storageEngine.writeTextFile(
+                com.example.data.storage.WorkspaceStorageEngine.FOLDER_TUTORIALS,
+                fileName,
+                content,
+            )
+            val winner = report.winningStrategy
+            val winnerSummary = winner?.let {
+                "winner ${it.strategy.shortLabel} (${String.format(java.util.Locale.US, "%.1f%%", it.savingsPercentVsPng)} vs PNG)"
+            } ?: "no winner"
+            val now = System.currentTimeMillis()
+            val entity = com.example.data.local.WorkspaceArtifactEntity(
+                name = file.name,
+                folderName = com.example.data.storage.WorkspaceStorageEngine.FOLDER_TUTORIALS,
+                relativePath = storageEngine.relativePathFor(file),
+                kind = com.example.core.miniapp.ArtifactKind.DOCUMENT.name,
+                mimeType = mime,
+                sizeBytes = file.length(),
+                sourceMiniApp = "TUTORIALS",
+                metadataSummary = "Patch benchmark ${ext.uppercase(java.util.Locale.US)} (${report.totalSteps} steps, $winnerSummary)",
+                tags = "tutorial,benchmark,patch,$ext,$slug",
+                createdAtEpochMs = now,
+                updatedAtEpochMs = now,
+            )
+            val id = artifactDao.insert(entity)
+            handoffEventDao.insert(
+                com.example.data.local.HandoffEventEntity(
+                    fromMiniApp = "Tutorials",
+                    toMiniApp = "File Manager",
+                    actionLabel = "Export Patch Benchmark (${ext.uppercase(java.util.Locale.US)})",
+                    artifactName = file.name,
+                    timestampEpochMs = now,
+                ),
+            )
+            entity.copy(id = id)
+        }
+
     suspend fun getProjectByUid(tutorialUid: String): TutorialProjectEntity? =
         withContext(Dispatchers.IO) {
             tutorialDao.getProjectByUid(tutorialUid)

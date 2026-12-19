@@ -64,9 +64,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material.icons.filled.Analytics
 import com.example.data.export.PdfContentMode
 import com.example.data.export.PdfPageOrientation
 import com.example.data.export.PdfPageSizePreset
+import com.example.data.export.RepoAssetEncoding
 import com.example.data.export.TutorialExportFormat
 import com.example.data.export.TutorialExportResult
 import com.example.data.export.TutorialPdfExportOptions
@@ -206,8 +209,10 @@ fun WorkspacePhotoPickerDialog(
 fun TutorialExportOptionsDialog(
     projectTitle: String,
     slideCount: Int,
+    totalStepCount: Int = slideCount,
     initialOptions: TutorialPdfExportOptions,
     onDismiss: () -> Unit,
+    onRunBenchmark: () -> Unit = {},
     onConfirmExport: (TutorialPdfExportOptions) -> Unit,
 ) {
     var contentMode by remember(initialOptions) { mutableStateOf(initialOptions.contentMode) }
@@ -215,6 +220,7 @@ fun TutorialExportOptionsDialog(
     var orientation by remember(initialOptions) { mutableStateOf(initialOptions.orientation) }
     var exportFormat by remember(initialOptions) { mutableStateOf(initialOptions.exportFormat) }
     var embedRepoPayload by remember(initialOptions) { mutableStateOf(initialOptions.embedRepoPayload) }
+    var repoAssetEncoding by remember(initialOptions) { mutableStateOf(initialOptions.repoAssetEncoding) }
 
     val previewSlug = remember(projectTitle) {
         projectTitle
@@ -443,6 +449,54 @@ fun TutorialExportOptionsDialog(
                     }
                 }
 
+                AnimatedVisibility(visible = embedRepoPayload) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text("Repo Asset Encoding", style = MaterialTheme.typography.labelLarge)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            RepoAssetEncoding.entries.forEach { encoding ->
+                                FilterChip(
+                                    selected = repoAssetEncoding == encoding,
+                                    onClick = { repoAssetEncoding = encoding },
+                                    label = { Text(encoding.label) },
+                                    modifier = Modifier.testTag("export_repo_encoding_${encoding.name}"),
+                                )
+                            }
+                        }
+                        Text(
+                            text = repoAssetEncoding.description,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedButton(
+                            onClick = onRunBenchmark,
+                            enabled = totalStepCount >= 2,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("export_run_benchmark_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Analytics,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (totalStepCount >= 2) {
+                                    "Benchmark All 4 Strategies"
+                                } else {
+                                    "Need 2+ steps to benchmark patches"
+                                },
+                            )
+                        }
+                    }
+                }
+
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
@@ -450,7 +504,7 @@ fun TutorialExportOptionsDialog(
                 ) {
                     Text(
                         text = "Output: ${exportFormat.label} • ${contentMode.label} • ${pageSizePreset.label} • ${orientation.label}" +
-                            if (embedRepoPayload) " • Repo Payload" else "",
+                            if (embedRepoPayload) " • Repo (${repoAssetEncoding.shortLabel})" else "",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.padding(10.dp),
@@ -468,6 +522,7 @@ fun TutorialExportOptionsDialog(
                             pageSizePreset = pageSizePreset,
                             exportFormat = exportFormat,
                             embedRepoPayload = embedRepoPayload,
+                            repoAssetEncoding = repoAssetEncoding,
                         ),
                     )
                 },
@@ -579,12 +634,24 @@ fun TutorialExportReadyDialog(
                             )
                             Column {
                                 Text(
-                                    text = "Round-Trip Verified • v${result.repoRevision}",
+                                    text = "Round-Trip Verified • v${result.repoRevision} • ${result.repoAssetEncoding.shortLabel}",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 )
+                                val detailText = buildString {
+                                    append("${result.repoEmbeddedAssetCount} asset(s) embedded")
+                                    if (result.repoAssetsBytes > 0L) {
+                                        append(" (${Formatter.formatShortFileSize(context, result.repoAssetsBytes)})")
+                                    }
+                                    if (result.repoAssetEncoding.usesPatches) {
+                                        append(" • ${result.repoKeyframeCount} KF, ${result.repoPatchCount} patch")
+                                        if (result.repoFallbackCount > 0) {
+                                            append(", ${result.repoFallbackCount} fb")
+                                        }
+                                    }
+                                }
                                 Text(
-                                    text = "${result.repoEmbeddedAssetCount} raw slide image(s) & manifest embedded inside PDF",
+                                    text = detailText,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
                                 )
