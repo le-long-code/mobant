@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Share
@@ -110,6 +112,7 @@ fun WorkspaceArtifactInspector(
     onEditImage: () -> Unit,
     onUnzipToWorkspace: () -> Unit,
     onUnzipToSafFolder: (Uri) -> Unit,
+    onImportPdfToTutorials: (() -> Unit)? = null,
     isUnzipping: Boolean = false,
     cacheBustToken: Long = 0L,
     modifier: Modifier = Modifier,
@@ -142,6 +145,8 @@ fun WorkspaceArtifactInspector(
 
     val isImage = isEditableImageFile(artifact.mimeType, artifact.name) || artifact.kind == ArtifactKind.PHOTO.name
     val isZip = ZipArchiveExtractor.isZipArchive(artifact.mimeType, artifact.name)
+    val isPdf = artifact.mimeType.equals("application/pdf", ignoreCase = true) ||
+        artifact.name.lowercase().endsWith(".pdf")
 
     Card(
         modifier = modifier.fillMaxSize(),
@@ -173,6 +178,7 @@ fun WorkspaceArtifactInspector(
                         artifact.kind == ArtifactKind.PHOTO.name -> Icons.Filled.Image
                         artifact.kind == ArtifactKind.VIDEO.name -> Icons.Filled.PlayCircle
                         artifact.kind == ArtifactKind.QR_ARTIFACT.name -> Icons.Filled.QrCode2
+                        isPdf -> Icons.Filled.PictureAsPdf
                         ZipArchiveExtractor.isSupportedArchive(artifact.mimeType, artifact.name) ->
                             Icons.Filled.FolderZip
                         else -> Icons.Filled.Description
@@ -219,6 +225,16 @@ fun WorkspaceArtifactInspector(
                         Icon(Icons.Filled.Unarchive, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Unzip Here")
+                    }
+                }
+                if (isPdf && onImportPdfToTutorials != null) {
+                    Button(
+                        onClick = onImportPdfToTutorials,
+                        modifier = Modifier.testTag("inspector_import_pdf_tutorials_button"),
+                    ) {
+                        Icon(Icons.Filled.AutoStories, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Import to Tutorials")
                     }
                 }
                 AssistChip(
@@ -550,11 +566,14 @@ fun SafEntryInspector(
     onUnzipHere: () -> Unit,
     onUnzipToChosenSafFolder: (Uri) -> Unit,
     onUnzipToWorkspace: () -> Unit,
+    onImportPdfToTutorials: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val isImage = isEditableImageFile(entry.mimeType, entry.name)
     val isZip = ZipArchiveExtractor.isZipArchive(entry.mimeType, entry.name)
+    val isPdf = entry.mimeType.equals("application/pdf", ignoreCase = true) ||
+        entry.name.lowercase().endsWith(".pdf")
 
     val chooseExtractDirLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
@@ -588,6 +607,7 @@ fun SafEntryInspector(
                 Icon(
                     imageVector = when {
                         isZip -> Icons.Filled.FolderZip
+                        isPdf -> Icons.Filled.PictureAsPdf
                         isImage -> Icons.Filled.Image
                         else -> Icons.Filled.FolderOpen
                     },
@@ -616,6 +636,16 @@ fun SafEntryInspector(
                         Icon(Icons.Filled.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Edit in Image Editor")
+                    }
+                }
+                if (isPdf && onImportPdfToTutorials != null) {
+                    Button(
+                        onClick = onImportPdfToTutorials,
+                        modifier = Modifier.testTag("saf_import_pdf_tutorials_button"),
+                    ) {
+                        Icon(Icons.Filled.AutoStories, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Import to Tutorials")
                     }
                 }
 

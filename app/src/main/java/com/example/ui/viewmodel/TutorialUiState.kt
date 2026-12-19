@@ -2,6 +2,8 @@ package com.example.ui.viewmodel
 
 import com.example.capture.LiveCaptureState
 import com.example.capture.TutorialTriageReport
+import com.example.data.export.PdfImportInspection
+import com.example.data.export.PdfRepoEntry
 import com.example.data.export.TutorialExportResult
 import com.example.data.export.TutorialPdfExportOptions
 import com.example.data.local.TutorialProjectEntity
@@ -27,4 +29,12 @@ data class TutorialUiState(
     val ocrProgressText: String = "",
     val lastExcludedStepIdsForUndo: List<Long> = emptyList(),
     val isRedactingStep: Boolean = false,
+    val repoEntries: List<PdfRepoEntry> = emptyList(),
+    val isScanningRepo: Boolean = false,
+    val repoScanError: String? = null,
+    val repoFolderFilterUri: String? = null,
+    val isInspectingPdf: Boolean = false,
+    val pdfImportProgressText: String = "",
+    val pdfImportInspection: PdfImportInspection? = null,
+    val isCommittingPdfImport: Boolean = false,
 )

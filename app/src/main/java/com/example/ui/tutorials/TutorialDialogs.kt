@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.StayCurrentPortrait
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -47,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -212,6 +214,7 @@ fun TutorialExportOptionsDialog(
     var pageSizePreset by remember(initialOptions) { mutableStateOf(initialOptions.pageSizePreset) }
     var orientation by remember(initialOptions) { mutableStateOf(initialOptions.orientation) }
     var exportFormat by remember(initialOptions) { mutableStateOf(initialOptions.exportFormat) }
+    var embedRepoPayload by remember(initialOptions) { mutableStateOf(initialOptions.embedRepoPayload) }
 
     val previewSlug = remember(projectTitle) {
         projectTitle
@@ -394,12 +397,60 @@ fun TutorialExportOptionsDialog(
                 }
 
                 Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (embedRepoPayload) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("export_embed_repo_card"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Verified,
+                            contentDescription = null,
+                            tint = if (embedRepoPayload) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Embed Repo Data (Round-Trip)",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            Text(
+                                text = "Stores manifest & clean original slide images inside the PDF for lossless re-import.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = embedRepoPayload,
+                            onCheckedChange = { embedRepoPayload = it },
+                            modifier = Modifier.testTag("export_embed_repo_switch"),
+                        )
+                    }
+                }
+
+                Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = "Output: ${exportFormat.label} • ${contentMode.label} • ${pageSizePreset.label} • ${orientation.label}",
+                        text = "Output: ${exportFormat.label} • ${contentMode.label} • ${pageSizePreset.label} • ${orientation.label}" +
+                            if (embedRepoPayload) " • Repo Payload" else "",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.padding(10.dp),
@@ -416,6 +467,7 @@ fun TutorialExportOptionsDialog(
                             orientation = orientation,
                             pageSizePreset = pageSizePreset,
                             exportFormat = exportFormat,
+                            embedRepoPayload = embedRepoPayload,
                         ),
                     )
                 },
@@ -505,6 +557,41 @@ fun TutorialExportReadyDialog(
                     "Exported ${result.slideCount} active slide(s) for \"${result.projectTitle}\" (${result.options.exportFormat.label} • ${result.options.contentMode.label}, ${result.options.pageSizePreset.label}, ${result.options.orientation.label}) into /tutorials.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
+
+                if (result.repoVerified) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("tutorial_export_repo_verified_banner"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Verified,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Column {
+                                Text(
+                                    text = "Round-Trip Verified • v${result.repoRevision}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                                Text(
+                                    text = "${result.repoEmbeddedAssetCount} raw slide image(s) & manifest embedded inside PDF",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                                )
+                            }
+                        }
+                    }
+                }
 
                 Surface(
                     shape = RoundedCornerShape(12.dp),

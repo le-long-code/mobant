@@ -60,8 +60,14 @@ interface TutorialDao {
     @Query("SELECT * FROM tutorial_projects ORDER BY updatedAtEpochMs DESC")
     fun observeAllProjects(): Flow<List<TutorialProjectEntity>>
 
+    @Query("SELECT * FROM tutorial_projects ORDER BY updatedAtEpochMs DESC")
+    suspend fun getAllProjectsSync(): List<TutorialProjectEntity>
+
     @Query("SELECT * FROM tutorial_projects WHERE id = :id LIMIT 1")
     suspend fun getProjectById(id: Long): TutorialProjectEntity?
+
+    @Query("SELECT * FROM tutorial_projects WHERE tutorialUid = :tutorialUid LIMIT 1")
+    suspend fun getProjectByUid(tutorialUid: String): TutorialProjectEntity?
 
     @Query("SELECT * FROM tutorial_projects ORDER BY updatedAtEpochMs DESC LIMIT 1")
     suspend fun getMostRecentProjectSync(): TutorialProjectEntity?

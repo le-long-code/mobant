@@ -47,6 +47,7 @@ zip4j = "2.11.5"
 commonsCompress = "1.21"
 xz = "1.9"
 mlkitTextRecognition = "16.0.1"
+pdfboxAndroid = "2.0.27.0"
 
 
 [libraries]
@@ -110,6 +111,7 @@ zip4j = { group = "net.lingala.zip4j", name = "zip4j", version.ref = "zip4j" }
 commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "commonsCompress" }
 tukaani-xz = { group = "org.tukaani", name = "xz", version.ref = "xz" }
 mlkit-text-recognition = { group = "com.google.mlkit", name = "text-recognition", version.ref = "mlkitTextRecognition" }
+pdfbox-android = { group = "com.tom-roush", name = "pdfbox-android", version.ref = "pdfboxAndroid" }
 
 
 [plugins]

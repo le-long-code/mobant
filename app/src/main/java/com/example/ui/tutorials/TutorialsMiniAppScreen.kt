@@ -52,10 +52,12 @@ import androidx.compose.material.icons.filled.FolderCopy
 import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Title
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -125,6 +127,7 @@ fun TutorialsMiniAppScreen(
     var pendingVideoExtractor by remember { mutableStateOf<Pair<Uri, String>?>(null) }
     var showExportOptionsDialog by remember { mutableStateOf(false) }
     var showTriageDialog by remember { mutableStateOf(false) }
+    var showRepoDialog by remember { mutableStateOf(false) }
     var compactShowingDetail by remember { mutableStateOf(false) }
 
     val videoArtifacts = remember(uiState.artifacts) {
@@ -151,6 +154,15 @@ fun TutorialsMiniAppScreen(
         }
     }
 
+    val pdfDocumentPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            showRepoDialog = false
+            viewModel.inspectPdfFromUri(uri, navigateToTutorials = false)
+        }
+    }
+
     val safDocumentPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
@@ -159,9 +171,13 @@ fun TutorialsMiniAppScreen(
         val resolver = context.contentResolver
         val imageUris = mutableListOf<Uri>()
         var firstVideo: Pair<Uri, String>? = null
+        var firstPdf: Uri? = null
         for (uri in uris) {
             val mime = resolver.getType(uri).orEmpty()
-            if (mime.startsWith("video/") && firstVideo == null) {
+            val nameLower = queryDisplayName(context, uri).orEmpty().lowercase()
+            if ((mime.equals("application/pdf", ignoreCase = true) || nameLower.endsWith(".pdf")) && firstPdf == null) {
+                firstPdf = uri
+            } else if (mime.startsWith("video/") && firstVideo == null) {
                 firstVideo = uri to (queryDisplayName(context, uri) ?: "SAF Video")
             } else if (mime.startsWith("image/")) {
                 imageUris.add(uri)
@@ -170,10 +186,12 @@ fun TutorialsMiniAppScreen(
         if (imageUris.isNotEmpty()) {
             viewModel.importTutorialSafImages(project.id, imageUris)
         }
-        if (firstVideo != null) {
+        if (firstPdf != null) {
+            viewModel.inspectPdfFromUri(firstPdf, navigateToTutorials = false)
+        } else if (firstVideo != null) {
             pendingVideoExtractor = firstVideo
         } else if (imageUris.isEmpty()) {
-            viewModel.emitTutorialSnackbar("Select image or video files from Documents.")
+            viewModel.emitTutorialSnackbar("Select image, video, or PDF files from Documents.")
         }
     }
 
@@ -189,8 +207,17 @@ fun TutorialsMiniAppScreen(
         )
     }
 
+    val launchPdfPicker = {
+        pdfDocumentPicker.launch(arrayOf("application/pdf"))
+    }
+
     val launchSafPicker = {
-        safDocumentPicker.launch(arrayOf("image/*", "video/*"))
+        safDocumentPicker.launch(arrayOf("image/*", "video/*", "application/pdf"))
+    }
+
+    val openPdfRepo = {
+        showRepoDialog = true
+        viewModel.scanTutorialPdfRepo()
     }
 
     val mediaProjectionLauncher = rememberLauncherForActivityResult(
@@ -249,6 +276,8 @@ fun TutorialsMiniAppScreen(
             onStopCapture = viewModel::stopLiveCapture,
             onPinQuickTile = { viewModel.requestAddQuickSettingsTile(context) },
             onSmartConfigChange = viewModel::setSmartCaptureConfig,
+            onImportPdf = launchPdfPicker,
+            onOpenPdfRepo = openPdfRepo,
             modifier = modifier,
         )
     } else {
@@ -284,6 +313,8 @@ fun TutorialsMiniAppScreen(
                         onPasteClipboard = { viewModel.pasteClipboardImageIntoTutorial(context, selectedProject.id) },
                         onOpenTitleCard = { showTitleCardComposer = true },
                         onOpenWorkspacePicker = { showWorkspacePicker = true },
+                        onImportPdf = launchPdfPicker,
+                        onOpenPdfRepo = openPdfRepo,
                         onPlaySlideshow = viewModel::openSlideshow,
                         onOpenExportOptions = { showExportOptionsDialog = true },
                         onOpenTriage = {
@@ -356,6 +387,8 @@ fun TutorialsMiniAppScreen(
                             onPasteClipboard = { viewModel.pasteClipboardImageIntoTutorial(context, selectedProject.id) },
                             onOpenTitleCard = { showTitleCardComposer = true },
                             onOpenWorkspacePicker = { showWorkspacePicker = true },
+                            onImportPdf = launchPdfPicker,
+                            onOpenPdfRepo = openPdfRepo,
                             onPlaySlideshow = viewModel::openSlideshow,
                             onOpenExportOptions = { showExportOptionsDialog = true },
                             onOpenTriage = {
@@ -448,6 +481,7 @@ fun TutorialsMiniAppScreen(
                     TutorialInputSourceType.CLIPBOARD_IMAGE ->
                         viewModel.pasteClipboardImageIntoTutorial(context, selectedProject.id)
                     TutorialInputSourceType.SAF_DOCUMENTS -> launchSafPicker()
+                    TutorialInputSourceType.IMPORT_PDF -> launchPdfPicker()
                     TutorialInputSourceType.TITLE_CARD -> showTitleCardComposer = true
                 }
             },
@@ -595,6 +629,51 @@ fun TutorialsMiniAppScreen(
             },
         )
     }
+
+    if (showRepoDialog) {
+        TutorialPdfRepoDialog(
+            entries = tutorialState.repoEntries,
+            pinnedFolders = uiState.pinnedFolders,
+            selectedFolderUri = tutorialState.repoFolderFilterUri,
+            isScanning = tutorialState.isScanningRepo,
+            scanError = tutorialState.repoScanError,
+            onSelectFolder = { uri -> viewModel.scanTutorialPdfRepo(uri) },
+            onRefresh = { viewModel.scanTutorialPdfRepo(tutorialState.repoFolderFilterUri) },
+            onPickExternalPdf = launchPdfPicker,
+            onInspectEntry = { entry ->
+                showRepoDialog = false
+                viewModel.inspectPdfFromRepoEntry(entry)
+            },
+            onExportMatchedProject = { projectId ->
+                showRepoDialog = false
+                viewModel.exportProjectById(projectId)
+            },
+            onDismiss = { showRepoDialog = false },
+        )
+    }
+
+    if (tutorialState.isInspectingPdf && tutorialState.pdfImportInspection == null) {
+        PdfInspectingProgressDialog(progressText = tutorialState.pdfImportProgressText)
+    }
+
+    tutorialState.pdfImportInspection?.let { inspection ->
+        TutorialPdfImportPreviewDialog(
+            inspection = inspection,
+            isReextracting = tutorialState.isInspectingPdf,
+            isCommitting = tutorialState.isCommittingPdfImport,
+            onChangeExtractionMode = viewModel::reextractPdfWithMode,
+            onCommitImport = { selectedIds, title, targetApp, resolution ->
+                viewModel.commitPdfImport(
+                    inspection = inspection,
+                    selectedItemIds = selectedIds,
+                    targetTitle = title,
+                    targetAppName = targetApp,
+                    resolution = resolution,
+                )
+            },
+            onDismiss = viewModel::dismissPdfImportInspection,
+        )
+    }
 }
 
 @Composable
@@ -610,6 +689,8 @@ private fun TutorialsEmptyZeroState(
     onStopCapture: () -> Unit,
     onPinQuickTile: () -> Unit,
     onSmartConfigChange: (com.example.capture.SmartCaptureConfig) -> Unit,
+    onImportPdf: () -> Unit,
+    onOpenPdfRepo: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -662,6 +743,24 @@ private fun TutorialsEmptyZeroState(
                         Text("Open Camera")
                     }
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    FilledTonalButton(
+                        onClick = onOpenPdfRepo,
+                        modifier = Modifier.testTag("tutorials_open_repo_zero_button"),
+                    ) {
+                        Icon(Icons.Filled.Verified, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("PDF Repo")
+                    }
+                    OutlinedButton(
+                        onClick = onImportPdf,
+                        modifier = Modifier.testTag("tutorials_import_pdf_zero_button"),
+                    ) {
+                        Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Import PDF")
+                    }
+                }
             }
         }
 
@@ -701,6 +800,8 @@ private fun TutorialProjectAndFilmstripPane(
     onPasteClipboard: () -> Unit,
     onOpenTitleCard: () -> Unit,
     onOpenWorkspacePicker: () -> Unit,
+    onImportPdf: () -> Unit,
+    onOpenPdfRepo: () -> Unit,
     onPlaySlideshow: () -> Unit,
     onOpenExportOptions: () -> Unit,
     onOpenTriage: () -> Unit,
@@ -795,6 +896,14 @@ private fun TutorialProjectAndFilmstripPane(
                 Spacer(Modifier.width(4.dp))
                 Text("New")
             }
+            FilledTonalButton(
+                onClick = onOpenPdfRepo,
+                modifier = Modifier.testTag("tutorials_open_repo_button"),
+            ) {
+                Icon(Icons.Filled.Verified, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Repo")
+            }
         }
 
         // Compact & Collapsible Selected Project Header Card
@@ -826,6 +935,7 @@ private fun TutorialProjectAndFilmstripPane(
                                 append(" • ")
                             }
                             append("$includedCount/${steps.size} slide(s) • ")
+                            append("v${selectedProject.revision} • ")
                             append("Timer ${formatCaptureInterval(selectedProject.captureIntervalMs)}")
                         }
                         Text(
@@ -936,6 +1046,15 @@ private fun TutorialProjectAndFilmstripPane(
                                     Icon(Icons.Filled.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
                                 },
                                 modifier = Modifier.testTag("tutorial_quick_clipboard_chip"),
+                            )
+                            FilterChip(
+                                selected = false,
+                                onClick = onImportPdf,
+                                label = { Text("Import PDF") },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                modifier = Modifier.testTag("tutorial_quick_pdf_chip"),
                             )
                             FilterChip(
                                 selected = false,

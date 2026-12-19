@@ -4,6 +4,7 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import java.util.UUID
 
 @Entity(tableName = "workspace_artifacts")
 data class WorkspaceArtifactEntity(
@@ -46,6 +47,11 @@ data class TutorialProjectEntity(
     val sessionFolder: String,
     val status: String = "DRAFT",
     val captureIntervalMs: Long = DEFAULT_CAPTURE_INTERVAL_MS,
+    val tutorialUid: String = UUID.randomUUID().toString(),
+    val revision: Int = 1,
+    val lastSyncedHash: String = "",
+    val lastSyncedRevision: Int = 0,
+    val lastSyncedPdfPath: String = "",
     val createdAtEpochMs: Long = System.currentTimeMillis(),
     val updatedAtEpochMs: Long = System.currentTimeMillis(),
 ) {
@@ -86,6 +92,8 @@ data class TutorialStepEntity(
     val isIncluded: Boolean = true,
     val ocrText: String = "",
     val ocrStatus: String = "",
+    val stepUid: String = UUID.randomUUID().toString(),
+    val sourceContentHash: String = "",
     val createdAtEpochMs: Long = System.currentTimeMillis(),
 )
 

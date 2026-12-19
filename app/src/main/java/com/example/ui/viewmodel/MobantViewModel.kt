@@ -25,8 +25,13 @@ import com.example.capture.TutorialSlideTriage
 import com.example.capture.TutorialTriageReport
 import com.example.core.miniapp.ArtifactKind
 import com.example.core.miniapp.MiniAppId
+import com.example.data.export.PdfExtractionMode
+import com.example.data.export.PdfImportConflictResolution
+import com.example.data.export.PdfImportInspection
+import com.example.data.export.PdfRepoEntry
 import com.example.data.export.TutorialExportResult
 import com.example.data.export.TutorialPdfExportOptions
+import com.example.data.export.TutorialPdfImporter
 import com.example.data.local.HandoffEventEntity
 import com.example.data.local.PinnedFolderEntity
 import com.example.data.local.TutorialProjectEntity
@@ -180,6 +185,14 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
     private val _ocrProgressText = MutableStateFlow("")
     private val _lastExcludedStepIdsForUndo = MutableStateFlow<List<Long>>(emptyList())
     private val _isRedactingStep = MutableStateFlow(false)
+    private val _repoEntries = MutableStateFlow<List<PdfRepoEntry>>(emptyList())
+    private val _isScanningRepo = MutableStateFlow(false)
+    private val _repoScanError = MutableStateFlow<String?>(null)
+    private val _repoFolderFilterUri = MutableStateFlow<String?>(null)
+    private val _isInspectingPdf = MutableStateFlow(false)
+    private val _pdfImportProgressText = MutableStateFlow("")
+    private val _pdfImportInspection = MutableStateFlow<PdfImportInspection?>(null)
+    private val _isCommittingPdfImport = MutableStateFlow(false)
 
     private val baseTutorialUiStateFlow = combine(
         tutorialRepository.projects,
@@ -245,12 +258,39 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
+    private val pdfRepoFlow = combine(
+        _repoEntries,
+        _isScanningRepo,
+        _repoScanError,
+        _repoFolderFilterUri,
+        combine(
+            _isInspectingPdf,
+            _pdfImportProgressText,
+            _pdfImportInspection,
+            _isCommittingPdfImport,
+        ) { inspecting, progressText, inspection, committing ->
+            PdfImportMeta(inspecting, progressText, inspection, committing)
+        },
+    ) { entries, scanning, error, folderUri, importMeta ->
+        PdfRepoMeta(
+            entries = entries,
+            isScanning = scanning,
+            scanError = error,
+            folderFilterUri = folderUri,
+            isInspecting = importMeta.isInspecting,
+            progressText = importMeta.progressText,
+            inspection = importMeta.inspection,
+            isCommitting = importMeta.isCommitting,
+        )
+    }
+
     private val tutorialUiStateFlow = combine(
         baseTutorialUiStateFlow,
         TutorialCaptureController.state,
         exportMetaFlow,
         smartTriageFlow,
-    ) { base, liveCapture, exportMeta, smartMeta ->
+        pdfRepoFlow,
+    ) { base, liveCapture, exportMeta, smartMeta, repoMeta ->
         val effectiveLiveCapture = if (!liveCapture.isActive && base.selectedProject != null) {
             liveCapture.copy(intervalMs = base.selectedProject.captureIntervalMs)
         } else {
@@ -270,6 +310,14 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
             ocrProgressText = smartMeta.ocrProgressText,
             lastExcludedStepIdsForUndo = smartMeta.lastExcludedIds,
             isRedactingStep = smartMeta.isRedactingStep,
+            repoEntries = repoMeta.entries,
+            isScanningRepo = repoMeta.isScanning,
+            repoScanError = repoMeta.scanError,
+            repoFolderFilterUri = repoMeta.folderFilterUri,
+            isInspectingPdf = repoMeta.isInspecting,
+            pdfImportProgressText = repoMeta.progressText,
+            pdfImportInspection = repoMeta.inspection,
+            isCommittingPdfImport = repoMeta.isCommitting,
         )
     }
 
@@ -1931,6 +1979,227 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun scanTutorialPdfRepo(folderFilterUri: String? = _repoFolderFilterUri.value) {
+        _repoFolderFilterUri.value = folderFilterUri
+        if (_isScanningRepo.value) return
+        viewModelScope.launch {
+            _isScanningRepo.value = true
+            _repoScanError.value = null
+            val outcome = runCatching {
+                if (folderFilterUri == null) {
+                    tutorialRepository.scanWorkspacePdfRepo(uiState.value.artifacts)
+                } else {
+                    val folder = uiState.value.pinnedFolders.firstOrNull { it.treeUri == folderFilterUri }
+                    val label = folder?.displayName ?: "Linked Folder"
+                    tutorialRepository.scanSafPdfRepo(folderFilterUri, label)
+                }
+            }
+            _isScanningRepo.value = false
+            outcome.onSuccess { entries ->
+                _repoEntries.value = entries
+            }.onFailure { err ->
+                _repoEntries.value = emptyList()
+                _repoScanError.value = err.message ?: "Failed to scan PDF repository folder."
+            }
+        }
+    }
+
+    fun inspectPdfFromUri(
+        uri: Uri,
+        mode: PdfExtractionMode = PdfExtractionMode.SMART_HYBRID,
+        navigateToTutorials: Boolean = false,
+    ) {
+        if (_isInspectingPdf.value) return
+        if (navigateToTutorials) {
+            _currentMiniApp.value = MiniAppId.TUTORIALS
+        }
+        viewModelScope.launch {
+            _isInspectingPdf.value = true
+            _pdfImportProgressText.value = "Copying PDF to secure workspace cache…"
+            val outcome = runCatching {
+                val (tempPdf, displayName) = tutorialRepository.pdfImporter.copyUriToTempPdf(uri)
+                tutorialRepository.pdfImporter.inspectPdfFile(
+                    pdfFile = tempPdf,
+                    sourceDisplayName = displayName,
+                    sourceRelativePath = null,
+                    sourceUriString = uri.toString(),
+                    extractionMode = mode,
+                    existingTempWorkDir = tempPdf.parentFile,
+                    findProjectByUid = tutorialRepository::getProjectByUid,
+                    getStepsForProject = tutorialRepository::getStepsForProjectSync,
+                    resolveWorkspaceFile = { rel ->
+                        runCatching { tutorialRepository.storageEngine.resolveFile(rel) }.getOrNull()
+                    },
+                    onProgress = { msg -> _pdfImportProgressText.value = msg },
+                )
+            }
+            _isInspectingPdf.value = false
+            _pdfImportProgressText.value = ""
+            outcome.onSuccess { inspection ->
+                _pdfImportInspection.value = inspection
+            }.onFailure { err ->
+                _messages.tryEmit(
+                    UiMessage.Snackbar("PDF inspect failed: ${err.message ?: "unreadable PDF"}"),
+                )
+            }
+        }
+    }
+
+    fun inspectPdfFromWorkspaceArtifact(
+        artifact: WorkspaceArtifactEntity,
+        mode: PdfExtractionMode = PdfExtractionMode.SMART_HYBRID,
+        navigateToTutorials: Boolean = true,
+    ) {
+        if (_isInspectingPdf.value) return
+        if (navigateToTutorials) {
+            _currentMiniApp.value = MiniAppId.TUTORIALS
+        }
+        viewModelScope.launch {
+            _isInspectingPdf.value = true
+            _pdfImportProgressText.value = "Opening ${artifact.name}…"
+            val outcome = runCatching {
+                val file = tutorialRepository.storageEngine.resolveFile(artifact.relativePath)
+                tutorialRepository.pdfImporter.inspectPdfFile(
+                    pdfFile = file,
+                    sourceDisplayName = artifact.name,
+                    sourceRelativePath = artifact.relativePath,
+                    sourceUriString = null,
+                    extractionMode = mode,
+                    findProjectByUid = tutorialRepository::getProjectByUid,
+                    getStepsForProject = tutorialRepository::getStepsForProjectSync,
+                    resolveWorkspaceFile = { rel ->
+                        runCatching { tutorialRepository.storageEngine.resolveFile(rel) }.getOrNull()
+                    },
+                    onProgress = { msg -> _pdfImportProgressText.value = msg },
+                )
+            }
+            _isInspectingPdf.value = false
+            _pdfImportProgressText.value = ""
+            outcome.onSuccess { inspection ->
+                _pdfImportInspection.value = inspection
+            }.onFailure { err ->
+                _messages.tryEmit(
+                    UiMessage.Snackbar("PDF inspect failed: ${err.message ?: "unreadable PDF"}"),
+                )
+            }
+        }
+    }
+
+    fun inspectPdfFromRepoEntry(entry: PdfRepoEntry) {
+        when {
+            entry.relativePath != null -> {
+                val artifact = uiState.value.artifacts.firstOrNull { it.relativePath == entry.relativePath }
+                if (artifact != null) {
+                    inspectPdfFromWorkspaceArtifact(artifact, navigateToTutorials = false)
+                } else {
+                    val file = runCatching {
+                        tutorialRepository.storageEngine.resolveFile(entry.relativePath)
+                    }.getOrNull()
+                    if (file != null && file.exists()) {
+                        inspectPdfFromUri(Uri.fromFile(file), navigateToTutorials = false)
+                    } else {
+                        _messages.tryEmit(UiMessage.Snackbar("PDF file not found on disk"))
+                    }
+                }
+            }
+            entry.uriString != null -> {
+                inspectPdfFromUri(Uri.parse(entry.uriString), navigateToTutorials = false)
+            }
+        }
+    }
+
+    fun reextractPdfWithMode(newMode: PdfExtractionMode) {
+        val current = _pdfImportInspection.value ?: return
+        if (current.isMobantRepoPdf || _isInspectingPdf.value) return
+        viewModelScope.launch {
+            _isInspectingPdf.value = true
+            _pdfImportProgressText.value = "Re-extracting with ${newMode.label}…"
+            val outcome = runCatching {
+                val pdfFile = File(current.sourcePdfFilePath)
+                tutorialRepository.pdfImporter.inspectPdfFile(
+                    pdfFile = pdfFile,
+                    sourceDisplayName = current.sourceDisplayName,
+                    sourceRelativePath = current.sourceRelativePath,
+                    sourceUriString = current.sourceUriString,
+                    extractionMode = newMode,
+                    existingTempWorkDir = File(current.tempWorkDirPath),
+                    findProjectByUid = tutorialRepository::getProjectByUid,
+                    getStepsForProject = tutorialRepository::getStepsForProjectSync,
+                    resolveWorkspaceFile = { rel ->
+                        runCatching { tutorialRepository.storageEngine.resolveFile(rel) }.getOrNull()
+                    },
+                    onProgress = { msg -> _pdfImportProgressText.value = msg },
+                )
+            }
+            _isInspectingPdf.value = false
+            _pdfImportProgressText.value = ""
+            outcome.onSuccess { updated ->
+                _pdfImportInspection.value = updated
+            }.onFailure { err ->
+                _messages.tryEmit(UiMessage.Snackbar("Re-extraction failed: ${err.message ?: "error"}"))
+            }
+        }
+    }
+
+    fun commitPdfImport(
+        inspection: PdfImportInspection,
+        selectedItemIds: Set<String>,
+        targetTitle: String,
+        targetAppName: String,
+        resolution: PdfImportConflictResolution,
+    ) {
+        if (_isCommittingPdfImport.value) return
+        viewModelScope.launch {
+            _isCommittingPdfImport.value = true
+            val outcome = runCatching {
+                tutorialRepository.commitPdfImport(
+                    inspection = inspection,
+                    selectedItemIds = selectedItemIds,
+                    targetTitle = targetTitle,
+                    targetAppName = targetAppName,
+                    resolution = resolution,
+                )
+            }
+            _isCommittingPdfImport.value = false
+            outcome.onSuccess { res ->
+                TutorialPdfImporter.cleanupTempDir(inspection.tempWorkDirPath)
+                _pdfImportInspection.value = null
+                _selectedTutorialId.value = res.project.id
+                res.firstStepId?.let { _selectedTutorialStepId.value = it }
+                scanTutorialPdfRepo(_repoFolderFilterUri.value)
+                val msg = when {
+                    res.resolutionApplied == PdfImportConflictResolution.REPLACE && res.wasRoundTripRepo ->
+                        "Synced \"${res.project.title}\" (${res.importedStepCount} lossless slides)"
+                    res.resolutionApplied == PdfImportConflictResolution.MERGE ->
+                        "Merged ${res.importedStepCount} slide(s) into \"${res.project.title}\""
+                    res.wasRoundTripRepo ->
+                        "Imported round-trip tutorial \"${res.project.title}\" (${res.importedStepCount} slides)"
+                    else ->
+                        "Extracted ${res.importedStepCount} slide(s) into \"${res.project.title}\""
+                }
+                _messages.tryEmit(UiMessage.Snackbar(msg))
+            }.onFailure { err ->
+                _messages.tryEmit(
+                    UiMessage.Snackbar("Import failed: ${err.message ?: "unexpected error"}"),
+                )
+            }
+        }
+    }
+
+    fun dismissPdfImportInspection() {
+        val current = _pdfImportInspection.value
+        _pdfImportInspection.value = null
+        if (current != null) {
+            TutorialPdfImporter.cleanupTempDir(current.tempWorkDirPath)
+        }
+    }
+
+    fun exportProjectById(projectId: Long) {
+        val project = uiState.value.tutorials.projects.firstOrNull { it.id == projectId } ?: return
+        _selectedTutorialId.value = project.id
+        exportTutorialSlideshow(project, _pdfExportOptions.value.copy(embedRepoPayload = true))
+    }
+
     private fun loadSafDirectory(treeUri: String, subDirUri: String?) {
         viewModelScope.launch {
             _isSafLoading.value = true
@@ -1991,4 +2260,22 @@ private data class ExportMetaSnapshot(
     val isExporting: Boolean,
     val exportOptions: TutorialPdfExportOptions,
     val exportResult: TutorialExportResult?,
+)
+
+private data class PdfImportMeta(
+    val isInspecting: Boolean,
+    val progressText: String,
+    val inspection: PdfImportInspection?,
+    val isCommitting: Boolean,
+)
+
+private data class PdfRepoMeta(
+    val entries: List<PdfRepoEntry>,
+    val isScanning: Boolean,
+    val scanError: String?,
+    val folderFilterUri: String?,
+    val isInspecting: Boolean,
+    val progressText: String,
+    val inspection: PdfImportInspection?,
+    val isCommitting: Boolean,
 )

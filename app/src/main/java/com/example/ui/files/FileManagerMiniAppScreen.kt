@@ -993,6 +993,9 @@ private fun InspectorOrEmptyPane(
                     targetFolderName = uiState.activeTargetFolder,
                 )
             },
+            onImportPdfToTutorials = {
+                viewModel.inspectPdfFromUri(Uri.parse(safEntry.uriString), navigateToTutorials = true)
+            },
             modifier = modifier,
         )
     } else if (uiState.fileSourceMode == FileSourceMode.WORKSPACE && uiState.selectedArtifact != null) {
@@ -1016,6 +1019,9 @@ private fun InspectorOrEmptyPane(
             onEditImage = { viewModel.handoffEditWorkspaceImage(artifact, fromMiniApp = "File Manager") },
             onUnzipToWorkspace = { viewModel.unzipWorkspaceArtifact(artifact) },
             onUnzipToSafFolder = { destTreeUri -> viewModel.unzipWorkspaceArtifactToSafFolder(artifact, destTreeUri) },
+            onImportPdfToTutorials = {
+                viewModel.inspectPdfFromWorkspaceArtifact(artifact, navigateToTutorials = true)
+            },
             isUnzipping = uiState.isUnzipping,
             cacheBustToken = uiState.imageCacheBustToken,
             modifier = modifier,

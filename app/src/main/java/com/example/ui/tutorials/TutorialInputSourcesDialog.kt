@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.FolderCopy
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.Title
 import androidx.compose.material.icons.filled.VideoLibrary
@@ -61,6 +62,7 @@ enum class TutorialInputSourceType {
     WORKSPACE_PHOTO,
     CLIPBOARD_IMAGE,
     SAF_DOCUMENTS,
+    IMPORT_PDF,
     TITLE_CARD,
 }
 
@@ -89,6 +91,14 @@ fun TutorialInputSourcesDialog(
                 badge = "LIVE",
                 icon = Icons.Filled.ScreenShare,
                 testTag = "input_source_live_screen",
+            ),
+            InputSourceOption(
+                type = TutorialInputSourceType.IMPORT_PDF,
+                title = "Import from PDF / Repo",
+                description = "Restore lossless MOBANT repo PDFs or extract text & images (+ OCR fallback) from any PDF.",
+                badge = "REPO",
+                icon = Icons.Filled.PictureAsPdf,
+                testTag = "input_source_import_pdf",
             ),
             InputSourceOption(
                 type = TutorialInputSourceType.CAMERA_STREAM,

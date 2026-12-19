@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TutorialStepEntity::class,
         ImageEditRecipeEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class MobantDatabase : RoomDatabase() {
@@ -106,6 +106,46 @@ abstract class MobantDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `tutorial_projects` ADD COLUMN `tutorialUid` TEXT NOT NULL DEFAULT ''",
+                )
+                db.execSQL(
+                    "ALTER TABLE `tutorial_projects` ADD COLUMN `revision` INTEGER NOT NULL DEFAULT 1",
+                )
+                db.execSQL(
+                    "ALTER TABLE `tutorial_projects` ADD COLUMN `lastSyncedHash` TEXT NOT NULL DEFAULT ''",
+                )
+                db.execSQL(
+                    "ALTER TABLE `tutorial_projects` ADD COLUMN `lastSyncedRevision` INTEGER NOT NULL DEFAULT 0",
+                )
+                db.execSQL(
+                    "ALTER TABLE `tutorial_projects` ADD COLUMN `lastSyncedPdfPath` TEXT NOT NULL DEFAULT ''",
+                )
+                db.execSQL(
+                    """
+                    UPDATE `tutorial_projects`
+                    SET `tutorialUid` = lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))),2) || '-' || substr('89ab',abs(random()) % 4 + 1, 1) || substr(lower(hex(randomblob(2))),2) || '-' || lower(hex(randomblob(6)))
+                    WHERE `tutorialUid` = ''
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "ALTER TABLE `tutorial_steps` ADD COLUMN `stepUid` TEXT NOT NULL DEFAULT ''",
+                )
+                db.execSQL(
+                    "ALTER TABLE `tutorial_steps` ADD COLUMN `sourceContentHash` TEXT NOT NULL DEFAULT ''",
+                )
+                db.execSQL(
+                    """
+                    UPDATE `tutorial_steps`
+                    SET `stepUid` = lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))),2) || '-' || substr('89ab',abs(random()) % 4 + 1, 1) || substr(lower(hex(randomblob(2))),2) || '-' || lower(hex(randomblob(6)))
+                    WHERE `stepUid` = ''
+                    """.trimIndent(),
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: MobantDatabase? = null
 
@@ -116,7 +156,13 @@ abstract class MobantDatabase : RoomDatabase() {
                     MobantDatabase::class.java,
                     "mobant_workspace.db",
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                    )
                     .build()
                     .also { INSTANCE = it }
             }

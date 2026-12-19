@@ -78,6 +78,7 @@ data class TutorialPdfExportOptions(
     val orientation: PdfPageOrientation = PdfPageOrientation.AUTO,
     val pageSizePreset: PdfPageSizePreset = PdfPageSizePreset.A4,
     val exportFormat: TutorialExportFormat = TutorialExportFormat.PDF_AND_MD,
+    val embedRepoPayload: Boolean = true,
 )
 
 data class TutorialExportResult(
@@ -90,6 +91,10 @@ data class TutorialExportResult(
     val zipArtifact: WorkspaceArtifactEntity? = null,
     val zipRootFolderName: String? = null,
     val zipImageCount: Int = 0,
+    val repoVerified: Boolean = false,
+    val repoRevision: Int = 0,
+    val repoContentHash: String = "",
+    val repoEmbeddedAssetCount: Int = 0,
 ) {
     val primaryArtifact: WorkspaceArtifactEntity
         get() = zipArtifact ?: pdfArtifact ?: markdownArtifact
@@ -209,6 +214,10 @@ class TutorialExporter(
         var savedZip: WorkspaceArtifactEntity? = null
         var zipRootFolderName: String? = null
         var zipImageCount = 0
+        var repoVerified = false
+        var repoRevision = project.revision
+        var repoContentHash = ""
+        var repoEmbeddedAssetCount = 0
 
         try {
             renderPdfDocument(
@@ -218,6 +227,95 @@ class TutorialExporter(
                 exportedAtMs = timestamp,
                 options = options,
             )
+
+            if (options.embedRepoPayload) {
+                val orderedAllSteps = allSteps.sortedBy { it.orderIndex }
+                val assetFilesByEntry = linkedMapOf<String, File>()
+                val stepManifests = orderedAllSteps.mapIndexed { idx, step ->
+                    val sourceFile = runCatching { storageEngine.resolveFile(step.imageRelativePath) }.getOrNull()
+                    val ext = sourceFile?.extension?.lowercase(Locale.US)?.ifEmpty { "png" } ?: "png"
+                    val entryName = String.format(Locale.US, "step_%03d_%s.%s", idx + 1, step.stepUid.take(8), ext)
+                    val assetHash = if (sourceFile != null && sourceFile.exists() && sourceFile.isFile) {
+                        assetFilesByEntry[entryName] = sourceFile
+                        PdfRepoCodec.sha256File(sourceFile)
+                    } else {
+                        step.sourceContentHash
+                    }
+                    val mime = when (ext) {
+                        "jpg", "jpeg" -> "image/jpeg"
+                        "webp" -> "image/webp"
+                        else -> "image/png"
+                    }
+                    val stepHash = PdfRepoCodec.computeStepHash(
+                        stepUid = step.stepUid,
+                        orderIndex = idx,
+                        stepTitle = step.stepTitle,
+                        actionInstruction = step.actionInstruction,
+                        focusX = step.focusX,
+                        focusY = step.focusY,
+                        focusWidth = step.focusWidth,
+                        focusHeight = step.focusHeight,
+                        isIncluded = step.isIncluded,
+                        ocrText = step.ocrText,
+                        assetSha256 = assetHash,
+                    )
+                    TutorialRepoStepManifest(
+                        stepUid = step.stepUid,
+                        orderIndex = idx,
+                        stepTitle = step.stepTitle,
+                        actionInstruction = step.actionInstruction,
+                        focusX = step.focusX,
+                        focusY = step.focusY,
+                        focusWidth = step.focusWidth,
+                        focusHeight = step.focusHeight,
+                        isIncluded = step.isIncluded,
+                        ocrText = step.ocrText,
+                        ocrStatus = step.ocrStatus,
+                        assetEntryName = entryName,
+                        assetSha256 = assetHash,
+                        assetMimeType = mime,
+                        stepHash = stepHash,
+                    )
+                }
+                val contentHash = PdfRepoCodec.computeProjectContentHash(
+                    title = project.title,
+                    targetAppName = project.targetAppName,
+                    captureIntervalMs = project.captureIntervalMs,
+                    stepHashesInOrder = stepManifests.map { it.stepHash },
+                )
+                val nextRevision = if (project.lastSyncedHash.isNotBlank() && contentHash != project.lastSyncedHash) {
+                    maxOf(project.revision, project.lastSyncedRevision) + 1
+                } else {
+                    maxOf(project.revision, 1)
+                }
+                val manifest = TutorialRepoManifest(
+                    tutorialUid = project.tutorialUid,
+                    revision = nextRevision,
+                    parentRevision = project.lastSyncedRevision,
+                    contentHash = contentHash,
+                    title = project.title,
+                    targetAppName = project.targetAppName,
+                    captureIntervalMs = project.captureIntervalMs,
+                    renderedSlideCount = includedSteps.size,
+                    exportedAtEpochMs = timestamp,
+                    exportOptionsSummary = modeSummary,
+                    steps = stepManifests,
+                )
+                val embedOutcome = runCatching {
+                    PdfRepoCodec.embedRepoPayload(
+                        context = context,
+                        pdfFile = pdfFile,
+                        manifest = manifest,
+                        assetFilesByEntryName = assetFilesByEntry,
+                    )
+                }.getOrNull()
+                if (embedOutcome != null) {
+                    repoVerified = true
+                    repoRevision = nextRevision
+                    repoContentHash = contentHash
+                    repoEmbeddedAssetCount = embedOutcome.embeddedAssetCount
+                }
+            }
 
             if (saveStandaloneFiles) {
                 val markdownContent = buildMarkdownWalkthrough(
@@ -232,6 +330,8 @@ class TutorialExporter(
                     markdownContent,
                 )
 
+                val repoSuffix = if (repoVerified) ", Repo v$repoRevision" else ""
+                val repoTag = if (repoVerified) ",mobant_repo,v$repoRevision" else ""
                 val pdfEntity = WorkspaceArtifactEntity(
                     name = pdfFile.name,
                     folderName = WorkspaceStorageEngine.FOLDER_TUTORIALS,
@@ -240,8 +340,8 @@ class TutorialExporter(
                     mimeType = "application/pdf",
                     sizeBytes = pdfFile.length(),
                     sourceMiniApp = "TUTORIALS",
-                    metadataSummary = "PDF ($modeSummary, ${includedSteps.size} slides) for ${project.title}",
-                    tags = "tutorial,pdf,export,$slug",
+                    metadataSummary = "PDF ($modeSummary, ${includedSteps.size} slides$repoSuffix) for ${project.title}",
+                    tags = "tutorial,pdf,export,$slug$repoTag",
                     createdAtEpochMs = timestamp,
                     updatedAtEpochMs = timestamp,
                 )
@@ -325,6 +425,10 @@ class TutorialExporter(
             zipArtifact = savedZip,
             zipRootFolderName = zipRootFolderName,
             zipImageCount = zipImageCount,
+            repoVerified = repoVerified,
+            repoRevision = repoRevision,
+            repoContentHash = repoContentHash,
+            repoEmbeddedAssetCount = repoEmbeddedAssetCount,
         )
     }
 
