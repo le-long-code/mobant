@@ -107,7 +107,7 @@ private fun TabletApkInstallGuideSection(onCopy: (String) -> Unit) {
         title = "2. Sideload & Update mobant.apk",
         bullets = listOf(
             "Tap mobant.apk in Android Files or start the upgrade from the Updates mini-app. If prompted about unknown apps, tap Settings -> Allow from this source -> go back -> Install.",
-            "Consistent CI signing lets future versions update in place without losing Workspace files, SAF folder pins, or Tutorial projects.",
+            "Consistent CI signing lets future versions update in place without losing Workspace files, SAF folder pins, image edit recipes, or Tutorial projects.",
             "Optional local build commands:",
         ),
     )
@@ -144,8 +144,19 @@ private fun UserGuideSection() {
         bullets = listOf(
             "Workspace Tab: Browse /captures, /qr_scans, /notes, /imports, /tutorials, or create custom folders.",
             "Tablet Folders (SAF) Tab: Pin Downloads, Documents, or SD/USB folders persistently across restarts.",
+            "Archives (ZIP / 7Z): Safely inspect and extract archives (including password-protected files with path-traversal protection) into Workspace or SAF folders.",
             "Inline Inspector: Preview photos, open videos/PDFs, edit Markdown/JSON/Text inline, rename, delete, or share via FileProvider.",
             "Capture Here: Jump from any File Manager folder straight into Camera pre-targeted to that folder.",
+        ),
+    )
+
+    DocSectionCard(
+        title = "Image Editor & Batch Image Editor",
+        bullets = listOf(
+            "Non-Destructive Editing (Room v4+): Saves adjustments, 10 filter presets, crops, transforms, markup strokes, and text overlays in image_edit_recipes with Undo/Redo and Compare Original.",
+            "Live Histogram & Export: Toggle RGB/luma histogram and export PNG, JPEG, or WEBP across resize presets (Original up to 800 px).",
+            "Batch Processor: Apply current recipe or filter preset, resize, format/quality, watermarks, and Workspace/SAF output to multiple images at once.",
+            "Batch Redact Sensitive Text: Toggle offline ML Kit OCR redaction (Blur Mosaic or Solid Bar) to mask emails, secrets/tokens, cards, phones, and IPv4 addresses.",
         ),
     )
 
@@ -153,9 +164,10 @@ private fun UserGuideSection() {
         title = "Tutorials Mini-App (Slideshow Builder)",
         bullets = listOf(
             "9 Input Sources: Live Screen Capture (MediaProjection + Quick Settings tile), Camera Video Stream, Video File Extractor, Workspace Videos, Photo Picker, Workspace Photos, Clipboard Paste, SAF Documents, and 1280x720 Title Cards.",
-            "Smart Capture: Configurable interval (0.1s–60s) with perceptual dHash duplicate-frame skip and sensitivity presets (High, Balanced, Low).",
-            "Edit & Present: Reorder steps, toggle inclusion, draw normalized spotlight callouts, and present full-screen slideshows.",
-            "PDF & Markdown Export: Full Walkthrough or Images Only, Auto/Portrait/Landscape orientation, and A4, US Letter, 1080p Slide, or Native Image presets.",
+            "Smart Capture Filters & Guardrails: Tap 'Smart' for Mask Status Bar, Skip Revisits (A→B→A), Settle Filter, Skip Blanks, Auto-Spotlight, Soft Step Cap (50/100/200/Off), and Idle Auto-Pause (2m/3m/5m/Off).",
+            "Smart Slide Triage: Scan decks for BLANK, DUP, REVISIT, and BURST slides; non-destructively Exclude Selected (with Undo banner), Restore/Purge, apply batch Auto-Focus, and bulk Index Text (OCR).",
+            "Offline OCR Search & Privacy: Bundled ML Kit (16.0.1) powers filmstrip search (OCR badge), Auto-Focus diff callouts, headline suggestions (Use as Title), Copy Text, and Redact PII (Blur Mosaic or Solid Bar).",
+            "PDF, Markdown & ZIP Export: Export PDF & MD, ZIP Archive, or PDF, MD & ZIP in Full Walkthrough or Images Only mode across A4, US Letter, 1080p Slide, or Native Image presets.",
         ),
     )
 
@@ -173,11 +185,12 @@ private fun DeveloperGuideSection() {
     DocSectionCard(
         title = "Architecture & Android 17+ (API 37) Compliance",
         bullets = listOf(
-            "Plugin Registry: New mini-apps implement MiniAppModule and register in MiniAppRegistry.modules to wire navigation, Hub cards, badges, and routing automatically.",
+            "Plugin Registry: 7 registered MiniAppModule entries (including ImageEditorMiniAppModule) auto-wire navigation, Hub cards, badges, and routing.",
             "Adaptive UI: NavigationSuiteScaffold + BoxWithConstraints split-pane layouts (>=720dp) support Android 17+ unrestricted resizability.",
-            "MediaProjection & QS Tile: TutorialCaptureService starts foreground with FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION before getMediaProjection() and handles dynamic content resize.",
-            "Persistence (Room v3 + KSP): workspace_artifacts, pinned_folders, handoff_events, tutorial_projects (with captureIntervalMs), and tutorial_steps (CASCADE FK).",
-            "CI/CD: .github/workflows/build-apk.yml runs actions/checkout@v7, setup-java@v6, cache@v6, setup-gradle@v6 (Gradle 9.9.4), and upload-artifact@v7.",
+            "Smart Capture Pipeline: TutorialCaptureService handles ACTION_UPDATE_SMART_CONFIG live, running PerceptualFrameHasher (system-bar mask, blank/settle/diff) + RollingSignatureWindow (A→B→A revisit detection).",
+            "Triage & Offline OCR: TutorialSlideTriage runs two-pass slide analysis; OcrAndRedactionEngine wraps bundled ML Kit Text Recognition 16.0.1 + pure-Kotlin regex PII classifier and redactor (reused by ImageBatchProcessor).",
+            "Persistence (Room v5 + KSP): MIGRATION_3_4 added image_edit_recipes; MIGRATION_4_5 added ocrText & ocrStatus to tutorial_steps alongside workspace_artifacts, pinned_folders, handoff_events, and tutorial_projects.",
+            "CI/CD & Testing: .github/workflows/build-apk.yml runs Node.js 24 actions and Gradle 9.9.4; MobantSmartCapturePhase12Test runs with @GraphicsMode(NATIVE) in Robolectric.",
             "Full documentation: See docs/DEVELOPER_GUIDE.md in the repository.",
         ),
     )
@@ -190,9 +203,10 @@ private fun AgentContractSection() {
         bullets = listOf(
             "App Identity: MOBANT (applicationId com.aistudio.mobant.k7vpxm, namespace com.example).",
             "Plugin & Handoff Protocol: Register new mini-apps via MiniAppModule; route cross-app jumps through MobantViewModel and log HandoffEventEntity.",
-            "Storage & FGS Invariants: Never request MANAGE_EXTERNAL_STORAGE or READ_MEDIA_*; keep Room migrations explicit (v3+).",
+            "Storage, FGS & Migration Invariants: Never request MANAGE_EXTERNAL_STORAGE or READ_MEDIA_*; keep startForeground() before getMediaProjection(); Room is at v5 with explicit migrations only.",
+            "Offline ML Kit & Redaction: Use bundled text-recognition:16.0.1 locally; keep PII regex helpers pure Kotlin; Redact writes a new timestamped PNG so Coil reloads automatically.",
             "CI Currency: Keep GitHub Actions on Node.js 24 tags and keep local gradle-wrapper.properties at 9.3.1 inside AI Studio.",
-            "Future AI Studio Integration: Firebase AI Logic (Firebase.ai) can auto-caption TutorialStepEntity images and summarize WorkspaceArtifactEntity text.",
+            "Optional Cloud AI Extension: When requested, use Firebase AI Logic (Firebase.ai) + App Check with gemini-4-hydrogen (ThinkingLevel.LOW) and gemini-3.5-flash-lite fallback after local triage & redaction.",
         ),
     )
 }
@@ -202,7 +216,7 @@ private fun CostAnalysisSection() {
     DocSectionCard(
         title = "Annual AI Cost Estimation (300 Active Days/Yr)",
         bullets = listOf(
-            "Current On-Device Baseline (CameraX, ZXing QR, dHash, Screen Capture, PDF Export, File Manager, Updater): $0 / year.",
+            "Current On-Device Baseline (CameraX, ZXing QR, Image Editor & Batch Processor, Smart Capture/Triage, Bundled ML Kit OCR & PII Redaction, zip4j, PDF/ZIP Export, Room v5, Updater): $0 / year.",
             "Firebase AI Logic SDK + App Check: $0 platform markup (pay only for underlying Gemini tokens).",
             "Solo Operator (15 AI ops/day = 4,500/yr): $0/yr on AI Studio Free Tier, ~$4.29/yr on Flash-Lite, ~$11.60-$23.19/yr on Flash, ~$34.32/yr on Pro.",
             "5-User Team (100 AI ops/day = 30,000/yr): ~$28.33/yr on Flash-Lite, ~$76.47-$152.93/yr on Flash, ~$226.56/yr on Pro.",
@@ -213,10 +227,11 @@ private fun CostAnalysisSection() {
     DocSectionCard(
         title = "Token Optimization & Provider Best Practices",
         bullets = listOf(
-            "PerceptualFrameHasher (dHash) deduplicates screen/camera/video frames locally before any AI upload ($0).",
+            "Pre-filter locally with Smart Capture & TutorialSlideTriage (dHash, blank, burst, settle, revisit) before any AI upload ($0).",
+            "Run bundled ML Kit OCR & PII redaction locally first so secrets never leave the device and text-only SOP rewrites cost less.",
             "Downscale upload copies of photos/slides to <=768x768 (258 tokens/tile) while keeping full resolution locally.",
-            "Route routine tagging/step captioning to Flash-Lite and reserve Pro for complex multi-artifact reasoning.",
-            "Enable Firebase App Check to block unauthorized API abuse and cap token spend.",
+            "Route primary reasoning to gemini-4-hydrogen (ThinkingLevel.LOW) and high-volume tagging/fallback to gemini-3.5-flash-lite (ThinkingLevel.MINIMAL).",
+            "Enable Firebase App Check and bounded Schema.obj(...) JSON outputs to block abuse and cap token spend.",
             "Full breakdown & Vertex AI vs Developer API comparison: See docs/COST_ANALYSIS.md.",
         ),
     )

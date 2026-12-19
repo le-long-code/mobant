@@ -1,6 +1,6 @@
 # MOBANT User Guide & Tablet APK Installation
 
-Welcome to **MOBANT** (*Mobile Assistant for Agent Native Teams*). This guide explains how to install and update the MOBANT APK on your Android tablet and how to use all embedded mini-apps: **Hub**, **Camera & QR**, **File Manager**, **Tutorials**, **Updates**, and **Guide & Docs**.
+Welcome to **MOBANT** (*Mobile Assistant for Agent Native Teams*). This guide explains how to install and update the MOBANT APK on your Android tablet and how to use all embedded mini-apps: **Hub**, **Camera & QR**, **File Manager**, **Image Editor**, **Tutorials**, **Updates**, and **Guide & Docs**.
 
 ---
 
@@ -22,7 +22,7 @@ Google AI Studio previews Android apps in a cloud emulator and does not always s
 ### Sideloading & Updating `mobant.apk`
 1. Tap the downloaded `mobant.apk` (or start the upgrade from **Updates** / Obtainium).
 2. If prompted with *"For your security, your tablet isn't allowed to install unknown apps from this source"*, tap **Settings** → toggle **Allow from this source** → return.
-3. Tap **Install** (or **Update**). Consistent CI signing lets future versions update **in place** without losing Workspace files, SAF folder pins, or Tutorial projects.
+3. Tap **Install** (or **Update**). Consistent CI signing lets future versions update **in place** without losing Workspace files, SAF folder pins, saved image edit recipes, or Tutorial projects.
 
 > **Least-Privilege Permissions:** MOBANT never requests invasive "All files access" or broad media-library permissions. It asks for **Camera** only when opening Camera/Camera Stream, **Microphone** only when enabling audio in Video mode, and **Notifications** only when starting live screen capture so you can access Snap Now / Pause / Stop controls.
 
@@ -30,10 +30,10 @@ Google AI Studio previews Android apps in a cloud emulator and does not always s
 
 ## 2. Hub Mini-App
 
-- **Hero Command Deck:** Quick-launch **Camera**, **Files**, or other registered mini-apps, and toggle **Light / Dark** Studio themes from the top-right button.
+- **Hero Command Deck:** Quick-launch **Camera**, **Files**, **Image Editor**, or other registered mini-apps, and toggle **Light / Dark** Studio themes from the top-right button.
 - **Live Metrics:** Tracks total Workspace artifacts, mounted tablet SAF folders, and the active target folder for new captures.
-- **Mini-App Launcher Cards:** Dynamically populated from `MiniAppRegistry` so every registered module (including **Tutorials**, **Updates**, and **Guide & Docs**) is accessible in one tap.
-- **Cross-Mini-App Handoff Log:** Records every handoff across mini-apps (e.g., Camera → Files, Tutorials → Files) for quick workflow tracing.
+- **Mini-App Launcher Cards:** Dynamically populated from `MiniAppRegistry` so every registered module (**Camera & QR**, **File Manager**, **Image Editor**, **Tutorials**, **Updates**, and **Guide & Docs**) is accessible in one tap.
+- **Cross-Mini-App Handoff Log:** Records every handoff across mini-apps (e.g., Camera → Files, Tutorials → Files, Tutorials → Image Editor) for quick workflow tracing.
 
 ---
 
@@ -55,23 +55,42 @@ On tablets (`>= 720dp` width), File Manager opens in a **split-pane List-Detail 
 
 - **Workspace Tab:** Browse `/captures`, `/qr_scans`, `/notes`, `/imports`, `/tutorials`, or create custom folders. Search by filename/summary/tags and filter by type (`All`, `Photos`, `Videos`, `QR Scans`, `Docs`).
 - **Tablet Folders (SAF) Tab:** Tap **Mount Tablet Folder** to persistently pin `Downloads`, `Documents`, SD cards, or USB folders using Android's system picker.
-- **Import Media:** Uses Android's zero-permission **Photo Picker** to copy images/videos into the Workspace.
+- **Import Media & Archives:** Uses Android's zero-permission **Photo Picker** to import images/videos into the Workspace, and supports inspecting and extracting **ZIP / 7Z archives** (including password-protected archives with path-traversal protection) into Workspace subfolders or pinned SAF directories.
 - **Inline Inspector & Actions:**
-  - Preview photos, open videos/PDFs, and edit `.json`, `.md`, and `.txt` files inline.
+  - Preview photos, open videos/PDFs/archives, and edit `.json`, `.md`, and `.txt` files inline.
   - Tap **Capture into /<folder>** to launch Camera targeted directly into the active folder.
   - Tap **Share** (`FileProvider` Sharesheet), **Save to Tablet** (`CreateDocument`), or **Copy to Mounted Folder** (copies directly into any pinned SAF directory).
 
 ---
 
-## 5. Tutorials Mini-App (Slideshow Builder)
+## 5. Image Editor & Batch Image Editor
 
-Build clean step-by-step guides, SOPs, and training decks entirely on-device:
+Open **Image Editor** directly from navigation/Hub, or hand off an image from File Manager or a Tutorial step:
+
+- **Non-Destructive Recipes (Room v4+):** All adjustments, filter presets, crops, transforms, markup strokes, and text overlays are saved automatically in `image_edit_recipes` so you can reopen and refine edits later with full **Undo / Redo** and **Compare Original** support.
+- **Tool Tabs:**
+  - **Adjust:** Exposure, Brightness, Contrast, Saturation, Vibrance, Warmth, Tint, Highlights, Shadows, Sharpen, Blur, Vignette, Fade, and Grain, plus a toggleable live **RGB & Luma Histogram**.
+  - **Filters:** 10 presets (`Original`, `Vivid`, `Noir`, `Warm Film`, `Cool Cyber`, `Crisp B&W`, `Cinema`, `Faded`, `Golden`, `Slate`) with intensity slider.
+  - **Crop & Transform:** `Free`, `1:1`, `4:3`, `16:9`, `3:2`, `4:5`, and `9:16` crop ratios; 90° rotate, `-45°..45°` straighten, and horizontal/vertical flip.
+  - **Markup:** `Pen`, `Highlight`, `Arrow`, `Rect`, `Oval`, `Redact`, and `Text` overlays with customizable color and stroke weight.
+  - **Export:** Save as **PNG**, **JPEG**, or **WEBP** with configurable quality and resize presets (`Original`, `2048 px`, `1920 px`, `1280 px`, `800 px`).
+- **Batch Image Editor:** Process multiple Workspace images in a single run:
+  - Toggle **Apply current editor recipe** or choose a filter preset across all selected images.
+  - Set resize preset, export format/quality, filename suffix (`_batch`), and optional **Watermark** (text, position, opacity).
+  - Route output to any Workspace folder or a tablet **SAF folder**.
+  - Enable **Redact Sensitive Text** to run offline ML Kit OCR across the batch and automatically mask emails, API keys/tokens, card numbers, phone numbers, and IPv4 addresses using **Blur Mosaic** or **Solid Bar**.
+
+---
+
+## 6. Tutorials Mini-App (Slideshow Builder)
+
+Build clean step-by-step guides, SOPs, and training decks entirely on-device—even from long, high-volume timer capture sessions:
 
 ### Creating a Project & Choosing Input Sources
 Tap **New Tutorial** (or select an existing project), then tap **Add Step / Sources** to choose from **9 input sources**:
 1. **Live Screen Capture** — Uses Android `MediaProjection` to capture either a **Single App or Full Screen** (`USER_CHOICE`) or **Full Screen** (`FULL_SCREEN_ONLY`). Runs a foreground notification with **Snap Now**, **Pause/Resume**, and **Stop** actions.
    - **Quick Settings Tile:** Tap **Pin Quick Tile** to add **Tutorial Capture** to your tablet's Quick Settings shade so you can start/stop captures while inside another app.
-   - **Configurable Interval & Duplicate Skip:** Tune auto-capture intervals from **0.1s to 60s** (default `10s`). Perceptual `dHash` comparison skips unchanged screens automatically.
+   - **Configurable Interval & Duplicate Skip:** Tune auto-capture intervals from **0.1s to 60s** (default `10s`). Perceptual `dHash` comparison skips unchanged screens automatically (`High`, `Balanced`, `Low`).
 2. **Camera Video Stream** — Point CameraX at a physical device, whiteboard, or hardware rig to snap tutorial steps live. Configure resolution (`Auto`, `480p`, `720p`, `1080p`), aspect ratio (`16:9`, `4:3`), sensitivity (`High`, `Balanced`, `Low`), output format (`PNG`, `JPEG 92%`, `JPEG 80%`), front-camera mirroring, flash, zoom, and exposure.
 3. **Extract from Video File** — Pick any video via Photo Picker, scrub frames manually, or run **Auto-Extract** with configurable max resolution (`720p`, `1080p`, `Original`), output format, sensitivity, interval (`1s`–`10s`), and max frame cap (`15`, `30`, `60`).
 4. **Workspace Videos** — Run the same frame extractor directly against videos already recorded in MOBANT `/captures`.
@@ -81,17 +100,43 @@ Tap **New Tutorial** (or select an existing project), then tap **Add Step / Sour
 8. **Documents / SAF Picker** — Browse `Downloads`, USB drives, or cloud document providers for images or videos.
 9. **Blank Title / Section Card** — Generate crisp `1280×720` intro, prerequisite, warning, or recap cards in **Studio Dark**, **Blueprint Teal**, or **Clean Light** styles.
 
+### Smart Capture Filters & Guardrails
+Tap the **Smart** chip on the **Live Capture** card to open on-device filters before or during a session:
+- **Mask Status Bar:** Ignores the top clock/status strip and bottom navigation bar during frame comparison so ticking minutes or notification icons do not trigger false captures.
+- **Skip Revisits:** Uses a rolling signature window to skip repeated `A → B → A` screens you already captured earlier in the session.
+- **Settle Filter:** Drops mid-animation or scrolling transition frames so only settled screens are saved.
+- **Skip Blanks:** Skips solid-color, black, or blank loading screens automatically.
+- **Auto-Spotlight:** Optionally computes a spotlight callout rectangle around the changed region between consecutive captured frames.
+- **Soft Step Cap (`50`, `100`, `200`, `Off`) & Idle Auto-Pause (`2m`, `3m`, `5m`, `Off`):** Prevents runaway timer sessions from flooding your deck; live status badges show **Captured**, **Skipped**, **Revisit**, **Blank**, and any auto-pause reason.
+
+### Smart Slide Triage (`Triage` Chip)
+Tap **Triage** above the step filmstrip to clean up large decks without risking accidental data loss:
+- **Scan Slides / Re-scan:** Analyzes every slide on-device and flags `BLANK`, `DUP` (near-duplicate), `REVISIT` (earlier match), and `BURST` (intermediate burst frame) slides.
+- **Non-Destructive Exclude + Undo:** Select flagged slides and tap **Exclude Selected** to hide them from exports and playback. An **Undo** banner appears immediately after bulk exclusions.
+- **Restore & Purge:** Tap **Restore** to re-include all excluded slides, or **Purge** (with confirmation) to permanently remove excluded steps and re-index the remaining sequence.
+- **Auto-Focus & Bulk OCR:** Apply suggested **Auto-Focus** spotlight boxes to steps that do not have manual callouts, or tap **Index Text (OCR)** to extract searchable text across all unindexed slides.
+
+### Offline OCR Search, Auto-Focus & Privacy Redaction
+Powered by bundled **ML Kit Text Recognition (`16.0.1`)**, running 100% offline with zero cloud cost:
+- **Filmstrip Search:** Filter steps instantly by step title, action instruction, or indexed OCR text. Indexed steps display an **OCR** badge.
+- **Step Editor — Auto-Focus:** Computes a spotlight rectangle from the visual difference against the previous step in one tap.
+- **Step Editor — Offline OCR & Privacy Card:**
+  - **Scan Text / Re-scan:** Extracts on-screen text locally into the step record.
+  - **Use as Title:** Applies a cleaned headline suggestion derived from the extracted text.
+  - **Copy Text:** Copies the full OCR text to the clipboard.
+  - **Redact PII:** Detects emails, API keys/tokens, credit card numbers, phone numbers, and IPv4 addresses and writes a new redacted PNG using either **Blur Mosaic** or **Solid Bar** while refreshing the preview automatically.
+
 ### Editing, Playing & Exporting
-- **Step Editor:** Update step titles, action instructions, include/exclude toggle, reorder steps up/down, delete steps, and draw normalized **Spotlight Callout** rectangles that dim surrounding pixels.
+- **Step Editor:** Update step titles, action instructions, include/exclude toggle, reorder steps up/down, delete steps, and draw normalized **Spotlight Callout** rectangles with dimmed backdrops.
 - **Slideshow Player:** Present included steps full-screen with spotlight highlights right on your tablet.
-- **Export PDF & Markdown:** Generates both a printable `.pdf` and a companion `.md` walkthrough inside `/tutorials` (and logs the handoff to File Manager):
+- **Export PDF, Markdown & ZIP:** Choose **PDF & MD**, **ZIP Archive** (single `.zip` containing PDF, Markdown, and images), or **PDF, MD & ZIP** into `/tutorials` (and logs the handoff to File Manager):
   - **Content Mode:** `Full Walkthrough` (screenshot, spotlight, title, instructions, header/footer) or `Images Only` (clean screenshots only).
   - **Orientation:** `Auto`, `Portrait`, or `Landscape`.
   - **Page Size Preset:** `A4`, `US Letter`, `1080p Slide`, or `Native Image`.
 
 ---
 
-## 6. Updates Mini-App (GitHub Releases)
+## 7. Updates Mini-App (GitHub Releases)
 
 - **Repository Tracking:** Auto-populated from `BuildConfig.DEFAULT_GITHUB_REPO` on CI builds, or enter any public `owner/repo` slug / GitHub URL manually.
 - **Auto-Check & Navigation Badge:** Compares installed version code / SemVer against the latest GitHub Release (ignoring drafts) and shows a badge on the **Updates** nav item when a newer build is ready.

@@ -8,10 +8,14 @@ This document describes the architecture, Android 17+ (API 37) engineering stand
 
 - **Language & UI:** Kotlin `2.4.21` + Jetpack Compose (BOM `2026.06.01`) + Material 3
 - **SDK Targets:** `compileSdk = 37` (`minorApiLevel = 0`), `targetSdk = 37` (Android 17+), `minSdk = 24`
+- **Key Bundled Libraries (`gradle/libs.versions.toml`):**
+  - **Persistence:** Room `2.7.0` (`room-runtime`, `room-ktx`, `room-compiler` via KSP `2.3.14`) + DataStore Preferences
+  - **Media & Vision:** CameraX `1.5.0`, ZXing Core `3.5.3` (offline QR/DataMatrix/Aztec), **ML Kit Text Recognition `16.0.1`** (`com.google.mlkit:text-recognition`, bundled Latin model—100% offline, no Play Services download or cloud API key)
+  - **Archives:** `zip4j` `2.11.5` (ZIP/7Z inspection & extraction with password and path-traversal protection)
 - **Build System:**
   - AGP `9.1.1` (with built-in Kotlin support), Version Catalog (`gradle/libs.versions.toml`), KSP `2.3.14`
   - **CI Gradle Version:** Gradle **`9.9.4`** via `gradle/actions/setup-gradle@v6` (default enhanced caching)
-  - **Local Wrapper:** `gradle/wrapper/gradle-wrapper.properties` currently stays at `9.3.1` for AI Studio container cache compatibility; run `./gradlew :wrapper --gradle-version=9.9.4` when you want local wrapper parity outside AI Studio.
+  - **Local Wrapper:** `gradle/wrapper/gradle-wrapper.properties` stays at `9.3.1` for AI Studio container cache compatibility; run `./gradlew :wrapper --gradle-version=9.9.4` when you want local wrapper parity outside AI Studio.
 - **Application ID vs Namespace:**
   - `namespace = "com.example"` (keeps `R` class and directory layout intact)
   - `applicationId = "com.aistudio.mobant.k7vpxm"` (unique install identity on tablet)
@@ -23,13 +27,14 @@ This document describes the architecture, Android 17+ (API 37) engineering stand
 
 ## 2. Android 17+ (API 37) Best Practices Implemented
 
-1. **Unrestricted Orientation & Resizability:** No locked `screenOrientation` or `resizeableActivity="false"` in `AndroidManifest.xml`. `NavigationSuiteScaffold` switches between `NavigationRail` (tablet) and `NavigationBar` (phone), while `BoxWithConstraints` drives split-pane (`>= 720dp`) layouts across Hub, File Manager, Tutorials, and Updates.
+1. **Unrestricted Orientation & Resizability:** No locked `screenOrientation` or `resizeableActivity="false"` in `AndroidManifest.xml`. `NavigationSuiteScaffold` switches between `NavigationRail` (tablet) and `NavigationBar` (phone), while `BoxWithConstraints` drives split-pane (`>= 720dp`) layouts across Hub, File Manager, Image Editor, Tutorials, and Updates.
 2. **Edge-to-Edge Window Insets:** `MainActivity` calls `enableEdgeToEdge()`, and `MobantApp` wraps content in `Scaffold(contentWindowInsets = WindowInsets.safeDrawing)`.
 3. **CameraX Controls & Geometry:**
    - `CameraMiniAppScreen` uses `LifecycleCameraController` with selectable `VideoQualityOption` (`SD`, `HD`, `FHD`, `UHD` via `QualitySelector`), zoom, exposure, flash, and camera switching.
    - `CameraTutorialCaptureDialog` uses `ProcessCameraProvider` + `ImageAnalysis` with `CameraStreamSettings` (`StreamResolutionPreset`, `StreamAspectRatio`, `FrameSensitivity`, `FrameOutputFormat`, `mirrorFrontCamera`).
 4. **MediaProjection Foreground Service & Quick Settings Tile:**
    - `TutorialCaptureService` calls `ServiceCompat.startForeground()` with `FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION` **before** `getMediaProjection()`, registers `MediaProjection.Callback` before `createVirtualDisplay()`, and handles `onCapturedContentResize()` / `onCapturedContentVisibilityChanged()` dynamically.
+   - Supports live reconfiguration via `ACTION_UPDATE_SMART_CONFIG` (`putSmartConfigExtras` / `readSmartConfigExtras`) so users can toggle smart filters or guardrails mid-session.
    - `TutorialCaptureTileService` (`BIND_QUICK_SETTINGS_TILE`, `TOGGLEABLE_TILE`, `CATEGORY_DISPLAY`) uses `PendingIntent` + `startActivityAndCollapse(PendingIntent)` on Android 14+.
    - `POST_NOTIFICATIONS` is requested at runtime on Android 13+ before initiating consent.
 5. **Least-Privilege Storage & Media Access:**
@@ -46,43 +51,78 @@ This document describes the architecture, Android 17+ (API 37) engineering stand
 MainActivity (enableEdgeToEdge + MobantTheme + Intent deep-link routing)
   └── MobantApp (NavigationSuiteScaffold + BackHandler + Cross-App Snackbar)
         └── MiniAppRegistry (core/miniapp/MiniAppContracts.kt + MiniAppModule.kt)
-              ├── HubMiniAppModule       -> HubMiniAppScreen
-              ├── CameraMiniAppModule    -> CameraMiniAppScreen (CameraX + QrCodeAnalyzer + CameraControlsShared)
-              ├── FilesMiniAppModule     -> FileManagerMiniAppScreen (List-Detail + ArtifactInspectorPane)
-              ├── TutorialsMiniAppModule -> TutorialsMiniAppScreen (9 sources, StepEditor, SlideshowPlayer,
-              │                             CameraTutorialCaptureDialog, VideoFrameExtractorDialog,
-              │                             LiveCaptureControlCard, SpotlightCalloutOverlay)
-              ├── UpdatesMiniAppModule   -> UpdaterMiniAppScreen (badge via hasBadge(), UpdaterController)
-              └── DocsMiniAppModule      -> GuideDocsMiniAppScreen
+              ├── HubMiniAppModule         -> HubMiniAppScreen
+              ├── CameraMiniAppModule      -> CameraMiniAppScreen (CameraX + QrCodeAnalyzer)
+              ├── FilesMiniAppModule       -> FileManagerMiniAppScreen (List-Detail + ArtifactInspectorPane)
+              ├── ImageEditorMiniAppModule -> ImageEditorMiniAppScreen (ImageEditorController,
+              │                               ImageProcessingEngine, ImageEditRecipeCodec,
+              │                               BatchImageEditorDialog, ImageBatchProcessor)
+              ├── TutorialsMiniAppModule   -> TutorialsMiniAppScreen (9 sources, StepEditorPane,
+              │                               SlideshowPlayer, CameraTutorialCaptureDialog,
+              │                               VideoFrameExtractorDialog, LiveCaptureControlCard,
+              │                               TutorialTriageDialog, SpotlightCalloutOverlay)
+              ├── UpdatesMiniAppModule     -> UpdaterMiniAppScreen (badge via hasBadge(), UpdaterController)
+              └── DocsMiniAppModule        -> GuideDocsMiniAppScreen
                     ▲
                     │ StateFlow<MobantUiState> / SharedFlow<UiMessage>
               MobantViewModel
                     ▲
-      ┌─────────────┼──────────────────────┬───────────────────────────┐
-MobantRepository  TutorialRepository   AppUpdateManager       Capture Pipeline
-  ├── MobantDatabase (Room v3 + KSP)   ├── GitHub Releases    ├── TutorialCaptureService
+      ┌─────────────┼──────────────────────┬─────────────────────────────────┐
+MobantRepository  TutorialRepository   AppUpdateManager       Capture, Triage & OCR Pipeline
+  ├── MobantDatabase (Room v5 + KSP)   ├── GitHub Releases    ├── TutorialCaptureService
   │   ├── workspace_artifacts          │   API + SemVer/code  ├── TutorialCaptureTileService
   │   ├── pinned_folders               ├── Streaming APK dl   ├── TutorialCaptureController
-  │   ├── handoff_events               └── FileProvider handoff├── PerceptualFrameHasher (dHash)
-  │   ├── tutorial_projects (v2->v3)                          ├── VideoFrameExtractor
-  │   └── tutorial_steps (CASCADE)                            └── TitleCardGenerator (1280×720)
-  ├── WorkspaceStorageEngine (filesDir/mobant_workspace)
-  ├── SafFolderManager (DocumentFile + persistable URIs)
-  ├── TutorialExporter (PdfDocument + Markdown walkthrough)
+  │   ├── handoff_events               └── FileProvider handoff├── PerceptualFrameHasher (dHash + mask)
+  │   ├── tutorial_projects (v2->v3)                          ├── RollingSignatureWindow (A->B->A)
+  │   ├── tutorial_steps (v4->v5 OCR)                         ├── TutorialSlideTriage (batch analysis)
+  │   └── image_edit_recipes (v3->v4)                         ├── OcrAndRedactionEngine (ML Kit 16.0.1)
+  ├── WorkspaceStorageEngine (filesDir/mobant_workspace)      ├── VideoFrameExtractor
+  ├── SafFolderManager (DocumentFile + persistable URIs)      └── TitleCardGenerator (1280×720)
+  ├── ZipArchiveExtractor (zip4j safe ZIP/7Z extraction)
+  ├── TutorialExporter (PdfDocument + Markdown + ZIP archive)
   └── DataStore Preferences (activeTargetFolder, darkThemeOverride, repo prefs)
 ```
 
 ---
 
-## 4. Database Schema & Migrations (`MobantDatabase`, v3)
+## 4. Database Schema & Migrations (`MobantDatabase`, v5)
 
 - **v1 → v2 (`MIGRATION_1_2`):** Added `tutorial_projects` and `tutorial_steps` (with `FOREIGN KEY ... ON DELETE CASCADE` and index on `tutorialId`).
 - **v2 → v3 (`MIGRATION_2_3`):** Added `captureIntervalMs` (`INTEGER NOT NULL DEFAULT 10000`, clamped to `100L..60_000L`) to `tutorial_projects`.
-- **Rule:** Never fall back to destructive migrations—always add an explicit `Migration(x, y)` when changing Room entities.
+- **v3 → v4 (`MIGRATION_3_4`):** Added `image_edit_recipes` (`sourceKey` PK, `displayName`, `recipeJson`, `exportFormat`, `exportQuality`, `exportResize`, `updatedAtEpochMs`) to persist non-destructive Image Editor recipes.
+- **v4 → v5 (`MIGRATION_4_5`):** Added `ocrText` (`TEXT NOT NULL DEFAULT ''`) and `ocrStatus` (`TEXT NOT NULL DEFAULT ''`) to `tutorial_steps` for offline ML Kit OCR search & status tracking.
+- **Key DAO / Repository Additions:**
+  - `TutorialDao`: `deleteStepsByIds(stepIds)`, `updateStepsIncluded(stepIds, isIncluded)`, `updateStepOcr(stepId, ocrText, ocrStatus)`
+  - `TutorialRepository`: `addCapturedFrameStep(...)` (optional `focusX/Y/Width/Height`), `setStepsIncluded(...)`, `deleteStepsByIds(...)` (with re-indexing), `updateStepOcr(...)`, `applyAutoFocusSuggestions(...)`, `replaceStepWithRedactedBitmap(...)` (writes a new timestamped `redacted_<stepId>_<ts>.png` so Coil reloads cleanly without cache-bust tokens)
+- **Rule:** Never fall back to destructive migrations—always add an explicit `Migration(x, y)` and register it in `.addMigrations(...)`.
 
 ---
 
-## 5. Adding a New Mini-App (`MiniAppModule` Plugin Pattern)
+## 5. Smart Capture, Triage, OCR & Redaction Pipelines
+
+### `PerceptualFrameHasher` & `SmartCaptureConfig`
+- **System-Bar Mask:** When `ignoreSystemBars = true`, `computeSignature` crops top `6%` (`SYSTEM_STATUS_BAR_FRACTION`) and bottom `4%` (`SYSTEM_NAV_BAR_FRACTION`) so ticking clocks and nav bars do not produce false positives.
+- **Blank Detection:** `isBlankOrSolidFrame` rejects frames whose luma standard deviation is below `BLANK_LUMA_STD_DEV_THRESHOLD` (`5.5`).
+- **Revisit Detection:** `RollingSignatureWindow` (`DEFAULT_REVISIT_WINDOW = 12`) detects `A → B → A` revisits during live capture and post-capture triage.
+- **Settle Filter:** `isStableTransition` prevents capturing mid-scroll or animation transition frames.
+- **Auto-Spotlight Diff:** `computeChangedRegion` returns `ChangedRegion(x, y, width, height, changedCellRatio)` used both during live capture (`autoSpotlightDiff`) and on-demand in `TutorialStepEditorPane` / `TutorialSlideTriage`.
+- **Session Guardrails:** `SmartCaptureConfig` enforces `maxSessionSteps` (`50`, `100`, `200`, or `0` = off; default `100`) and `idleAutoPauseMs` (`2m`, `3m`, `5m`, or `0` = off; default `3m`), surfacing `autoPausedReason` in UI and notification state.
+
+### `TutorialSlideTriage`
+- Two-pass on-device analyzer producing `TutorialTriageReport`:
+  - Pass 1 flags `BLANK`, `DUPLICATE`, and `REVISIT` slides and computes `suggestedFocusRect` diffs between consecutive accepted frames.
+  - Pass 2 flags `BURST_INTERMEDIATE` frames inside tight time/distance windows while skipping slides already flagged (`nextItem.flagReason != null`).
+- Supports non-destructive bulk exclusion with single-step undo (`lastExcludedStepIdsForUndo`), restore-all, and confirmed purge.
+
+### `OcrAndRedactionEngine` & Batch Redaction
+- **Bundled ML Kit Latin Recognizer:** `recognizeFromFile` / `recognizeBitmap` runs 100% on-device via `TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)` and degrades gracefully when native binaries are unavailable (e.g., JVM unit tests).
+- **Pure-Kotlin PII Classifier:** `detectSensitiveRegions` / `classifySensitiveText` matches `EMAIL`, `API_KEY_OR_TOKEN`, `CARD_NUMBER`, `PHONE`, and `IPV4` regexes against OCR line bounding boxes.
+- **Headline Suggestion:** `suggestHeadlineFromOcr` filters clock/noise lines to propose concise step headlines (`Use as Title`).
+- **Redaction Renderer:** `applyRedactionBoxes` draws either `RedactionStyle.PIXELATE` (`Blur Mosaic`) or `RedactionStyle.SOLID_BAR` (`Solid Bar`). Reused by both `TutorialStepEditorPane` (`Redact PII`) and `ImageBatchProcessor` (`BatchEditConfig.redactSensitiveText`, appending `"redacted"` tag and incrementing `redactedItemCount`).
+
+---
+
+## 6. Adding a New Mini-App (`MiniAppModule` Plugin Pattern)
 
 1. Add a new entry to `MiniAppId` (`core/miniapp/MiniAppContracts.kt`).
 2. Implement `MiniAppModule` (`core/miniapp/MiniAppModule.kt`):
@@ -92,11 +132,11 @@ MobantRepository  TutorialRepository   AppUpdateManager       Capture Pipeline
 3. Append the module object to `MiniAppRegistry.modules`. Navigation, Hub launcher cards, badges, and routing update automatically without editing `MobantApp` or `HubMiniAppScreen`.
 4. Add any cross-app handoff methods to `MobantViewModel` and log transitions via `recordHandoff(...)`.
 5. Enforce `Modifier.testTag("snake_case_tag")`, `48.dp+` touch targets, and `BoxWithConstraints` tablet layouts.
-6. **Cost-Aware AI Mini-Apps:** Before sending CameraX/tutorial images to `Firebase.ai`, downscale upload copies to `<= 768x768` (258 tokens/image) while retaining full resolution in `WorkspaceStorageEngine`, route simple tagging to **Flash-Lite**, and enable **Firebase App Check**. See [COST_ANALYSIS.md](COST_ANALYSIS.md).
+6. **Cost-Aware AI Mini-Apps (Optional Future Extension):** Add **Firebase AI Logic** (`Firebase.ai`) + **Firebase App Check** (no API key packaging required). Pre-filter slides via `TutorialSlideTriage`, redact sensitive data locally via `OcrAndRedactionEngine`, downscale images to `<= 768x768` (258 tokens/image), route routine captioning/tagging to **`gemini-3.5-flash-lite`** (`ThinkingLevel.MINIMAL`) or primary **`gemini-4-hydrogen`** (`ThinkingLevel.LOW`), and keep full-resolution originals in `WorkspaceStorageEngine`. See [COST_ANALYSIS.md](COST_ANALYSIS.md).
 
 ---
 
-## 6. GitHub Actions CI/CD (`.github/workflows/build-apk.yml`)
+## 7. GitHub Actions CI/CD (`.github/workflows/build-apk.yml`)
 
 All actions run natively on **Node.js 24** (no Node.js 20 deprecation warnings):
 
@@ -115,8 +155,11 @@ All actions run natively on **Node.js 24** (no Node.js 20 deprecation warnings):
 # Compile debug APK (uses local Gradle wrapper)
 ./gradlew :app:assembleDebug
 
-# Run local JVM & Robolectric unit tests
+# Run local JVM & Robolectric unit tests (including Phase 1 & 2 Smart Capture suite)
 ./gradlew :app:testDebugUnitTest
+
+# Run only Smart Capture, Triage, OCR & Redaction tests
+./gradlew :app:testDebugUnitTest --tests "com.example.MobantSmartCapturePhase12Test"
 
 # Check for Gradle deprecation warnings
 ./gradlew :app:assembleDebug --warning-mode=all
@@ -124,3 +167,5 @@ All actions run natively on **Node.js 24** (no Node.js 20 deprecation warnings):
 # Optional: bump local Gradle wrapper to match CI (outside AI Studio)
 ./gradlew :wrapper --gradle-version=9.9.4
 ```
+
+> **Robolectric Graphics Note:** Tests touching `Canvas.drawRoundRect`, crop/scale, or pixel sampling (like `MobantSmartCapturePhase12Test`) annotate with `@GraphicsMode(GraphicsMode.Mode.NATIVE)` so bitmap assertions reflect real Android rendering behavior.

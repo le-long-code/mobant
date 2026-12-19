@@ -1,20 +1,23 @@
 # MOBANT AI Feature Annual Cost Estimation & Optimization Guide
 
-This document evaluates the annual operating cost of adding cloud **Gemini AI** capabilities to **MOBANT** via **Firebase AI Logic** (powered by Google AI Studio / Gemini Developer API or Vertex AI), grounded in late-2026 token pricing and multimodal token accounting.
+This document evaluates the annual operating cost of adding optional cloud **Gemini AI** capabilities to **MOBANT** via **Firebase AI Logic** (powered by Google AI Studio / Gemini Developer API or Vertex AI), grounded in late-2026 token pricing and multimodal token accounting.
 
 ---
 
-## 1. Current Baseline vs. AI-Enabled Scope
+## 1. Current Baseline vs. Optional AI-Enabled Scope
 
 | Capability | Execution Mode | Annual Token Cost |
 | :--- | :--- | :--- |
 | CameraX Photo, Video (`480p`–`4K`) & Camera Stream | 100% On-Device | **$0 / year** |
 | Offline QR / DataMatrix / Aztec Decoding (ZXing) | 100% On-Device | **$0 / year** |
-| Live Screen Capture, QS Tile & Perceptual `dHash` Deduplication | 100% On-Device | **$0 / year** |
-| Video Frame Extractor, Title Cards & PDF/Markdown Export | 100% On-Device | **$0 / year** |
-| Scoped Workspace + SAF File Manager + Room v3 Index | 100% On-Device | **$0 / year** |
+| **Image Editor & Batch Image Processor** (recipes, filters, histogram, markup, watermark) | 100% On-Device | **$0 / year** |
+| Live Screen Capture, QS Tile, `SmartCaptureConfig` Guardrails & `dHash` / Revisit / Blank / Settle Filters | 100% On-Device | **$0 / year** |
+| **Smart Slide Triage** (`RollingSignatureWindow`, burst detection, diff Auto-Spotlight) | 100% On-Device | **$0 / year** |
+| **Bundled ML Kit Offline OCR & PII Redaction** (`text-recognition:16.0.1`, regex classifier, Blur Mosaic / Solid Bar) | 100% On-Device | **$0 / year** |
+| Video Frame Extractor, Title Cards & PDF / Markdown / ZIP Export | 100% On-Device | **$0 / year** |
+| Scoped Workspace + SAF File Manager + Safe ZIP/7Z Extractor (`zip4j`) + Room v5 Index | 100% On-Device | **$0 / year** |
 | GitHub Releases Updater (direct API check & APK download) | Public GitHub API | **$0 / year** |
-| **Planned AI Features** (Photo/Step Captioning, Doc/QR Summary, Video Audit) | Cloud via `Firebase.ai` | **See scenarios below** |
+| **Planned Cloud AI Features** (SOP Rewriting, Semantic Step Captioning, Doc/QR Summary, Video Audit) | Cloud via `Firebase.ai` | **See scenarios below** |
 
 > **Platform Overhead:** Using the **Firebase AI Logic** SDK and **Firebase App Check** carries **$0 platform markup**—you pay only for underlying Gemini input/output tokens (and optional Firestore sync if enabled later).
 
@@ -24,7 +27,7 @@ This document evaluates the annual operating cost of adding cloud **Gemini AI** 
 
 In the Gemini API, multimodal files convert to tokens billed at standard model rates:
 - **CameraX Photo / Tutorial Step Analysis (~1,250 input / ~350 output tokens):** A downscaled tablet image (`<= 768x768` single tile = 258 tokens; up to 4 tiles = 1,032 tokens) plus ~200 prompt tokens, returning structured JSON tags, step title, and action instruction.
-- **QR / Markdown / JSON Analysis (~1,500 input / ~400 output tokens):** Artifact text + schema prompt, returning action items or summaries.
+- **QR / Markdown / JSON / OCR Text Analysis (~1,500 input / ~400 output tokens):** Locally extracted OCR text or artifact text + schema prompt, returning polished SOP steps, action items, or summaries.
 - **Short 15s Video Clip Inspection (~4,200 input / ~450 output tokens):** ~263 tokens/sec × 15s (~3,945 tokens) + prompt.
 
 ### Annual Workload Scenarios (300 Active Days / Year)
@@ -41,8 +44,8 @@ In the Gemini API, multimodal files convert to tokens billed at standard model r
 
 *Representative rates per 1M tokens (late-2026 baseline; "thinking tokens" count toward output tokens when reasoning is enabled):*
 - **Google AI Studio Free Tier (Spark Plan):** **$0** (strict RPM/RPD limits; inputs/outputs may be used to improve Google products).
-- **Flash-Lite Paid Tier (e.g., Gemini 3.1 Flash-Lite):** **~$0.25** input / **~$1.50** output per 1M tokens *(legacy 2.5 Flash-Lite: $0.10 / $0.40)*.
-- **Flash Paid Tier (e.g., Gemini 3.6/3.8 Flash):** **~$0.75** input / **~$3.75** output intro promo (**~$1.50** / **$7.50** standard).
+- **Flash-Lite Paid Tier (e.g., Gemini 3.1 / `gemini-3.5-flash-lite` fallback):** **~$0.25** input / **~$1.50** output per 1M tokens *(legacy 2.5 Flash-Lite: $0.10 / $0.40)*.
+- **Flash / Primary Paid Tier (e.g., `gemini-3.8-flash` / `gemini-4-hydrogen`):** **~$0.75** input / **~$3.75** output intro promo (**~$1.50** / **$7.50** standard; confirm exact current SKU pricing in billing console).
 - **Pro Paid Tier (e.g., Gemini 3.1 Pro, `<=200K` context):** **~$2.00** input / **~$12.00** output per 1M tokens.
 
 | Scenario (Annual Volume) | AI Studio Free Tier | Flash-Lite (Paid) | Flash (Promo / Standard) | Pro (Paid) |
@@ -65,9 +68,9 @@ In the Gemini API, multimodal files convert to tokens billed at standard model r
 
 ## 5. Best-Practice Cost Optimizations for MOBANT
 
-1. **Pre-Filter With Local `dHash` & Video Frame Extractor:** MOBANT already deduplicates screen/camera/video frames on-device using `PerceptualFrameHasher` (`$0`), drastically cutting the number of redundant images ever sent to Gemini.
-2. **Resize Photos & Tutorial Slides Before Upload (Up to 75% Savings):** Downscale upload copies to `<= 768x768` (1 tile = **258 tokens**) before calling `Firebase.ai`, while retaining full-resolution files locally in `mobant_workspace/captures/` and `tutorials/`.
-3. **Keep QR, PDF & Metadata Indexing On-Device:** Continue decoding QR codes with offline ZXing, generating PDFs via `PdfDocument`, and indexing via Room v3 (`$0`), invoking Gemini only when the user taps **"Analyze"**, **"Auto-Caption"**, or **"Summarize"**.
-4. **Model Tier Routing:** Default to **Flash-Lite** for tagging, OCR, and step captioning (`~$4–$28/yr`) and escalate to **Flash** or **Pro** only for deep multi-file reasoning.
-5. **Enforce Firebase App Check:** Zero platform fee, and blocks unauthorized callers from draining your token budget.
-6. **Use Batch API, Context Caching & Bounded Output:** Async tutorial/workspace audits qualify for a **50% Batch API discount**; cache repeated system prompts and set structured JSON schemas (`maxOutputTokens`) to prevent runaway thinking/output token spend.
+1. **Pre-Filter With Local Smart Capture & `TutorialSlideTriage` (`$0`):** MOBANT already skips blanks, status-bar jitter, mid-animation bursts, duplicates, and `A → B → A` revisits on-device (`PerceptualFrameHasher` + `RollingSignatureWindow`), dramatically reducing redundant slides before any optional cloud batch.
+2. **Redact PII & Extract OCR Locally First (`$0`):** Run bundled ML Kit OCR (`OcrAndRedactionEngine`) on-device to extract searchable text and mask emails, secrets/tokens, cards, phones, and IPv4s **before** sending images or text to `Firebase.ai`—improving privacy and allowing cheaper text-only SOP rewrites when screenshots aren't needed.
+3. **Resize Photos & Tutorial Slides Before Upload (Up to 75% Savings):** Downscale upload copies to `<= 768x768` (1 tile = **258 tokens**) before calling `Firebase.ai`, while retaining full-resolution originals in `mobant_workspace/`.
+4. **Keep Editing, QR, PDF/ZIP & Metadata Indexing On-Device:** Continue running Image Editor/Batch processing, ZXing QR decoding, `zip4j` archive handling, PDF/ZIP exports, and Room v5 indexing locally (`$0`).
+5. **Model Tier Routing & Thinking Budget:** Route primary multimodal/SOP generation to **`gemini-4-hydrogen`** (`ThinkingLevel.LOW`) and high-volume tagging/fallback to **`gemini-3.5-flash-lite`** (`ThinkingLevel.MINIMAL`); reserve Pro-tier reasoning only for complex multi-artifact audits.
+6. **Enforce Firebase App Check & Structured Output:** App Check carries zero platform fee and blocks unauthorized callers. Use Batch API (50% discount for async deck polish), context caching, and `Schema.obj(...)` with bounded `maxOutputTokens` to prevent runaway output/thinking token spend.

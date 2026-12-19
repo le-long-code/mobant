@@ -10,9 +10,10 @@ This document is the authoritative contract for AI coding agents (including Goog
 - **Package Namespace:** `com.example` (DO NOT rename directories or `namespace`)
 - **Application ID:** `com.aistudio.mobant.k7vpxm` (DO NOT change once set)
 - **Target Platform:** Android 17+ (`compileSdk = 37`, `targetSdk = 37`, `minSdk = 24`)
-- **Build Toolchain:** AGP `9.1.1`, Kotlin `2.4.21`, KSP `2.3.14`, Compose BOM `2026.06.01`, CI Gradle `9.9.4` (Node.js 24 GitHub Actions)
+- **Build Toolchain:** AGP `9.1.1`, Kotlin `2.4.21`, KSP `2.3.14`, Compose BOM `2026.06.01`, Room `2.7.0`, CameraX `1.5.0`, ZXing `3.5.3`, zip4j `2.11.5`, bundled ML Kit Text Recognition `16.0.1`, CI Gradle `9.9.4` (Node.js 24 GitHub Actions)
 - **Local Wrapper Note:** Keep `gradle/wrapper/gradle-wrapper.properties` at `9.3.1` inside AI Studio so builds use the pre-cached container distribution; CI pins `gradle-version: "9.9.4"` in `.github/workflows/build-apk.yml`.
 - **UI Framework:** Jetpack Compose + Material 3 + `MobantTheme` (Studio Command Deck palette; bundled local fonts `Space Grotesk`, `Plus Jakarta Sans`, `JetBrains Mono` in `res/font/`)
+- **Registered Mini-Apps (`MiniAppId`):** `HUB`, `CAMERA`, `FILES`, `IMAGE_EDITOR`, `TUTORIALS`, `UPDATES`, `DOCS`
 
 ---
 
@@ -25,24 +26,29 @@ This document is the authoritative contract for AI coding agents (including Goog
 2. **Android 17+ Adaptive UI Mandatory:** Never lock `screenOrientation` or `resizeableActivity="false"` in `AndroidManifest.xml`. Every new mini-app screen must adapt gracefully across Compact (`< 600dp`), Medium (`600dp–839dp`), and Expanded (`>= 840dp`) tablet widths using `BoxWithConstraints` (split-pane at `>= 720dp`) or `WindowSizeClass`.
 3. **Plugin Registration via `MiniAppModule`:** Register new mini-apps in `MiniAppRegistry.modules` (`core/miniapp/MiniAppModule.kt`) rather than hardcoding tabs or Hub cards directly in `MobantApp` or `HubMiniAppScreen`.
 4. **Cross-Mini-App Handoff Contract:** Mini-apps MUST interact through `MobantViewModel` handoff methods and record events in `HandoffEventEntity` (`fromMiniApp`, `toMiniApp`, `actionLabel`, `artifactName`).
-5. **Android 14–17 Foreground Service Safety:** In `TutorialCaptureService`, always call `startForeground()` with `FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION` **before** `getMediaProjection()`, and register `MediaProjection.Callback` before `createVirtualDisplay()`. Request `POST_NOTIFICATIONS` at runtime on API 33+.
-6. **Room Migration Discipline:** `MobantDatabase` is at **version 3**. Never use destructive fallback; always add an explicit `Migration(from, to)`.
-7. **GitHub Actions Currency:** Keep all workflow actions in `.github/workflows/build-apk.yml` on **Node.js 24-native** major tags (`actions/checkout@v7`, `actions/setup-java@v6`, `actions/cache@v6`, `gradle/actions/setup-gradle@v6`, `actions/upload-artifact@v7`).
-8. **Keep Files Modular & APK Lean:** Keep new Kotlin source files focused (~under 500 lines), preserve `signingConfigs` in `app/build.gradle.kts`, and keep unused dependencies commented out.
+5. **Android 14–17 Foreground Service Safety:** In `TutorialCaptureService`, always call `startForeground()` with `FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION` **before** `getMediaProjection()`, and register `MediaProjection.Callback` before `createVirtualDisplay()`. Request `POST_NOTIFICATIONS` at runtime on API 33+. Keep `ACTION_UPDATE_SMART_CONFIG` extras in sync with `SmartCaptureConfig`.
+6. **Room Migration Discipline:** `MobantDatabase` is at **version 5** (`MIGRATION_1_2`, `MIGRATION_2_3`, `MIGRATION_3_4`, `MIGRATION_4_5`). Never use destructive fallback; always add an explicit `Migration(from, to)` and register it in `MobantDatabase.getInstance(...)`.
+7. **Offline ML Kit & Redaction Invariants:**
+   - Use bundled `com.google.mlkit:text-recognition:16.0.1` (`OcrAndRedactionEngine`) for on-device OCR—never require network access or cloud API keys for baseline OCR or PII redaction.
+   - Keep `detectSensitiveRegions` / `classifySensitiveText` pure Kotlin so JVM tests pass without ML Kit native binaries; wrap `TextRecognition.getClient(...)` calls safely so failures degrade cleanly.
+   - `TutorialRepository.replaceStepWithRedactedBitmap(...)` writes a **new timestamped PNG** (`redacted_<stepId>_<ts>.png`) so Coil refreshes step thumbnails automatically without needing a cache-bust token.
+8. **GitHub Actions Currency:** Keep all workflow actions in `.github/workflows/build-apk.yml` on **Node.js 24-native** major tags (`actions/checkout@v7`, `actions/setup-java@v6`, `actions/cache@v6`, `gradle/actions/setup-gradle@v6`, `actions/upload-artifact@v7`).
+9. **Keep Files Modular & APK Lean:** Keep new Kotlin source files focused (~under 500 lines), preserve `signingConfigs` in `app/build.gradle.kts`, and keep unused dependencies commented out (`firebase-ai`, `firebase-bom`, `firebase-appcheck-*` remain commented until explicitly requested).
 
 ---
 
 ## 3. Data, Artifact & Settings Schemas
 
 ### Workspace Folders (`WorkspaceStorageEngine.DEFAULT_FOLDERS`)
-`captures`, `qr_scans`, `notes`, `imports`, `tutorials` (plus user-created sanitized folders). All paths are resolved relative to `filesDir/mobant_workspace/` with canonical path-traversal validation.
+`captures`, `qr_scans`, `notes`, `imports`, `tutorials` (plus user-created sanitized folders). All paths are resolved relative to `filesDir/mobant_workspace/` with canonical path-traversal validation (including `ZipArchiveExtractor` for `ZIP`/`7Z` archives).
 
-### Room Entities (`MobantDatabase`, v3)
-- **`WorkspaceArtifactEntity` (`workspace_artifacts`):** `name`, `folderName`, `relativePath`, `kind` (`PHOTO | VIDEO | QR_ARTIFACT | DOCUMENT | OTHER`), `mimeType`, `sizeBytes`, `sourceMiniApp` (`CAMERA | FILES | IMPORT | TUTORIALS | UPDATES | SYSTEM`), `metadataSummary`, `tags`.
+### Room Entities (`MobantDatabase`, v5)
+- **`WorkspaceArtifactEntity` (`workspace_artifacts`):** `name`, `folderName`, `relativePath`, `kind` (`PHOTO | VIDEO | QR_ARTIFACT | DOCUMENT | OTHER`), `mimeType`, `sizeBytes`, `sourceMiniApp` (e.g., `CAMERA | FILES | IMPORT | SAF_IMPORT | TUTORIALS | CAMERA_STREAM | VIDEO_FRAME | TITLE_CARD | REDACTION | UPDATES | SYSTEM`), `metadataSummary`, `tags`.
 - **`PinnedFolderEntity` (`pinned_folders`):** `treeUri`, `displayName`, `pinnedAtEpochMs`.
 - **`HandoffEventEntity` (`handoff_events`):** `fromMiniApp`, `toMiniApp`, `actionLabel`, `artifactName`, `timestampEpochMs`.
 - **`TutorialProjectEntity` (`tutorial_projects`):** `title`, `targetAppName`, `sessionFolder`, `status` (`DRAFT | CAPTURING | PAUSED`), `captureIntervalMs` (`100L..60_000L`, default `10_000L`).
-- **`TutorialStepEntity` (`tutorial_steps`):** FK `tutorialId` (`ON DELETE CASCADE`), `orderIndex`, `artifactId`, `imageRelativePath`, `stepTitle`, `actionInstruction`, normalized spotlight (`focusX`, `focusY`, `focusWidth`, `focusHeight`), `isIncluded`.
+- **`TutorialStepEntity` (`tutorial_steps`):** FK `tutorialId` (`ON DELETE CASCADE`), `orderIndex`, `artifactId`, `imageRelativePath`, `stepTitle`, `actionInstruction`, normalized spotlight (`focusX`, `focusY`, `focusWidth`, `focusHeight`), `isIncluded`, `ocrText` (v5), `ocrStatus` (v5).
+- **`ImageEditRecipeEntity` (`image_edit_recipes`, v4):** `sourceKey` (PK), `displayName`, `recipeJson`, `exportFormat` (`PNG | JPEG | WEBP`), `exportQuality`, `exportResize`, `updatedAtEpochMs`.
 
 ### QR Artifact JSON Schema (`mobant.qr.v1`)
 ```json
@@ -55,24 +61,34 @@ This document is the authoritative contract for AI coding agents (including Goog
 }
 ```
 
-### Tutorial Export Options (`TutorialPdfExportOptions`)
+### Tutorial Export Options (`TutorialExporter`)
+- **`TutorialExportFormat`:** `PDF_AND_MD` | `ZIP_ARCHIVE` | `PDF_MD_AND_ZIP`
 - **`PdfContentMode`:** `FULL_WALKTHROUGH` | `IMAGES_ONLY`
 - **`PdfPageOrientation`:** `AUTO` | `PORTRAIT` | `LANDSCAPE`
 - **`PdfPageSizePreset`:** `A4` (`595×842 pt`) | `LETTER` (`612×792 pt`) | `SCREEN_1080P` (`1080×1920 px`) | `NATIVE_IMAGE` (source dimensions, capped at `2048 px` long edge)
 
-### Capture & Frame-Deduplication Contracts (`core/camera/CaptureSettings.kt`)
+### Capture, Triage, OCR & Image Editor Contracts
 - **`VideoQualityOption`:** `SD` | `HD` | `FHD` | `UHD`
 - **`StreamResolutionPreset`:** `AUTO` | `SD_480P` | `HD_720P` | `FHD_1080P` (`16:9` or `4:3`)
 - **`FrameSensitivity`:** `HIGH` | `BALANCED` | `LOW` (drives `PerceptualFrameHasher` `dHash` / cell ratio / mean luma thresholds)
 - **`FrameOutputFormat`:** `PNG` | `JPEG_92` | `JPEG_80`
 - **`VideoMaxResolution`:** `P720` | `P1080` | `ORIGINAL`
 - **`TitleCardStyle`:** `STUDIO_DARK` | `BLUEPRINT_TEAL` | `WARM_LIGHT` (`1280×720`)
+- **`SmartCaptureConfig` (`capture/TutorialCaptureState.kt`):** `ignoreSystemBars`, `detectRevisits`, `requireSettleFrame`, `skipBlankFrames`, `autoSpotlightDiff`, `maxSessionSteps` (`100` default; `0` = off), `idleAutoPauseMs` (`180_000L` default; `0` = off)
+- **`TriageFlagReason` (`capture/TutorialSlideTriage.kt`):** `BLANK` | `DUPLICATE` | `REVISIT` | `BURST_INTERMEDIATE`
+- **`RedactionStyle` (`capture/OcrAndRedactionEngine.kt`):** `PIXELATE` (`Blur Mosaic`) | `SOLID_BAR` (`Solid Bar`)
+- **`SensitiveKind` (`capture/OcrAndRedactionEngine.kt`):** `EMAIL` | `API_KEY_OR_TOKEN` | `CARD_NUMBER` | `PHONE` | `IPV4`
+- **`ImageEditor` (`ui/editor/ImageEditorModels.kt`):** `EditorToolTab` (`ADJUST | FILTERS | CROP | TRANSFORM | MARKUP | EXPORT`), `ImageFilterPreset` (10 presets), `MarkupTool` (`PEN | HIGHLIGHTER | ARROW | RECT | OVAL | REDACT | TEXT`), `ImageExportFormat` (`PNG | JPEG | WEBP`), `ExportResizePreset` (`ORIGINAL | PX_2048 | PX_1920 | PX_1280 | PX_800`)
 
 ---
 
 ## 4. Recommended Next Optimizations & Cost Guardrails with Google AI Studio
 
-- **Add a Gemini Agent Mini-App (`Firebase AI Logic`):** Register a new `MiniAppModule` backed by **Firebase AI Logic** (`firebase-integration-android-rpc` + `firebase-ai-logic-android`) to auto-caption `TutorialStepEntity` screenshots, suggest spotlight callout descriptions, summarize scanned QR/Markdown artifacts, or auto-tag workspace media—no manual API key packaging required.
-- **Estimated Annual AI Budget (300 active days/yr):** Solo prototyping runs **$0/yr** on Google AI Studio Free Tier; production Flash-Lite runs **~$4.30/yr** (solo, 15 ops/day) to **~$28.30/yr** (5-user team, 100 ops/day); Flash/Pro tiers range from **~$12–$227/yr** at team scale (see `docs/COST_ANALYSIS.md`).
-- **Agent Cost-Optimization Rules:** Always downscale images sent to `Firebase.ai` (`<= 768x768` = 258 tokens), keep ZXing QR decoding, perceptual `dHash` deduplication, PDF rendering, and video frame extraction local (`$0`), default to Flash-Lite for step captioning/tagging, enforce **Firebase App Check**, and use structured JSON schemas with bounded `maxOutputTokens`.
+- **Optional Cloud AI Mini-App (`Firebase AI Logic`):** When requested by the user, provision **Firebase AI Logic** (`firebase-integration-android-rpc` + `firebase-ai-logic-android`) with **Firebase App Check** (no API key packaging required) to add higher-level cloud reasoning on top of MOBANT's local pipeline (e.g., rewriting raw OCR text into polished SOP steps, summarizing decks, or Q&A across workspace artifacts).
+- **Recommended Models & Failover:** Use **`gemini-4-hydrogen`** (`ThinkingLevel.LOW`) as primary with **`gemini-3.5-flash-lite`** (`ThinkingLevel.MINIMAL`) fallback for high-volume tagging/captioning, and enforce structured JSON output (`Schema.obj(...)`) with bounded `maxOutputTokens`.
+- **Pre-Filtering & Privacy Rules Before Any Cloud Call:**
+  1. Run `TutorialSlideTriage` / `PerceptualFrameHasher` locally first (`$0`) so duplicate, blank, revisited, and burst slides are never uploaded.
+  2. Offer local `OcrAndRedactionEngine` PII redaction prior to upload so secrets, emails, cards, phones, and IPs never leave the tablet.
+  3. Downscale upload copies to `<= 768x768` (258 tokens/image) while keeping full resolution locally in `mobant_workspace/`.
+  4. Keep ZXing QR decoding, bundled ML Kit OCR, perceptual `dHash` deduplication, Image Editor rendering, PDF/ZIP export, and video frame extraction 100% on-device (`$0`).
 - **Cloud Sync (Optional):** When multi-device team collaboration is needed, pair `MobantRepository` / `TutorialRepository` with Firebase Firestore + Google Sign-In via `CredentialManager`.
