@@ -10,8 +10,12 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.example.core.designsystem.DarkMobantExtendedColors
+import com.example.core.designsystem.LightMobantExtendedColors
+import com.example.core.designsystem.LocalMobantExtendedColors
 
 private val DarkColorScheme = darkColorScheme(
     primary = CyanTealPrimaryDark,
@@ -83,11 +87,14 @@ fun MobantTheme(
         darkTheme -> DarkColorScheme
         else -> LightColorScheme
     }
+    val extendedColors = if (darkTheme) DarkMobantExtendedColors else LightMobantExtendedColors
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = MobantTypography,
-        shapes = MobantShapes,
-        content = content,
-    )
+    CompositionLocalProvider(LocalMobantExtendedColors provides extendedColors) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = MobantTypography,
+            shapes = MobantShapes,
+            content = content,
+        )
+    }
 }

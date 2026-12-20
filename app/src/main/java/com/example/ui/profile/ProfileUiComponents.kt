@@ -36,155 +36,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.designsystem.MiniAppAccentTokens
 import com.example.core.miniapp.MiniAppId
+import com.example.core.miniapp.MiniAppRegistry
 import com.example.core.profile.ProfileFeatureGroup
 import com.example.core.profile.UserProfileLevel
 import com.example.core.profile.UserProfileState
 
-data class MiniAppVisualAccent(
-    val containerStart: Color,
-    val containerEnd: Color,
-    val iconTint: Color,
-    val softChipBg: Color,
-    val shortLabel: String,
-)
+typealias MiniAppVisualAccent = MiniAppAccentTokens
 
 @Composable
-fun miniAppAccentFor(id: MiniAppId, isDarkTheme: Boolean): MiniAppVisualAccent = when (id) {
-    MiniAppId.TUTORIALS -> if (isDarkTheme) {
-        MiniAppVisualAccent(
-            containerStart = Color(0xFF4F46E5),
-            containerEnd = Color(0xFF7C3AED),
-            iconTint = Color.White,
-            softChipBg = Color(0xFF312E81).copy(alpha = 0.55f),
-            shortLabel = "Tutorials",
-        )
-    } else {
-        MiniAppVisualAccent(
-            containerStart = Color(0xFF5B5CE6),
-            containerEnd = Color(0xFF8B5CF6),
-            iconTint = Color.White,
-            softChipBg = Color(0xFFEEF2FF),
-            shortLabel = "Tutorials",
-        )
-    }
-
-    MiniAppId.FILES -> if (isDarkTheme) {
-        MiniAppVisualAccent(
-            containerStart = Color(0xFFD97706),
-            containerEnd = Color(0xFFF59E0B),
-            iconTint = Color(0xFF1F1300),
-            softChipBg = Color(0xFF78350F).copy(alpha = 0.50f),
-            shortLabel = "Files",
-        )
-    } else {
-        MiniAppVisualAccent(
-            containerStart = Color(0xFFF59E0B),
-            containerEnd = Color(0xFFFBBF24),
-            iconTint = Color(0xFF2B1900),
-            softChipBg = Color(0xFFFFFBEB),
-            shortLabel = "Files",
-        )
-    }
-
-    MiniAppId.IMAGE_EDITOR -> if (isDarkTheme) {
-        MiniAppVisualAccent(
-            containerStart = Color(0xFFE11D48),
-            containerEnd = Color(0xFFF97316),
-            iconTint = Color.White,
-            softChipBg = Color(0xFF881337).copy(alpha = 0.50f),
-            shortLabel = "Editor",
-        )
-    } else {
-        MiniAppVisualAccent(
-            containerStart = Color(0xFFEC4899),
-            containerEnd = Color(0xFFF97316),
-            iconTint = Color.White,
-            softChipBg = Color(0xFFFFF1F2),
-            shortLabel = "Editor",
-        )
-    }
-
-    MiniAppId.CAMERA -> if (isDarkTheme) {
-        MiniAppVisualAccent(
-            containerStart = Color(0xFF0891B2),
-            containerEnd = Color(0xFF06B6D4),
-            iconTint = Color(0xFF002029),
-            softChipBg = Color(0xFF164E63).copy(alpha = 0.55f),
-            shortLabel = "Camera",
-        )
-    } else {
-        MiniAppVisualAccent(
-            containerStart = Color(0xFF0EA5E9),
-            containerEnd = Color(0xFF06B6D4),
-            iconTint = Color.White,
-            softChipBg = Color(0xFFECFEFF),
-            shortLabel = "Camera",
-        )
-    }
-
-    MiniAppId.UPDATES -> if (isDarkTheme) {
-        MiniAppVisualAccent(
-            containerStart = Color(0xFF059669),
-            containerEnd = Color(0xFF10B981),
-            iconTint = Color(0xFF00261B),
-            softChipBg = Color(0xFF064E3B).copy(alpha = 0.55f),
-            shortLabel = "Updates",
-        )
-    } else {
-        MiniAppVisualAccent(
-            containerStart = Color(0xFF10B981),
-            containerEnd = Color(0xFF34D399),
-            iconTint = Color(0xFF022C22),
-            softChipBg = Color(0xFFECFDF5),
-            shortLabel = "Updates",
-        )
-    }
-
-    MiniAppId.DOCS -> if (isDarkTheme) {
-        MiniAppVisualAccent(
-            containerStart = Color(0xFF2563EB),
-            containerEnd = Color(0xFF38BDF8),
-            iconTint = Color.White,
-            softChipBg = Color(0xFF1E3A8A).copy(alpha = 0.50f),
-            shortLabel = "Guide",
-        )
-    } else {
-        MiniAppVisualAccent(
-            containerStart = Color(0xFF3B82F6),
-            containerEnd = Color(0xFF38BDF8),
-            iconTint = Color.White,
-            softChipBg = Color(0xFFEFF6FF),
-            shortLabel = "Guide",
-        )
-    }
-
-    MiniAppId.REMOTE_SERVERS -> if (isDarkTheme) {
-        MiniAppVisualAccent(
-            containerStart = Color(0xFF0F766E),
-            containerEnd = Color(0xFF0284C7),
-            iconTint = Color.White,
-            softChipBg = Color(0xFF134E4A).copy(alpha = 0.55f),
-            shortLabel = "Servers",
-        )
-    } else {
-        MiniAppVisualAccent(
-            containerStart = Color(0xFF0D9488),
-            containerEnd = Color(0xFF0284C7),
-            iconTint = Color.White,
-            softChipBg = Color(0xFFF0FDFA),
-            shortLabel = "Servers",
-        )
-    }
-
-    else -> MiniAppVisualAccent(
-        containerStart = MaterialTheme.colorScheme.primary,
-        containerEnd = MaterialTheme.colorScheme.tertiary,
-        iconTint = MaterialTheme.colorScheme.onPrimary,
-        softChipBg = MaterialTheme.colorScheme.surfaceVariant,
-        shortLabel = "MOBANT",
-    )
-}
+fun miniAppAccentFor(id: MiniAppId, isDarkTheme: Boolean): MiniAppVisualAccent =
+    MiniAppRegistry.moduleFor(id).accent(isDarkTheme)
 
 @Composable
 fun ColorfulAppIconBadge(

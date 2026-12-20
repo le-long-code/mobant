@@ -56,6 +56,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.designsystem.MobantBreakpoints
+import com.example.core.designsystem.MobantSpacing
+import com.example.core.designsystem.components.StudioTopBar
+import com.example.core.designsystem.components.ZeroStateLauncherCard
 import com.example.core.profile.EffectiveProfileFeatures
 import com.example.data.local.PdfEditRecipeEntity
 import com.example.data.local.WorkspaceArtifactEntity
@@ -122,57 +126,41 @@ fun PdfEditorMiniAppScreen(
             return@Column
         }
 
-        // Top Studio Header Bar
-        Surface(
+        val subtitle = "${draft.pages.size} pages" +
+            (if (state.isDirty) " · Unsaved draft" else "") +
+            (if (draft.sources.any { it.hasManifest }) " · MOBANT Repo" else "")
+        StudioTopBar(
+            title = draft.displayName,
+            subtitle = subtitle,
             tonalElevation = 3.dp,
-            color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+            progress = state.exportProgress,
+            isIndeterminateProgress = state.isLoading && state.exportProgress == null,
+            showBottomDivider = false,
+            leading = {
+                IconButton(
+                    onClick = controller::requestCloseDocument,
+                    modifier = Modifier.testTag("pdf_close_doc"),
                 ) {
-                    IconButton(
-                        onClick = controller::requestCloseDocument,
-                        modifier = Modifier.testTag("pdf_close_doc"),
-                    ) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close PDF")
+                    Icon(Icons.Filled.Close, contentDescription = "Close PDF")
+                }
+            },
+            actions = {
+                if (state.workspaceMode == PdfWorkspaceMode.EDIT) {
+                    IconButton(onClick = controller::undo, enabled = state.canUndo, modifier = Modifier.testTag("pdf_undo")) {
+                        Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo")
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = draft.displayName,
-                            style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "${draft.pages.size} pages" +
-                                (if (state.isDirty) " · Unsaved draft" else "") +
-                                (if (draft.sources.any { it.hasManifest }) " · MOBANT Repo" else ""),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                        )
-                    }
-                    if (state.workspaceMode == PdfWorkspaceMode.EDIT) {
-                        IconButton(onClick = controller::undo, enabled = state.canUndo, modifier = Modifier.testTag("pdf_undo")) {
-                            Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo")
-                        }
-                        IconButton(onClick = controller::redo, enabled = state.canRedo, modifier = Modifier.testTag("pdf_redo")) {
-                            Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Redo")
-                        }
+                    IconButton(onClick = controller::redo, enabled = state.canRedo, modifier = Modifier.testTag("pdf_redo")) {
+                        Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Redo")
                     }
                 }
-
-                // Mode Switcher Chips
+            },
+            bottomContent = {
                 val visibleModes = remember(features.pdfInspectorAndXray) {
                     if (features.pdfInspectorAndXray) PdfWorkspaceMode.entries else listOf(PdfWorkspaceMode.EDIT)
                 }
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(MobantSpacing.sm),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = MobantSpacing.md, vertical = MobantSpacing.xs),
                 ) {
                     visibleModes.forEach { mode ->
                         FilterChip(
@@ -183,15 +171,8 @@ fun PdfEditorMiniAppScreen(
                         )
                     }
                 }
-
-                AnimatedVisibility(visible = state.exportProgress != null || state.isLoading) {
-                    LinearProgressIndicator(
-                        progress = { state.exportProgress ?: 0.5f },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-        }
+            },
+        )
 
         // Manifest Preservation Warning Banner
         if (draft.sources.any { it.hasManifest } && !state.manifestWarningDismissed && state.workspaceMode == PdfWorkspaceMode.EDIT) {
@@ -239,8 +220,8 @@ fun PdfEditorMiniAppScreen(
 
         // Adaptive Content Area
         BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            val isWide = maxWidth >= 720.dp
-            val isMedium = maxWidth >= 600.dp && !isWide
+            val isWide = MobantBreakpoints.isSplitPane(maxWidth)
+            val isMedium = maxWidth >= MobantBreakpoints.CompactMax && !isWide
 
             when (state.workspaceMode) {
                 PdfWorkspaceMode.EDIT -> {
@@ -379,44 +360,18 @@ private fun PdfZeroStateLauncher(
         modifier = Modifier.fillMaxSize(),
     ) {
         item {
-            Surface(
-                shape = MaterialTheme.shapes.large,
-                tonalElevation = 2.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Icon(
-                            Icons.Filled.PictureAsPdf,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(32.dp),
-                        )
-                        Column {
-                            Text("PDF Studio & Format Lab", style = MaterialTheme.typography.headlineSmall)
-                            Text(
-                                "Organize, annotate, destructively redact, inspect COS internals, and audit MOBANT tutorial PDFs offline.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    Button(
-                        onClick = onOpenSaf,
-                        modifier = Modifier.fillMaxWidth().testTag("pdf_open_saf_button"),
-                    ) {
-                        Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Open PDF from Tablet (SAF)")
-                    }
-                    if (isLoading) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                            Text(statusText.ifBlank { "Opening PDF…" }, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                    errorMessage?.let { err ->
+            ZeroStateLauncherCard(
+                icon = Icons.Filled.PictureAsPdf,
+                title = "PDF Studio & Format Lab",
+                description = "Organize, annotate, destructively redact, inspect COS internals, and audit MOBANT tutorial PDFs offline.",
+                primaryActionLabel = "Open PDF from Tablet (SAF)",
+                primaryActionIcon = Icons.Filled.FolderOpen,
+                onPrimaryAction = onOpenSaf,
+                primaryActionTestTag = "pdf_open_saf_button",
+                isLoading = isLoading,
+                loadingLabel = statusText.ifBlank { "Opening PDF…" },
+                errorContent = errorMessage?.let { err ->
+                    {
                         Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.small) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -427,8 +382,8 @@ private fun PdfZeroStateLauncher(
                             }
                         }
                     }
-                }
-            }
+                },
+            )
         }
 
         if (savedRecipes.isNotEmpty()) {

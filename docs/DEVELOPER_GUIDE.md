@@ -57,10 +57,12 @@ MainActivity (enableEdgeToEdge + MobantTheme + Intent deep-link routing)
               ├── ImageEditorMiniAppModule -> ImageEditorMiniAppScreen (ImageEditorController,
               │                               ImageProcessingEngine, ImageEditRecipeCodec,
               │                               BatchImageEditorDialog, ImageBatchProcessor)
-              ├── TutorialsMiniAppModule   -> TutorialsMiniAppScreen (9 sources, StepEditorPane,
-              │                               SlideshowPlayer, CameraTutorialCaptureDialog,
-              │                               VideoFrameExtractorDialog, LiveCaptureControlCard,
-              │                               TutorialTriageDialog, SpotlightCalloutOverlay)
+              ├── TutorialsMiniAppModule   -> TutorialsMiniAppScreen (Record/Edit mode switcher,
+              │                               TutorialRecordingPanel, StepEditorPane,
+              │                               TutorialSlideshowPlayer + SlideshowOverlays,
+              │                               CameraTutorialCaptureDialog, VideoFrameExtractorDialog,
+              │                               LiveCaptureControlCard, TutorialTriageDialog,
+              │                               SpotlightCalloutOverlay)
               ├── UpdatesMiniAppModule     -> UpdaterMiniAppScreen (badge via hasBadge(), UpdaterController)
               └── DocsMiniAppModule        -> GuideDocsMiniAppScreen
                     ▲
@@ -119,6 +121,12 @@ MobantRepository  TutorialRepository   AppUpdateManager       Capture, Triage & 
 - **Pure-Kotlin PII Classifier:** `detectSensitiveRegions` / `classifySensitiveText` matches `EMAIL`, `API_KEY_OR_TOKEN`, `CARD_NUMBER`, `PHONE`, and `IPV4` regexes against OCR line bounding boxes.
 - **Headline Suggestion:** `suggestHeadlineFromOcr` filters clock/noise lines to propose concise step headlines (`Use as Title`).
 - **Redaction Renderer:** `applyRedactionBoxes` draws either `RedactionStyle.PIXELATE` (`Blur Mosaic`) or `RedactionStyle.SOLID_BAR` (`Solid Bar`). Reused by both `TutorialStepEditorPane` (`Redact PII`) and `ImageBatchProcessor` (`BatchEditConfig.redactSensitiveText`, appending `"redacted"` tag and incrementing `redactedItemCount`).
+
+### Tutorials Dual-Panel & Slideshow Player Architecture
+- **Mode Switching (`TutorialWorkspaceMode`):** `TutorialsMiniAppScreen` uses `rememberSaveable` to switch cleanly between `RECORD` (`TutorialRecordingPanel`) and `EDIT` (`TutorialProjectAndFilmstripPane` + `TutorialStepEditorPane`), auto-entering `RECORD` when `liveCapture.isActive` transitions to `true` while preserving manual peeking into `EDIT` with a return banner.
+- **3 Adaptive Width Tiers (`BoxWithConstraints`):** `isWide` (`>= 720dp`) renders side-by-side panes; `isMedium` (`360–719dp`) stacks hero preview + horizontal thumbnail strip; `isSidebar` (`< 360dp`) drops secondary chrome, switches past captures to a vertical 1–2 column `#index`-only grid (`1` col `< 250dp`), uses icon-first `48dp` transport buttons, and hides Edit-mode reorder arrows behind a `Reorder` toggle chip.
+- **Slideshow Navigation & Zoom (`TutorialSlideshowPlayer` + `TutorialSlideshowOverlays`):** Uses `HorizontalPager(beyondViewportPageCount = 1, userScrollEnabled = !isZoomed)` with instant `scrollToPage` for jumps `> 3` slides, interactive `SlideshowScrubberBar`, auto-tracking `SlideshowFilmstripRibbon`, searchable/filterable `SlideshowOverviewGridSheet`, and `awaitEachGesture` pinch/pan/double-tap zoom (consuming pan only when `pointerCount >= 2 || scale > 1.01f` so single-finger swiping stays intact at `1×`).
+- **Immersive Fullscreen Presentation Mode:** `DisposableEffect` manages `WindowInsetsControllerCompat` (`BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`, `hide/show(WindowInsetsCompat.Type.systemBars())`) and `WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON` (active during fullscreen or auto-play), always restoring both in `onDispose`. Back/Esc unwinds cleanly: Overview Grid → Reset Zoom → Exit Fullscreen → Close Player.
 
 ---
 

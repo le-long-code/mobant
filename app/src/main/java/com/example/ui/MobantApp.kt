@@ -35,7 +35,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.miniapp.MiniAppHostContext
 import com.example.core.miniapp.MiniAppId
 import com.example.core.miniapp.MiniAppRegistry
-import com.example.core.profile.ProfileFeatureGroup
 import com.example.data.remote.BiometricAuthHelper
 import com.example.data.remote.BiometricGateResult
 import com.example.ui.profile.MiniAppStarterTopBar
@@ -119,7 +118,7 @@ fun MobantApp(
                         profile = uiState.profile,
                         onBackHome = { viewModel.navigateTo(MiniAppId.HUB) },
                         onOpenCustomize = { group -> viewModel.openProfileSettings(group) },
-                        featureGroup = featureGroupForMiniApp(currentScreen),
+                        featureGroup = module.featureGroup,
                     )
                 }
 
@@ -257,14 +256,4 @@ fun MobantApp(
             }
         }
     }
-}
-
-private fun featureGroupForMiniApp(id: MiniAppId): ProfileFeatureGroup = when (id) {
-    MiniAppId.TUTORIALS -> ProfileFeatureGroup.TUTORIALS
-    MiniAppId.FILES, MiniAppId.TEXT_EDITOR, MiniAppId.REMOTE_SERVERS -> ProfileFeatureGroup.FILES
-    MiniAppId.IMAGE_EDITOR -> ProfileFeatureGroup.IMAGE_EDITOR
-    MiniAppId.PDF_EDITOR -> ProfileFeatureGroup.PDF_EDITOR
-    MiniAppId.CAMERA -> ProfileFeatureGroup.CAMERA
-    MiniAppId.UPDATES, MiniAppId.DOCS -> ProfileFeatureGroup.UPDATES_DOCS
-    else -> ProfileFeatureGroup.SHELL
 }

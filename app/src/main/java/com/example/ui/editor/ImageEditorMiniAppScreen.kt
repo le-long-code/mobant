@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -74,6 +75,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.example.core.designsystem.MobantBreakpoints
+import com.example.core.designsystem.MobantSpacing
+import com.example.core.designsystem.components.ZeroStateLauncherCard
 import com.example.core.miniapp.MiniAppId
 import com.example.core.profile.EffectiveProfileFeatures
 import com.example.core.profile.ProfileFeatureGroup
@@ -180,7 +184,7 @@ fun ImageEditorMiniAppScreen(
                     .weight(1f)
                     .fillMaxWidth(),
             ) {
-                val isSplitPane = maxWidth >= 720.dp
+                val isSplitPane = MobantBreakpoints.isSplitPane(maxWidth)
 
                 if (isSplitPane) {
                     Row(
@@ -667,66 +671,38 @@ private fun ImageEditorEmptyState(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .padding(24.dp),
+            .padding(MobantSpacing.xl),
         contentAlignment = Alignment.Center,
     ) {
-        Card(
-            modifier = Modifier.widthIn(max = 560.dp),
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
-            Column(
-                modifier = Modifier.padding(28.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(64.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Filled.AutoFixHigh,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(34.dp),
-                        )
-                    }
+        ZeroStateLauncherCard(
+            icon = Icons.Filled.AutoFixHigh,
+            title = "Image Editor",
+            description = if (!features.editorToneAdjustments && !features.editorHistogramAndBatch) {
+                "Pick a photo to apply filters, crop, rotate, and save right away."
+            } else {
+                "Non-destructive exposure & color grading, 10 film presets, live RGB histogram, crop & straighten, redaction/markup, and lossless export."
+            },
+            primaryActionLabel = "Open Image from Tablet",
+            primaryActionIcon = Icons.Filled.PhotoLibrary,
+            onPrimaryAction = onPickPhoto,
+            primaryActionTestTag = "editor_empty_pick_photo_button",
+            centerHeader = true,
+            modifier = Modifier.widthIn(max = MobantSpacing.maxCardContentWidth),
+            errorContent = errorMessage?.let { err ->
+                {
+                    Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
-                Text("Image Editor", style = MaterialTheme.typography.headlineSmall)
-                Text(
-                    if (!features.editorToneAdjustments && !features.editorHistogramAndBatch) {
-                        "Pick a photo to apply filters, crop, rotate, and save right away."
-                    } else {
-                        "Non-destructive exposure & color grading, 10 film presets, live RGB histogram, crop & straighten, redaction/markup, and lossless export."
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (errorMessage != null) {
-                    Text(errorMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                }
-                Spacer(Modifier.height(4.dp))
-                Button(
-                    onClick = onPickPhoto,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("editor_empty_pick_photo_button"),
-                ) {
-                    Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Open Image from Tablet")
-                }
+            },
+            extraActions = {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(MobantSpacing.md),
                 ) {
                     OutlinedButton(
                         onClick = onBrowseWorkspace,
                         modifier = Modifier
                             .weight(1f)
+                            .heightIn(min = MobantSpacing.minTouchTarget)
                             .testTag("editor_empty_workspace_button"),
                     ) {
                         Icon(Icons.Filled.FolderCopy, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -737,6 +713,7 @@ private fun ImageEditorEmptyState(
                         onClick = onOpenCamera,
                         modifier = Modifier
                             .weight(1f)
+                            .heightIn(min = MobantSpacing.minTouchTarget)
                             .testTag("editor_empty_camera_button"),
                     ) {
                         Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -749,10 +726,11 @@ private fun ImageEditorEmptyState(
                         onClick = onOpenBatch,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = MobantSpacing.minTouchTarget)
                             .testTag("editor_empty_batch_button"),
                     ) {
                         Icon(Icons.Filled.AutoAwesomeMotion, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(MobantSpacing.sm))
                         Text("Batch Edit Workspace Images")
                     }
                 } else {
@@ -761,8 +739,8 @@ private fun ImageEditorEmptyState(
                         onAction = onCustomizeTools,
                     )
                 }
-            }
-        }
+            },
+        )
     }
 }
 

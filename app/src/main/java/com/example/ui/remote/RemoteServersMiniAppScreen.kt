@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import com.example.core.designsystem.components.MobantEmptyState
 import com.example.data.local.RemoteServerEntity
 import com.example.data.remote.BiometricAuthHelper
 import com.example.data.remote.BiometricGateResult
@@ -290,40 +291,16 @@ fun RemoteServersMiniAppScreen(
 
 @Composable
 private fun RemoteEmptyState(onAddServer: () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(28.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Surface(
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
-            shape = RoundedCornerShape(24.dp),
-            modifier = Modifier.size(72.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    Icons.Filled.Dns,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(36.dp),
-                )
-            }
-        }
-        Spacer(Modifier.height(16.dp))
-        Text("Connect Remote Servers", style = MaterialTheme.typography.headlineSmall)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "Browse SFTP files, publish tutorials and PDFs straight from MOBANT, run saved SSH snippets, and test HTTPS endpoints with hardware-encrypted credentials.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(20.dp))
-        Button(onClick = onAddServer, modifier = Modifier.testTag("remote_empty_add_button")) {
-            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Add First Server")
-        }
-    }
+    MobantEmptyState(
+        icon = Icons.Filled.Dns,
+        title = "Connect Remote Servers",
+        description = "Browse SFTP files, publish tutorials and PDFs straight from MOBANT, run saved SSH snippets, and test HTTPS endpoints with hardware-encrypted credentials.",
+        primaryActionLabel = "Add First Server",
+        primaryActionIcon = Icons.Filled.Add,
+        onPrimaryAction = onAddServer,
+        primaryActionTestTag = "remote_empty_add_button",
+        centeredInCard = false,
+    )
 }
 
 @Composable

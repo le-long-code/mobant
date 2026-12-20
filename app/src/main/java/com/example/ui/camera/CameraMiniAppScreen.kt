@@ -106,6 +106,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.camera.VideoQualityOption
+import com.example.core.designsystem.components.MobantEmptyState
 import com.example.core.miniapp.ArtifactKind
 import com.example.R
 import com.example.ui.editor.isEditableImageFile
@@ -1104,53 +1105,19 @@ private fun CameraPermissionEmptyState(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Card(
-            modifier = Modifier.widthIn(max = 520.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
-            Column(
-                modifier = Modifier.padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.PhotoCamera,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(40.dp),
-                )
-                Text(
-                    text = stringResource(R.string.camera_permission_title),
-                    style = MaterialTheme.typography.headlineSmall,
-                )
-                Text(
-                    text = stringResource(R.string.camera_permission_rationale),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(
-                        onClick = onRequestPermission,
-                        modifier = Modifier.testTag("grant_camera_permission_button"),
-                    ) {
-                        Text(stringResource(R.string.grant_camera_permission))
-                    }
-                    OutlinedButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier.testTag("open_camera_settings_button"),
-                    ) {
-                        Text(stringResource(R.string.open_app_settings))
-                    }
-                }
-            }
-        }
-    }
+    MobantEmptyState(
+        icon = Icons.Filled.PhotoCamera,
+        title = stringResource(R.string.camera_permission_title),
+        description = stringResource(R.string.camera_permission_rationale),
+        primaryActionLabel = stringResource(R.string.grant_camera_permission),
+        onPrimaryAction = onRequestPermission,
+        primaryActionTestTag = "grant_camera_permission_button",
+        secondaryActionLabel = stringResource(R.string.open_app_settings),
+        onSecondaryAction = onOpenSettings,
+        secondaryActionTestTag = "open_camera_settings_button",
+        centeredInCard = true,
+        modifier = modifier,
+    )
 }
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)

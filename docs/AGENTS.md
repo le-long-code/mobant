@@ -89,6 +89,7 @@ This document is the authoritative contract for AI coding agents (including Goog
 - **`RedactionStyle` (`capture/OcrAndRedactionEngine.kt`):** `PIXELATE` (`Blur Mosaic`) | `SOLID_BAR` (`Solid Bar`)
 - **`SensitiveKind` (`capture/OcrAndRedactionEngine.kt`):** `EMAIL` | `API_KEY_OR_TOKEN` | `CARD_NUMBER` | `PHONE` | `IPV4`
 - **`ImageEditor` (`ui/editor/ImageEditorModels.kt`):** `EditorToolTab` (`ADJUST | FILTERS | CROP | TRANSFORM | MARKUP | EXPORT`), `ImageFilterPreset` (10 presets), `MarkupTool` (`PEN | HIGHLIGHTER | ARROW | RECT | OVAL | REDACT | TEXT`), `ImageExportFormat` (`PNG | JPEG | WEBP`), `ExportResizePreset` (`ORIGINAL | PX_2048 | PX_1920 | PX_1280 | PX_800`)
+- **`Tutorials Workspace & Slideshow` (`ui/tutorials/`):** `TutorialWorkspaceMode` (`RECORD | EDIT`) keeps `TutorialRecordingPanel` focused on index-only thumbnails, hero preview, and quick capture controls (with `< 360dp` split-screen sidebar and `< 250dp` 1-col grid layouts, `>= 720dp` split-pane). `TutorialSlideshowPlayer` + `TutorialSlideshowOverlays` must restore system bars (`WindowInsetsControllerCompat`) and `FLAG_KEEP_SCREEN_ON` in `onDispose`, preserve `slideshow_counter_text` on the clickable counter `Surface` for Compose semantics, and only intercept single-finger pan when zoomed (`scale > 1.01f`).
 
 ---
 

@@ -188,10 +188,13 @@ private fun UserGuideSection() {
     DocSectionCard(
         title = "Tutorials Mini-App (Slideshow Builder)",
         bullets = listOf(
+            "Dedicated Record & Edit Panels: Auto-opens Record mode during live capture with a large latest-screenshot preview, #index-only thumbnails (tap to pin + LIVE #N return), Hide/Delete quick actions, and pinned Snap/Pause/Stop controls.",
+            "Split-Screen Sidebar (< 360dp): Collapses secondary chrome into a vertical 1–2 column thumbnail grid with icon-only 48dp transport buttons; Edit mode tucks reorder arrows behind a Reorder toggle chip and keeps a live return banner when recording.",
             "9 Input Sources: Live Screen Capture (MediaProjection + Quick Settings tile), Camera Video Stream, Video File Extractor, Workspace Videos, Photo Picker, Workspace Photos, Clipboard Paste, SAF Documents, and 1280x720 Title Cards.",
             "Smart Capture Filters & Guardrails: Tap 'Smart' for Mask Status Bar, Skip Revisits (A→B→A), Settle Filter, Skip Blanks, Auto-Spotlight, Soft Step Cap (50/100/200/Off), and Idle Auto-Pause (2m/3m/5m/Off).",
             "Smart Slide Triage: Scan decks for BLANK, DUP, REVISIT, and BURST slides; non-destructively Exclude Selected (with Undo banner), Restore/Purge, apply batch Auto-Focus, and bulk Index Text (OCR).",
             "Offline OCR Search & Privacy: Bundled ML Kit (16.0.1) powers filmstrip search (OCR badge), Auto-Focus diff callouts, headline suggestions (Use as Title), Copy Text, and Redact PII (Blur Mosaic or Solid Bar).",
+            "Slideshow Player & Fullscreen Mode: Interactive seek scrubber with live #index preview, collapsible filmstrip, searchable Overview Grid (G/O, filter by Spotlight/Notes/OCR/#number), pinch/double-tap zoom, Auto-Play (2s–10s + loop, P), Spotlight toggle (S), and true immersive Fullscreen Presentation Mode (F) hiding system bars and keeping the screen awake.",
             "PDF, Markdown & ZIP Export: Export PDF & MD, ZIP Archive, or PDF, MD & ZIP in Full Walkthrough or Images Only mode across A4, US Letter, 1080p Slide, or Native Image presets.",
         ),
     )
@@ -211,7 +214,8 @@ private fun DeveloperGuideSection() {
         title = "Architecture & Android 17+ (API 37) Compliance",
         bullets = listOf(
             "Plugin Registry: 7 registered MiniAppModule entries (including ImageEditorMiniAppModule) auto-wire navigation, Hub cards, badges, and routing.",
-            "Adaptive UI: NavigationSuiteScaffold + BoxWithConstraints split-pane layouts (>=720dp) support Android 17+ unrestricted resizability.",
+            "Adaptive UI: NavigationSuiteScaffold + BoxWithConstraints split-pane (>=720dp) and sidebar (<360dp) layouts support Android 17+ unrestricted resizability.",
+            "Tutorials UX & Immersive Player: TutorialWorkspaceMode switches between TutorialRecordingPanel and Edit mode; TutorialSlideshowPlayer + TutorialSlideshowOverlays combine instant far-jumps, scrubber, Overview Grid, zoom gestures, WindowInsetsControllerCompat fullscreen, and FLAG_KEEP_SCREEN_ON with DisposableEffect cleanup.",
             "Smart Capture Pipeline: TutorialCaptureService handles ACTION_UPDATE_SMART_CONFIG live, running PerceptualFrameHasher (system-bar mask, blank/settle/diff) + RollingSignatureWindow (A→B→A revisit detection).",
             "Triage & Offline OCR: TutorialSlideTriage runs two-pass slide analysis; OcrAndRedactionEngine wraps bundled ML Kit Text Recognition 16.0.1 + pure-Kotlin regex PII classifier and redactor (reused by ImageBatchProcessor).",
             "Persistence (Room v5 + KSP): MIGRATION_3_4 added image_edit_recipes; MIGRATION_4_5 added ocrText & ocrStatus to tutorial_steps alongside workspace_artifacts, pinned_folders, handoff_events, and tutorial_projects.",

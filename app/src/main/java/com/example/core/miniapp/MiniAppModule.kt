@@ -24,10 +24,15 @@ import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.R
+import com.example.core.designsystem.MiniAppAccentPalette
+import com.example.core.designsystem.MiniAppAccentTokens
+import com.example.core.designsystem.MobantMiniAppAccents
+import com.example.core.profile.ProfileFeatureGroup
 import com.example.ui.camera.CameraMiniAppScreen
 import com.example.ui.editor.ImageEditorMiniAppScreen
 import com.example.ui.files.FileManagerMiniAppScreen
@@ -69,8 +74,22 @@ interface MiniAppModule {
         get() = null
     val showInNavigation: Boolean
         get() = true
+    val featureGroup: ProfileFeatureGroup
+        get() = ProfileFeatureGroup.SHELL
+    val accentPalette: MiniAppAccentPalette?
+        get() = null
 
     fun hasBadge(uiState: MobantUiState): Boolean = false
+
+    @Composable
+    fun accent(isDarkTheme: Boolean): MiniAppAccentTokens =
+        accentPalette?.resolve(isDarkTheme) ?: MiniAppAccentTokens(
+            containerStart = MaterialTheme.colorScheme.primary,
+            containerEnd = MaterialTheme.colorScheme.tertiary,
+            iconTint = MaterialTheme.colorScheme.onPrimary,
+            softChipBg = MaterialTheme.colorScheme.surfaceVariant,
+            shortLabel = descriptor?.title ?: "MOBANT",
+        )
 
     @Composable
     fun Content(hostContext: MiniAppHostContext, modifier: Modifier)
@@ -98,6 +117,8 @@ object CameraMiniAppModule : MiniAppModule {
     override val navLabelRes = R.string.nav_camera
     override val selectedIcon = Icons.Filled.CameraAlt
     override val unselectedIcon = Icons.Outlined.CameraAlt
+    override val featureGroup = ProfileFeatureGroup.CAMERA
+    override val accentPalette = MobantMiniAppAccents.Camera
     override val descriptor = MiniAppDescriptor(
         id = MiniAppId.CAMERA,
         title = "Camera & QR",
@@ -120,6 +141,8 @@ object FilesMiniAppModule : MiniAppModule {
     override val navLabelRes = R.string.nav_files
     override val selectedIcon = Icons.Filled.Folder
     override val unselectedIcon = Icons.Outlined.Folder
+    override val featureGroup = ProfileFeatureGroup.FILES
+    override val accentPalette = MobantMiniAppAccents.Files
     override val descriptor = MiniAppDescriptor(
         id = MiniAppId.FILES,
         title = "File Manager",
@@ -142,6 +165,8 @@ object ImageEditorMiniAppModule : MiniAppModule {
     override val navLabelRes = R.string.nav_image_editor
     override val selectedIcon = Icons.Filled.AutoFixHigh
     override val unselectedIcon = Icons.Outlined.AutoFixHigh
+    override val featureGroup = ProfileFeatureGroup.IMAGE_EDITOR
+    override val accentPalette = MobantMiniAppAccents.ImageEditor
     override val descriptor = MiniAppDescriptor(
         id = MiniAppId.IMAGE_EDITOR,
         title = "Image Editor",
@@ -164,6 +189,8 @@ object PdfEditorMiniAppModule : MiniAppModule {
     override val navLabelRes = R.string.nav_pdf_editor
     override val selectedIcon = Icons.Filled.PictureAsPdf
     override val unselectedIcon = Icons.Outlined.PictureAsPdf
+    override val featureGroup = ProfileFeatureGroup.PDF_EDITOR
+    override val accentPalette = MobantMiniAppAccents.PdfEditor
     override val descriptor = MiniAppDescriptor(
         id = MiniAppId.PDF_EDITOR,
         title = "PDF Studio",
@@ -186,6 +213,8 @@ object TextEditorMiniAppModule : MiniAppModule {
     override val navLabelRes = R.string.nav_text_editor
     override val selectedIcon = Icons.Filled.EditNote
     override val unselectedIcon = Icons.Outlined.EditNote
+    override val featureGroup = ProfileFeatureGroup.FILES
+    override val accentPalette = MobantMiniAppAccents.TextEditor
     override val descriptor = MiniAppDescriptor(
         id = MiniAppId.TEXT_EDITOR,
         title = "Text Studio",
@@ -208,6 +237,8 @@ object RemoteServersMiniAppModule : MiniAppModule {
     override val navLabelRes = R.string.nav_remote_servers
     override val selectedIcon = Icons.Filled.Dns
     override val unselectedIcon = Icons.Outlined.Dns
+    override val featureGroup = ProfileFeatureGroup.FILES
+    override val accentPalette = MobantMiniAppAccents.RemoteServers
     override val descriptor = MiniAppDescriptor(
         id = MiniAppId.REMOTE_SERVERS,
         title = "Remote Servers",
@@ -230,6 +261,8 @@ object TutorialsMiniAppModule : MiniAppModule {
     override val navLabelRes = R.string.nav_tutorials
     override val selectedIcon = Icons.Filled.AutoStories
     override val unselectedIcon = Icons.Outlined.AutoStories
+    override val featureGroup = ProfileFeatureGroup.TUTORIALS
+    override val accentPalette = MobantMiniAppAccents.Tutorials
     override val descriptor = MiniAppDescriptor(
         id = MiniAppId.TUTORIALS,
         title = "Tutorials",
@@ -252,6 +285,8 @@ object UpdatesMiniAppModule : MiniAppModule {
     override val navLabelRes = R.string.nav_updates
     override val selectedIcon = Icons.Filled.SystemUpdate
     override val unselectedIcon = Icons.Outlined.SystemUpdate
+    override val featureGroup = ProfileFeatureGroup.UPDATES_DOCS
+    override val accentPalette = MobantMiniAppAccents.Updates
     override val descriptor = MiniAppDescriptor(
         id = MiniAppId.UPDATES,
         title = "Updates",
@@ -276,6 +311,8 @@ object DocsMiniAppModule : MiniAppModule {
     override val navLabelRes = R.string.nav_docs
     override val selectedIcon = Icons.Filled.MenuBook
     override val unselectedIcon = Icons.Outlined.MenuBook
+    override val featureGroup = ProfileFeatureGroup.UPDATES_DOCS
+    override val accentPalette = MobantMiniAppAccents.Docs
     override val descriptor = MiniAppDescriptor(
         id = MiniAppId.DOCS,
         title = "Guide & Docs",

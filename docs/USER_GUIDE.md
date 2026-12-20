@@ -126,9 +126,27 @@ Powered by bundled **ML Kit Text Recognition (`16.0.1`)**, running 100% offline 
   - **Copy Text:** Copies the full OCR text to the clipboard.
   - **Redact PII:** Detects emails, API keys/tokens, credit card numbers, phone numbers, and IPv4 addresses and writes a new redacted PNG using either **Blur Mosaic** or **Solid Bar** while refreshing the preview automatically.
 
-### Editing, Playing & Exporting
+### Record & Edit Mode Panels (Split-Screen Friendly)
+A segmented **Record / Edit** toggle at the top separates capture monitoring from slide authoring:
+- **Record Panel (Auto-opens when live capture starts):**
+  - **Latest-Screenshot Monitor:** Shows the newest captured frame as the largest element with a brief flash border on each new shot. Tap any past thumbnail to pin it in the preview without stopping capture, then tap **LIVE `#N`** to jump back.
+  - **Zero-Noise Thumbnail Gallery:** Displays visual thumbnails with monospace **`#index`** badges only—no generated titles, notes, or reorder arrows while recording.
+  - **Quick Actions & Pinned Transport:** Toggle **Hide/Include** or **Delete** directly on the inspected frame; **Snap / Pause / Stop** stay pinned at the bottom, and timer interval / smart filters collapse behind header chips.
+  - **Split-Screen Sidebar (`< 360dp`):** Automatically drops secondary metadata, switches past thumbnails to a vertical 1–2 column grid, and uses icon-only `48dp` transport controls so recording stays usable in a narrow side-by-side window.
+- **Edit Panel:**
+  - Keeps project controls, source pickers, OCR search, Triage, Spotlight callouts, and export tools.
+  - When returning to **Edit** mid-recording, a slim top banner (`Recording live • N saved`) jumps back to **Record** in one tap.
+  - On compact/sidebar widths, move up/down arrows stay tucked behind a **Reorder** toggle chip, search collapses to an icon toggle, and the step editor header uses compact icon actions.
+
+### Editing, Slideshow Player & Exporting
 - **Step Editor:** Update step titles, action instructions, include/exclude toggle, reorder steps up/down, delete steps, and draw normalized **Spotlight Callout** rectangles with dimmed backdrops.
-- **Slideshow Player:** Present included steps full-screen with spotlight highlights right on your tablet.
+- **Slideshow Player (Built for Large Decks):**
+  - **Interactive Scrubber & Filmstrip:** Drag the seek slider for instant positioning with a live **`#index` + title** preview pill, or browse the toggleable thumbnail filmstrip (far jumps snap immediately without long animations).
+  - **Overview Grid (`SLIDE X / Y` chip or `G` / `O`):** Open a responsive contact sheet of all slides with **First / Last** jumps, search by title/note/OCR/`#number`, and **All / Spotlight / Notes / OCR** filter chips.
+  - **Zoom & Spotlight Toggle:** Pinch to zoom/pan or double-tap (`1×` / `2.2×`) to inspect small UI details (pager swiping pauses automatically while zoomed), and toggle Spotlight dimming on/off (**`S`**).
+  - **Hands-Free Auto-Play:** Play/pause with a linear progress bar, cycle intervals (`2s`, `4s`, `6s`, `10s`), and toggle **Loop** (**`P`**).
+  - **Fullscreen Presentation Mode (`F` or fullscreen icon):** Hides Android status and navigation bars in immersive mode (swipe edge to peek bars), spans edge-to-edge, hides overlays (tap center to show/hide controls without leaving fullscreen), and keeps the screen awake (also kept awake during auto-play). Exit with **Back**, **Esc**, **F**, or closing the player to restore system bars cleanly.
+  - **Keyboard Shortcuts:** `← / → / Space / Enter / PgUp / PgDn` navigate, `Home / End` jump first/last, `F` fullscreen, `G / O` overview grid, `P` auto-play, `S` spotlight toggle, `R / Z` reset zoom, and `Esc` steps back cleanly (Grid → Reset Zoom → Exit Fullscreen → Close).
 - **Export PDF, Markdown & ZIP:** Choose **PDF & MD**, **ZIP Archive** (single `.zip` containing PDF, Markdown, and images), or **PDF, MD & ZIP** into `/tutorials` (and logs the handoff to File Manager):
   - **Content Mode:** `Full Walkthrough` (screenshot, spotlight, title, instructions, header/footer) or `Images Only` (clean screenshots only).
   - **Orientation:** `Auto`, `Portrait`, or `Landscape`.
