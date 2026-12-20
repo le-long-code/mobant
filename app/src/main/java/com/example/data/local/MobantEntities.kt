@@ -119,3 +119,22 @@ data class PdfEditRecipeEntity(
     val updatedAtEpochMs: Long = System.currentTimeMillis(),
 )
 
+@Entity(tableName = "text_documents")
+data class TextDocumentEntity(
+    @PrimaryKey val sourceKey: String,
+    val sourceType: String,
+    val uriOrPath: String,
+    val displayName: String,
+    val format: String = "MARKDOWN",
+    val isPinned: Boolean = false,
+    val contentHash: String = "",
+    val sizeBytes: Long = 0L,
+    val lineEnding: String = "LF",
+    val hasBom: Boolean = false,
+    val lastCursorIndex: Int = 0,
+    val isReadOnly: Boolean = false,
+    val lastOpenedAtEpochMs: Long = System.currentTimeMillis(),
+    val draftText: String? = null,
+    val updatedAtEpochMs: Long = System.currentTimeMillis(),
+)
+

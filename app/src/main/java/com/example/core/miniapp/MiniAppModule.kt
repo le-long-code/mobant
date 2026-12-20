@@ -6,6 +6,7 @@ import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -15,6 +16,7 @@ import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.PictureAsPdf
@@ -31,6 +33,7 @@ import com.example.ui.hub.GuideDocsMiniAppScreen
 import com.example.ui.hub.HubMiniAppScreen
 import com.example.ui.pdfeditor.PdfEditorMiniAppScreen
 import com.example.ui.profile.ProfileSettingsScreen
+import com.example.ui.texteditor.TextEditorMiniAppScreen
 import com.example.ui.tutorials.TutorialsMiniAppScreen
 import com.example.ui.updater.UpdaterMiniAppScreen
 import com.example.ui.viewmodel.MobantUiState
@@ -170,6 +173,28 @@ object PdfEditorMiniAppModule : MiniAppModule {
         PdfEditorMiniAppScreen(
             uiState = hostContext.uiState,
             viewModel = hostContext.viewModel,
+            modifier = modifier,
+        )
+    }
+}
+
+object TextEditorMiniAppModule : MiniAppModule {
+    override val id = MiniAppId.TEXT_EDITOR
+    override val navLabelRes = R.string.nav_text_editor
+    override val selectedIcon = Icons.Filled.EditNote
+    override val unselectedIcon = Icons.Outlined.EditNote
+    override val descriptor = MiniAppDescriptor(
+        id = MiniAppId.TEXT_EDITOR,
+        title = "Text Studio",
+        shortDescription = "Warm editorial Markdown & plain text editor with live Compose preview, format bar, find & replace, word stats, and SAF device access.",
+        capabilities = listOf("Live Markdown Preview", "SAF & Local Library", "Find & Replace", "Draft Recovery"),
+    )
+
+    @Composable
+    override fun Content(hostContext: MiniAppHostContext, modifier: Modifier) {
+        TextEditorMiniAppScreen(
+            viewModel = hostContext.viewModel,
+            isDarkTheme = hostContext.isDarkTheme,
             modifier = modifier,
         )
     }

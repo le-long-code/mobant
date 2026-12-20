@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Image
@@ -85,6 +86,7 @@ import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.storage.SafEntry
 import com.example.data.storage.ZipArchiveExtractor
 import com.example.ui.editor.isEditableImageFile
+import com.example.ui.texteditor.TextDocumentTools
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.viewmodel.MobantViewModel
 import java.io.File
@@ -116,6 +118,7 @@ fun WorkspaceArtifactInspector(
     onImportPdfToTutorials: (() -> Unit)? = null,
     onOpenInPdfStudio: (() -> Unit)? = null,
     onInspectPdfFormatLab: (() -> Unit)? = null,
+    onOpenInTextEditor: (() -> Unit)? = null,
     isUnzipping: Boolean = false,
     cacheBustToken: Long = 0L,
     modifier: Modifier = Modifier,
@@ -150,6 +153,7 @@ fun WorkspaceArtifactInspector(
     val isZip = ZipArchiveExtractor.isZipArchive(artifact.mimeType, artifact.name)
     val isPdf = artifact.mimeType.equals("application/pdf", ignoreCase = true) ||
         artifact.name.lowercase().endsWith(".pdf")
+    val isEditableText = TextDocumentTools.isMarkdownOrTextFile(artifact.mimeType, artifact.name)
 
     Card(
         modifier = modifier.fillMaxSize(),
@@ -258,6 +262,16 @@ fun WorkspaceArtifactInspector(
                         Icon(Icons.Filled.Science, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Inspect / Format Lab")
+                    }
+                }
+                if (isEditableText && onOpenInTextEditor != null) {
+                    Button(
+                        onClick = onOpenInTextEditor,
+                        modifier = Modifier.testTag("inspector_open_text_editor_button"),
+                    ) {
+                        Icon(Icons.Filled.EditNote, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Open in Text Studio")
                     }
                 }
                 AssistChip(
@@ -591,6 +605,7 @@ fun SafEntryInspector(
     onUnzipToWorkspace: () -> Unit,
     onImportPdfToTutorials: (() -> Unit)? = null,
     onOpenInPdfStudio: (() -> Unit)? = null,
+    onOpenInTextEditor: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -598,6 +613,7 @@ fun SafEntryInspector(
     val isZip = ZipArchiveExtractor.isZipArchive(entry.mimeType, entry.name)
     val isPdf = entry.mimeType.equals("application/pdf", ignoreCase = true) ||
         entry.name.lowercase().endsWith(".pdf")
+    val isEditableText = TextDocumentTools.isMarkdownOrTextFile(entry.mimeType, entry.name)
 
     val chooseExtractDirLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
@@ -680,6 +696,16 @@ fun SafEntryInspector(
                         Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Edit / Inspect in PDF Studio")
+                    }
+                }
+                if (isEditableText && onOpenInTextEditor != null) {
+                    Button(
+                        onClick = onOpenInTextEditor,
+                        modifier = Modifier.testTag("saf_open_text_editor_button"),
+                    ) {
+                        Icon(Icons.Filled.EditNote, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Open in Text Studio")
                     }
                 }
 

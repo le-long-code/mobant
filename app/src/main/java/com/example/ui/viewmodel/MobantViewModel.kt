@@ -53,6 +53,7 @@ import com.example.ui.editor.ImageEditorController
 import com.example.ui.editor.ImageEditorSource
 import com.example.ui.pdfeditor.PdfEditorController
 import com.example.ui.pdfeditor.PdfWorkspaceMode
+import com.example.ui.texteditor.TextEditorController
 import com.example.ui.tutorials.NormalizedFocusRect
 import com.example.ui.updater.GitHubReleaseItem
 import com.example.ui.updater.UpdaterController
@@ -382,6 +383,13 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         },
     )
 
+    val textEditorController = TextEditorController(
+        application = application,
+        mobantRepository = repository,
+        scope = viewModelScope,
+        emitMessage = { _messages.tryEmit(it) },
+    )
+
     private val unzipStateFlow = combine(
         _isUnzipping,
         _unzipStatusLabel,
@@ -559,6 +567,12 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val folders = repository.initializeWorkspaceIfNeeded()
             _workspaceFolders.value = folders
+            textEditorController.updateAvailableWorkspaceFolders(folders)
+        }
+        viewModelScope.launch {
+            _workspaceFolders.collect { folders ->
+                textEditorController.updateAvailableWorkspaceFolders(folders)
+            }
         }
         viewModelScope.launch {
             combine(repository.artifacts, repository.pdfEditRecipes) { artifacts, recipes ->
@@ -884,6 +898,16 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
             initialMode = if (openFormatLab) PdfWorkspaceMode.FORMAT_LAB else PdfWorkspaceMode.EDIT,
         )
         _currentMiniApp.value = MiniAppId.PDF_EDITOR
+    }
+
+    fun handoffEditWorkspaceText(artifact: WorkspaceArtifactEntity, fromMiniApp: String = "File Manager") {
+        textEditorController.openWorkspaceArtifact(artifact = artifact, fromMiniApp = fromMiniApp)
+        _currentMiniApp.value = MiniAppId.TEXT_EDITOR
+    }
+
+    fun handoffEditSafText(uri: Uri, fromMiniApp: String = "Tablet Storage") {
+        textEditorController.openSafDocument(uri = uri, persistPermission = true, fromMiniApp = fromMiniApp)
+        _currentMiniApp.value = MiniAppId.TEXT_EDITOR
     }
 
     fun unzipWorkspaceArtifact(artifact: WorkspaceArtifactEntity, password: String? = null) {
@@ -2454,7 +2478,10 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
                 mimeType == "application/json" ||
                 lower.endsWith(".json") ||
                 lower.endsWith(".md") ||
+                lower.endsWith(".markdown") ||
                 lower.endsWith(".txt") ||
+                lower.endsWith(".text") ||
+                lower.endsWith(".log") ||
                 lower.endsWith(".kt") ||
                 lower.endsWith(".xml") ||
                 lower.endsWith(".yaml") ||

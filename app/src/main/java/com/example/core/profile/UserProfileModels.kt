@@ -369,6 +369,7 @@ object ProfileFeatureResolver {
     val DEFAULT_LAUNCH_ORDER: List<MiniAppId> = listOf(
         MiniAppId.TUTORIALS,
         MiniAppId.FILES,
+        MiniAppId.TEXT_EDITOR,
         MiniAppId.IMAGE_EDITOR,
         MiniAppId.PDF_EDITOR,
         MiniAppId.CAMERA,
@@ -379,6 +380,7 @@ object ProfileFeatureResolver {
     val PRIMARY_STARTER_APPS: Set<MiniAppId> = setOf(
         MiniAppId.TUTORIALS,
         MiniAppId.FILES,
+        MiniAppId.TEXT_EDITOR,
         MiniAppId.IMAGE_EDITOR,
         MiniAppId.PDF_EDITOR,
         MiniAppId.CAMERA,

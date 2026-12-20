@@ -16,8 +16,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TutorialStepEntity::class,
         ImageEditRecipeEntity::class,
         PdfEditRecipeEntity::class,
+        TextDocumentEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = false,
 )
 abstract class MobantDatabase : RoomDatabase() {
@@ -27,6 +28,7 @@ abstract class MobantDatabase : RoomDatabase() {
     abstract fun tutorialDao(): TutorialDao
     abstract fun imageEditRecipeDao(): ImageEditRecipeDao
     abstract fun pdfEditRecipeDao(): PdfEditRecipeDao
+    abstract fun textDocumentDao(): TextDocumentDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -167,6 +169,33 @@ abstract class MobantDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `text_documents` (
+                        `sourceKey` TEXT NOT NULL,
+                        `sourceType` TEXT NOT NULL,
+                        `uriOrPath` TEXT NOT NULL,
+                        `displayName` TEXT NOT NULL,
+                        `format` TEXT NOT NULL,
+                        `isPinned` INTEGER NOT NULL,
+                        `contentHash` TEXT NOT NULL,
+                        `sizeBytes` INTEGER NOT NULL,
+                        `lineEnding` TEXT NOT NULL,
+                        `hasBom` INTEGER NOT NULL,
+                        `lastCursorIndex` INTEGER NOT NULL,
+                        `isReadOnly` INTEGER NOT NULL,
+                        `lastOpenedAtEpochMs` INTEGER NOT NULL,
+                        `draftText` TEXT,
+                        `updatedAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`sourceKey`)
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: MobantDatabase? = null
 
@@ -184,6 +213,7 @@ abstract class MobantDatabase : RoomDatabase() {
                         MIGRATION_4_5,
                         MIGRATION_5_6,
                         MIGRATION_6_7,
+                        MIGRATION_7_8,
                     )
                     .build()
                     .also { INSTANCE = it }

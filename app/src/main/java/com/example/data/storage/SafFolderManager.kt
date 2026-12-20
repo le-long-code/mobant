@@ -71,18 +71,95 @@ class SafFolderManager(private val context: Context) {
             .sortedWith(compareByDescending<SafEntry> { it.isDirectory }.thenBy { it.name.lowercase() })
     }
 
-    fun readTextContent(fileUriString: String, maxBytes: Int = 256_000): String {
+    data class SafReadResult(
+        val bytes: ByteArray,
+        val totalSizeBytes: Long,
+        val wasTruncated: Boolean,
+    )
+
+    fun persistDocumentPermission(documentUri: Uri): Boolean {
+        val resolver = context.contentResolver
+        val rwFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        return try {
+            resolver.takePersistableUriPermission(documentUri, rwFlags)
+            true
+        } catch (_: SecurityException) {
+            try {
+                resolver.takePersistableUriPermission(documentUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                false
+            } catch (_: SecurityException) {
+                false
+            }
+        }
+    }
+
+    fun statDocument(fileUriString: String): SafEntry? {
         val uri = Uri.parse(fileUriString)
         return try {
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                val buffer = ByteArray(maxBytes)
-                val read = input.read(buffer)
-                if (read <= 0) "" else buffer.copyOf(read).toString(Charsets.UTF_8)
-            } ?: ""
-        } catch (_: IOException) {
-            ""
+            val doc = DocumentFile.fromSingleUri(context, uri) ?: return null
+            if (!doc.exists()) return null
+            SafEntry(
+                uriString = doc.uri.toString(),
+                name = doc.name ?: uri.lastPathSegment ?: "document.txt",
+                isDirectory = doc.isDirectory,
+                mimeType = doc.type ?: "text/plain",
+                sizeBytes = doc.length(),
+                lastModifiedMs = doc.lastModified(),
+                canWrite = doc.canWrite(),
+            )
         } catch (_: SecurityException) {
-            ""
+            null
+        }
+    }
+
+    fun readTextBytes(fileUriString: String, maxBytes: Int = 2 * 1024 * 1024): SafReadResult? {
+        val uri = Uri.parse(fileUriString)
+        return try {
+            val totalSize = statDocument(fileUriString)?.sizeBytes ?: -1L
+            val out = java.io.ByteArrayOutputStream()
+            var extraByteRead = false
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val chunk = ByteArray(8192)
+                var remaining = maxBytes
+                while (remaining > 0) {
+                    val read = input.read(chunk, 0, minOf(chunk.size, remaining))
+                    if (read <= 0) break
+                    out.write(chunk, 0, read)
+                    remaining -= read
+                }
+                if (remaining == 0 && input.read() != -1) {
+                    extraByteRead = true
+                }
+            } ?: return null
+            val bytes = out.toByteArray()
+            val effectiveSize = if (totalSize >= bytes.size.toLong()) totalSize else bytes.size.toLong()
+            SafReadResult(bytes, effectiveSize, extraByteRead || (totalSize > maxBytes.toLong()))
+        } catch (_: IOException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        }
+    }
+
+    fun readTextContent(fileUriString: String, maxBytes: Int = 256_000): String {
+        return readTextBytes(fileUriString, maxBytes)?.bytes?.toString(Charsets.UTF_8).orEmpty()
+    }
+
+    fun writeTextBytes(fileUriString: String, bytes: ByteArray): Boolean {
+        val uri = Uri.parse(fileUriString)
+        return try {
+            val stream = runCatching {
+                context.contentResolver.openOutputStream(uri, "wt")
+            }.getOrNull() ?: context.contentResolver.openOutputStream(uri, "w")
+            ?: context.contentResolver.openOutputStream(uri)
+            stream?.use { out ->
+                out.write(bytes)
+                out.flush()
+            } != null
+        } catch (_: IOException) {
+            false
+        } catch (_: SecurityException) {
+            false
         }
     }
 

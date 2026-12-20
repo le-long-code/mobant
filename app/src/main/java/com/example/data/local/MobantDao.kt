@@ -139,3 +139,24 @@ interface PdfEditRecipeDao {
     suspend fun deleteBySourceKey(sourceKey: String)
 }
 
+@Dao
+interface TextDocumentDao {
+    @Query("SELECT * FROM text_documents ORDER BY isPinned DESC, lastOpenedAtEpochMs DESC")
+    fun observeAll(): Flow<List<TextDocumentEntity>>
+
+    @Query("SELECT * FROM text_documents WHERE sourceKey = :sourceKey LIMIT 1")
+    suspend fun getBySourceKey(sourceKey: String): TextDocumentEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: TextDocumentEntity)
+
+    @Query("UPDATE text_documents SET draftText = :draftText, lastCursorIndex = :cursorIndex, updatedAtEpochMs = :updatedAtMs WHERE sourceKey = :sourceKey")
+    suspend fun updateDraft(sourceKey: String, draftText: String?, cursorIndex: Int, updatedAtMs: Long)
+
+    @Query("UPDATE text_documents SET isPinned = :isPinned, updatedAtEpochMs = :updatedAtMs WHERE sourceKey = :sourceKey")
+    suspend fun updatePinned(sourceKey: String, isPinned: Boolean, updatedAtMs: Long)
+
+    @Query("DELETE FROM text_documents WHERE sourceKey = :sourceKey")
+    suspend fun deleteBySourceKey(sourceKey: String)
+}
+

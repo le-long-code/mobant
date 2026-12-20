@@ -88,21 +88,61 @@ class WorkspaceStorageEngine(private val context: Context) {
     }
 
     fun overwriteTextFile(relativePath: String, content: String): File {
+        return writeTextBytesAtomic(relativePath, content.toByteArray(Charsets.UTF_8))
+    }
+
+    fun writeTextBytesAtomic(relativePath: String, bytes: ByteArray): File {
+        val target = resolveFile(relativePath)
+        val parent = target.parentFile ?: rootDir
+        if (!parent.exists()) parent.mkdirs()
+        val tempFile = File(parent, ".${target.name}.${System.nanoTime()}.tmp")
+        try {
+            tempFile.outputStream().use { out ->
+                out.write(bytes)
+                out.fd.sync()
+            }
+            if (!tempFile.renameTo(target)) {
+                // Fallback copy if rename fails on an exotic filesystem
+                target.outputStream().use { out ->
+                    out.write(bytes)
+                    out.fd.sync()
+                }
+                tempFile.delete()
+            }
+        } catch (e: IOException) {
+            tempFile.delete()
+            throw e
+        }
+        return target
+    }
+
+    data class ReadBytesResult(
+        val bytes: ByteArray,
+        val totalSizeBytes: Long,
+        val wasTruncated: Boolean,
+    )
+
+    fun readTextBytes(relativePath: String, maxBytes: Int = 2 * 1024 * 1024): ReadBytesResult {
         val file = resolveFile(relativePath)
-        file.parentFile?.mkdirs()
-        file.writeText(content, Charsets.UTF_8)
-        return file
+        if (!file.exists()) return ReadBytesResult(ByteArray(0), 0L, false)
+        val totalSize = file.length()
+        val out = java.io.ByteArrayOutputStream(minOf(totalSize.toInt().coerceAtLeast(0), maxBytes))
+        file.inputStream().use { input ->
+            val chunk = ByteArray(8192)
+            var remaining = maxBytes
+            while (remaining > 0) {
+                val read = input.read(chunk, 0, minOf(chunk.size, remaining))
+                if (read <= 0) break
+                out.write(chunk, 0, read)
+                remaining -= read
+            }
+        }
+        val bytes = out.toByteArray()
+        return ReadBytesResult(bytes, totalSize, totalSize > maxBytes.toLong())
     }
 
     fun readTextFile(relativePath: String, maxBytes: Int = 256_000): String {
-        val file = resolveFile(relativePath)
-        if (!file.exists()) return ""
-        val bytes = file.inputStream().use { input ->
-            val buffer = ByteArray(minOf(file.length().toInt().coerceAtLeast(1), maxBytes))
-            val read = input.read(buffer)
-            if (read <= 0) ByteArray(0) else buffer.copyOf(read)
-        }
-        return bytes.toString(Charsets.UTF_8)
+        return readTextBytes(relativePath, maxBytes).bytes.toString(Charsets.UTF_8)
     }
 
     fun copyFromUri(sourceUri: Uri, folderName: String, desiredName: String? = null): CopiedFileResult? {

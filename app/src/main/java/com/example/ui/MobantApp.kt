@@ -198,7 +198,7 @@ fun MobantApp(
 
 private fun featureGroupForMiniApp(id: MiniAppId): ProfileFeatureGroup = when (id) {
     MiniAppId.TUTORIALS -> ProfileFeatureGroup.TUTORIALS
-    MiniAppId.FILES -> ProfileFeatureGroup.FILES
+    MiniAppId.FILES, MiniAppId.TEXT_EDITOR -> ProfileFeatureGroup.FILES
     MiniAppId.IMAGE_EDITOR -> ProfileFeatureGroup.IMAGE_EDITOR
     MiniAppId.PDF_EDITOR -> ProfileFeatureGroup.PDF_EDITOR
     MiniAppId.CAMERA -> ProfileFeatureGroup.CAMERA

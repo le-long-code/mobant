@@ -1012,6 +1012,9 @@ private fun InspectorOrEmptyPane(
             onOpenInPdfStudio = {
                 viewModel.handoffEditSafPdf(Uri.parse(safEntry.uriString), fromMiniApp = "File Manager")
             },
+            onOpenInTextEditor = {
+                viewModel.handoffEditSafText(Uri.parse(safEntry.uriString), fromMiniApp = "File Manager")
+            },
             modifier = modifier,
         )
     } else if (uiState.fileSourceMode == FileSourceMode.WORKSPACE && uiState.selectedArtifact != null) {
@@ -1043,6 +1046,9 @@ private fun InspectorOrEmptyPane(
             },
             onInspectPdfFormatLab = {
                 viewModel.handoffInspectWorkspacePdf(artifact, fromMiniApp = "File Manager", openFormatLab = true)
+            },
+            onOpenInTextEditor = {
+                viewModel.handoffEditWorkspaceText(artifact, fromMiniApp = "File Manager")
             },
             isUnzipping = uiState.isUnzipping,
             cacheBustToken = uiState.imageCacheBustToken,

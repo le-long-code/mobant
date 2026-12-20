@@ -6,6 +6,7 @@ enum class MiniAppId(val route: String) {
     FILES("files"),
     IMAGE_EDITOR("image_editor"),
     PDF_EDITOR("pdf_editor"),
+    TEXT_EDITOR("text_editor"),
     TUTORIALS("tutorials"),
     UPDATES("updates"),
     DOCS("docs"),
@@ -35,6 +36,7 @@ object MiniAppRegistry {
         FilesMiniAppModule,
         ImageEditorMiniAppModule,
         PdfEditorMiniAppModule,
+        TextEditorMiniAppModule,
         CameraMiniAppModule,
         UpdatesMiniAppModule,
         DocsMiniAppModule,
@@ -78,5 +80,10 @@ sealed interface HandoffAction {
         val sourceLabel: String,
         val fromMiniApp: String,
         val openFormatLab: Boolean = false,
+    ) : HandoffAction
+
+    data class EditTextInEditor(
+        val sourceLabel: String,
+        val fromMiniApp: String,
     ) : HandoffAction
 }
