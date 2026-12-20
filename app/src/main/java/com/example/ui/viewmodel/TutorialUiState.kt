@@ -10,6 +10,11 @@ import com.example.data.export.TutorialPdfExportOptions
 import com.example.data.local.TutorialProjectEntity
 import com.example.data.local.TutorialStepEntity
 
+enum class TutorialWorkspaceMode {
+    RECORD,
+    EDIT,
+}
+
 data class TutorialUiState(
     val projects: List<TutorialProjectEntity> = emptyList(),
     val allSteps: List<TutorialStepEntity> = emptyList(),

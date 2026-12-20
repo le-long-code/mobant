@@ -167,67 +167,100 @@ fun TutorialStepEditorPane(
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val compactHeader = maxWidth < 420.dp
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (showBackButton) {
-                        IconButton(
-                            onClick = onBack,
-                            modifier = Modifier.testTag("tutorial_step_back_button"),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(if (compactHeader) 4.dp else 8.dp),
+                    ) {
+                        if (showBackButton) {
+                            IconButton(
+                                onClick = onBack,
+                                modifier = Modifier.testTag("tutorial_step_back_button"),
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to step list")
+                            }
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(8.dp),
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to step list")
+                            Text(
+                                text = if (compactHeader) {
+                                    "#${step.orderIndex + 1}/$totalSteps"
+                                } else {
+                                    "STEP ${step.orderIndex + 1} / $totalSteps"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = if (compactHeader) 8.dp else 10.dp, vertical = 5.dp),
+                            )
                         }
                     }
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = RoundedCornerShape(8.dp),
-                    ) {
-                        Text(
-                            text = "STEP ${step.orderIndex + 1} / $totalSteps",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        )
-                    }
-                }
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FilledTonalButton(
-                        onClick = { viewModel.handoffEditTutorialStepImage(step, fromMiniApp = "Tutorials") },
-                        modifier = Modifier.testTag("tutorial_edit_image_button"),
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(if (compactHeader) 0.dp else 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Filled.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Edit Image")
-                    }
-                    if (step.artifactId != null) {
-                        OutlinedButton(
-                            onClick = { viewModel.handoffOpenTutorialStepInFiles(step) },
-                            modifier = Modifier.testTag("tutorial_inspect_in_files_button"),
-                        ) {
-                            Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Open in Files")
+                        if (compactHeader) {
+                            IconButton(
+                                onClick = { viewModel.handoffEditTutorialStepImage(step, fromMiniApp = "Tutorials") },
+                                modifier = Modifier.testTag("tutorial_edit_image_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AutoFixHigh,
+                                    contentDescription = "Edit Image",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            if (step.artifactId != null) {
+                                IconButton(
+                                    onClick = { viewModel.handoffOpenTutorialStepInFiles(step) },
+                                    modifier = Modifier.testTag("tutorial_inspect_in_files_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.FolderOpen,
+                                        contentDescription = "Open in Files",
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                        } else {
+                            FilledTonalButton(
+                                onClick = { viewModel.handoffEditTutorialStepImage(step, fromMiniApp = "Tutorials") },
+                                modifier = Modifier.testTag("tutorial_edit_image_button"),
+                            ) {
+                                Icon(Icons.Filled.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Edit Image")
+                            }
+                            if (step.artifactId != null) {
+                                OutlinedButton(
+                                    onClick = { viewModel.handoffOpenTutorialStepInFiles(step) },
+                                    modifier = Modifier.testTag("tutorial_inspect_in_files_button"),
+                                ) {
+                                    Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Open in Files")
+                                }
+                            }
                         }
-                    }
-                    IconButton(
-                        onClick = { viewModel.deleteTutorialStep(step) },
-                        modifier = Modifier.testTag("tutorial_delete_step_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Delete,
-                            contentDescription = "Delete step",
-                            tint = MaterialTheme.colorScheme.error,
-                        )
+                        IconButton(
+                            onClick = { viewModel.deleteTutorialStep(step) },
+                            modifier = Modifier.testTag("tutorial_delete_step_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Delete,
+                                contentDescription = "Delete step",
+                                tint = MaterialTheme.colorScheme.error,
+                            )
+                        }
                     }
                 }
             }
