@@ -159,6 +159,24 @@ fun miniAppAccentFor(id: MiniAppId, isDarkTheme: Boolean): MiniAppVisualAccent =
         )
     }
 
+    MiniAppId.REMOTE_SERVERS -> if (isDarkTheme) {
+        MiniAppVisualAccent(
+            containerStart = Color(0xFF0F766E),
+            containerEnd = Color(0xFF0284C7),
+            iconTint = Color.White,
+            softChipBg = Color(0xFF134E4A).copy(alpha = 0.55f),
+            shortLabel = "Servers",
+        )
+    } else {
+        MiniAppVisualAccent(
+            containerStart = Color(0xFF0D9488),
+            containerEnd = Color(0xFF0284C7),
+            iconTint = Color.White,
+            softChipBg = Color(0xFFF0FDFA),
+            shortLabel = "Servers",
+        )
+    }
+
     else -> MiniAppVisualAccent(
         containerStart = MaterialTheme.colorScheme.primary,
         containerEnd = MaterialTheme.colorScheme.tertiary,

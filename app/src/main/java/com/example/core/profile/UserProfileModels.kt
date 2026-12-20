@@ -372,6 +372,7 @@ object ProfileFeatureResolver {
         MiniAppId.TEXT_EDITOR,
         MiniAppId.IMAGE_EDITOR,
         MiniAppId.PDF_EDITOR,
+        MiniAppId.REMOTE_SERVERS,
         MiniAppId.CAMERA,
         MiniAppId.UPDATES,
         MiniAppId.DOCS,

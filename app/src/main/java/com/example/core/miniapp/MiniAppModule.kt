@@ -6,6 +6,7 @@ import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MenuBook
@@ -16,6 +17,7 @@ import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.MenuBook
@@ -33,6 +35,7 @@ import com.example.ui.hub.GuideDocsMiniAppScreen
 import com.example.ui.hub.HubMiniAppScreen
 import com.example.ui.pdfeditor.PdfEditorMiniAppScreen
 import com.example.ui.profile.ProfileSettingsScreen
+import com.example.ui.remote.RemoteServersMiniAppScreen
 import com.example.ui.texteditor.TextEditorMiniAppScreen
 import com.example.ui.tutorials.TutorialsMiniAppScreen
 import com.example.ui.updater.UpdaterMiniAppScreen
@@ -195,6 +198,28 @@ object TextEditorMiniAppModule : MiniAppModule {
         TextEditorMiniAppScreen(
             viewModel = hostContext.viewModel,
             isDarkTheme = hostContext.isDarkTheme,
+            modifier = modifier,
+        )
+    }
+}
+
+object RemoteServersMiniAppModule : MiniAppModule {
+    override val id = MiniAppId.REMOTE_SERVERS
+    override val navLabelRes = R.string.nav_remote_servers
+    override val selectedIcon = Icons.Filled.Dns
+    override val unselectedIcon = Icons.Outlined.Dns
+    override val descriptor = MiniAppDescriptor(
+        id = MiniAppId.REMOTE_SERVERS,
+        title = "Remote Servers",
+        shortDescription = "Connect to remote servers via SFTP, SSH, and HTTPS with Keystore-encrypted keys, biometric unlock, and TOFU host-key pinning.",
+        capabilities = listOf("SFTP File Bridge", "SSH Snippets", "HTTPS Probes", "Keystore & TOFU"),
+    )
+
+    @Composable
+    override fun Content(hostContext: MiniAppHostContext, modifier: Modifier) {
+        RemoteServersMiniAppScreen(
+            uiState = hostContext.uiState,
+            viewModel = hostContext.viewModel,
             modifier = modifier,
         )
     }

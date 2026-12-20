@@ -138,3 +138,101 @@ data class TextDocumentEntity(
     val updatedAtEpochMs: Long = System.currentTimeMillis(),
 )
 
+@Entity(tableName = "remote_servers")
+data class RemoteServerEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val host: String,
+    val sshPort: Int = 22,
+    val protocolMode: String = "COMBINED", // SSH_SFTP | HTTPS | COMBINED
+    val username: String = "",
+    val authMethod: String = "SSH_KEY", // SSH_KEY | PASSWORD | BEARER_TOKEN | BASIC_AUTH | NONE
+    val baseRemotePath: String = "/",
+    val httpsBaseUrl: String = "",
+    val allowCleartextHttp: Boolean = false,
+    val requireBiometric: Boolean = true,
+    val isPinned: Boolean = false,
+    val lastStatus: String = "IDLE", // IDLE | OK | FAILED | HOST_MISMATCH
+    val lastLatencyMs: Long? = null,
+    val lastConnectedAtEpochMs: Long? = null,
+    val secretKeyAlias: String = "",
+    val createdAtEpochMs: Long = System.currentTimeMillis(),
+    val updatedAtEpochMs: Long = System.currentTimeMillis(),
+)
+
+@Entity(tableName = "remote_host_keys")
+data class TrustedHostKeyEntity(
+    @PrimaryKey val hostPortKey: String,
+    val algorithm: String,
+    val fingerprintSha256: String,
+    val publicKeyBase64: String,
+    val trustedAtEpochMs: Long = System.currentTimeMillis(),
+    val lastVerifiedAtEpochMs: Long = System.currentTimeMillis(),
+)
+
+@Entity(
+    tableName = "remote_ssh_snippets",
+    foreignKeys = [
+        ForeignKey(
+            entity = RemoteServerEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["serverId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index(value = ["serverId"])],
+)
+data class SshSnippetEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val serverId: Long? = null,
+    val label: String,
+    val category: String = "Health",
+    val commandTemplate: String,
+    val workingDir: String = "",
+    val confirmBeforeRun: Boolean = false,
+    val timeoutSeconds: Int = 30,
+    val lastRunAtEpochMs: Long? = null,
+    val createdAtEpochMs: Long = System.currentTimeMillis(),
+)
+
+@Entity(
+    tableName = "remote_https_presets",
+    foreignKeys = [
+        ForeignKey(
+            entity = RemoteServerEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["serverId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index(value = ["serverId"])],
+)
+data class HttpsPresetEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val serverId: Long,
+    val label: String,
+    val method: String = "GET", // GET | POST | PUT | HEAD
+    val relativePath: String = "/health",
+    val headersJson: String = "{}",
+    val bodyTemplate: String = "",
+    val timeoutSeconds: Int = 20,
+    val lastRunAtEpochMs: Long? = null,
+    val createdAtEpochMs: Long = System.currentTimeMillis(),
+)
+
+@Entity(tableName = "remote_activity_logs")
+data class RemoteActivityLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val serverId: Long,
+    val serverName: String,
+    val kind: String, // UPLOAD | DOWNLOAD | SSH_EXEC | HTTPS_REQ | HEALTH_CHECK | HOST_PIN
+    val summary: String,
+    val targetPathOrUrl: String,
+    val status: String, // SUCCESS | FAILED | CANCELLED
+    val bytesTransferred: Long = 0L,
+    val durationMs: Long = 0L,
+    val savedArtifactId: Long? = null,
+    val timestampEpochMs: Long = System.currentTimeMillis(),
+)
+
+

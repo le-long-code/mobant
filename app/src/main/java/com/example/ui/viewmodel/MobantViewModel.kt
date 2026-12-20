@@ -53,6 +53,9 @@ import com.example.ui.editor.ImageEditorController
 import com.example.ui.editor.ImageEditorSource
 import com.example.ui.pdfeditor.PdfEditorController
 import com.example.ui.pdfeditor.PdfWorkspaceMode
+import com.example.ui.remote.RemoteServersController
+import com.example.ui.remote.RemoteServersUiState
+import com.example.ui.remote.SendToServerRequest
 import com.example.ui.texteditor.TextEditorController
 import com.example.ui.tutorials.NormalizedFocusRect
 import com.example.ui.updater.GitHubReleaseItem
@@ -123,6 +126,7 @@ data class MobantUiState(
     val isBatchProcessing: Boolean = false,
     val batchProgress: BatchEditProgress? = null,
     val profile: UserProfileState = UserProfileState(),
+    val remoteServers: RemoteServersUiState = RemoteServersUiState(),
 )
 
 sealed interface ArchivePasswordTarget {
@@ -390,6 +394,21 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         emitMessage = { _messages.tryEmit(it) },
     )
 
+    val remoteServersController = RemoteServersController(
+        context = application.applicationContext,
+        scope = viewModelScope,
+        mobantRepository = repository,
+        onNotify = { msg -> _messages.tryEmit(UiMessage.Snackbar(msg)) },
+        onHandoffLogged = { from, to, action, artifactName ->
+            repository.recordHandoff(
+                fromMiniApp = from,
+                toMiniApp = to,
+                actionLabel = action,
+                artifactName = artifactName,
+            )
+        },
+    )
+
     private val unzipStateFlow = combine(
         _isUnzipping,
         _unzipStatusLabel,
@@ -463,6 +482,7 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         combine(repository.userProfileState, _focusedSettingsGroup) { profile, focusedGroup ->
             profile.copy(focusedSettingsGroup = focusedGroup)
         },
+        remoteServersController.state,
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val miniApp = values[0] as MiniAppId
@@ -503,6 +523,7 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         @Suppress("UNCHECKED_CAST")
         val batchPair = values[27] as Pair<Boolean, BatchEditProgress?>
         val profileState = values[28] as UserProfileState
+        val remoteState = values[29] as RemoteServersUiState
 
         val filtered = allArtifacts.filter { item ->
             val matchesFolder = folderFilter == null || item.folderName == folderFilter
@@ -556,6 +577,7 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
             isBatchProcessing = batchPair.first,
             batchProgress = batchPair.second,
             profile = profileState,
+            remoteServers = remoteState,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -2449,6 +2471,42 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         val project = uiState.value.tutorials.projects.firstOrNull { it.id == projectId } ?: return
         _selectedTutorialId.value = project.id
         exportTutorialSlideshow(project, _pdfExportOptions.value.copy(embedRepoPayload = true))
+    }
+
+    fun showNotice(message: String) {
+        _messages.tryEmit(UiMessage.Snackbar(message))
+    }
+
+    fun handoffSendArtifactToServer(
+        artifact: WorkspaceArtifactEntity,
+        fromMiniApp: String,
+    ) {
+        remoteServersController.openSendToServerDialog(
+            SendToServerRequest(
+                sourceMiniApp = fromMiniApp,
+                fileName = artifact.name,
+                localRelativePath = artifact.relativePath,
+                mimeType = artifact.mimeType,
+                sizeBytes = artifact.sizeBytes,
+            ),
+        )
+    }
+
+    fun handoffOpenDownloadedRemoteArtifact(
+        artifactId: Long,
+        folderName: String,
+        mimeType: String?,
+    ) {
+        val artifact = uiState.value.artifacts.firstOrNull { it.id == artifactId }
+        when {
+            artifact != null && mimeType?.startsWith("image/") == true ->
+                handoffEditWorkspaceImage(artifact, fromMiniApp = "Remote Servers")
+            artifact != null && mimeType == "application/pdf" ->
+                handoffEditWorkspacePdf(artifact, fromMiniApp = "Remote Servers")
+            artifact != null && isTextReadable(artifact.mimeType, artifact.name) ->
+                handoffEditWorkspaceText(artifact, fromMiniApp = "Remote Servers")
+            else -> handoffOpenArtifactById(artifactId, folderName)
+        }
     }
 
     private fun loadSafDirectory(treeUri: String, subDirUri: String?) {

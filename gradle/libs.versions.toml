@@ -48,6 +48,9 @@ commonsCompress = "1.21"
 xz = "1.9"
 mlkitTextRecognition = "16.0.1"
 pdfboxAndroid = "2.0.27.0"
+jsch = "2.28.9"
+bcprov = "1.78"
+biometric = "1.4.0"
 
 
 [libraries]
@@ -112,6 +115,9 @@ commons-compress = { group = "org.apache.commons", name = "commons-compress", ve
 tukaani-xz = { group = "org.tukaani", name = "xz", version.ref = "xz" }
 mlkit-text-recognition = { group = "com.google.mlkit", name = "text-recognition", version.ref = "mlkitTextRecognition" }
 pdfbox-android = { group = "com.tom-roush", name = "pdfbox-android", version.ref = "pdfboxAndroid" }
+jsch = { group = "com.github.mwiede", name = "jsch", version.ref = "jsch" }
+bcprov = { group = "org.bouncycastle", name = "bcprov-jdk15to18", version.ref = "bcprov" }
+androidx-biometric = { group = "androidx.biometric", name = "biometric", version.ref = "biometric" }
 
 
 [plugins]

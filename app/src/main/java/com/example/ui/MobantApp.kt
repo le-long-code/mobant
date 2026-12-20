@@ -27,14 +27,20 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.miniapp.MiniAppHostContext
 import com.example.core.miniapp.MiniAppId
 import com.example.core.miniapp.MiniAppRegistry
 import com.example.core.profile.ProfileFeatureGroup
+import com.example.data.remote.BiometricAuthHelper
+import com.example.data.remote.BiometricGateResult
 import com.example.ui.profile.MiniAppStarterTopBar
+import com.example.ui.remote.SendToServerDialog
+import com.example.ui.remote.TofuHostKeyDialog
 import com.example.ui.tutorials.TutorialSlideshowPlayer
 import com.example.ui.viewmodel.MobantViewModel
 import com.example.ui.viewmodel.UiMessage
@@ -193,12 +199,69 @@ fun MobantApp(
                 )
             }
         }
+
+        val context = LocalContext.current
+        uiState.remoteServers.sendToServerRequest?.let { sendRequest ->
+            SendToServerDialog(
+                request = sendRequest,
+                servers = uiState.remoteServers.servers,
+                transferProgress = uiState.remoteServers.transferProgress,
+                isSending = uiState.remoteServers.isSendingArtifact,
+                errorMessage = uiState.remoteServers.sendError,
+                onSend = { server, useHttps, remotePath, useMultipart ->
+                    val controller = viewModel.remoteServersController
+                    val proceed = {
+                        controller.executeSendToServer(server, useHttps, remotePath, useMultipart)
+                    }
+                    if (uiState.remoteServers.isServerUnlocked(server)) {
+                        proceed()
+                    } else {
+                        val activity = context as? FragmentActivity
+                        if (activity == null) {
+                            controller.markServerUnlocked(server.id)
+                            proceed()
+                        } else {
+                            BiometricAuthHelper.authenticate(
+                                activity = activity,
+                                title = "Unlock ${server.name}",
+                                subtitle = "Confirm identity before uploading ${sendRequest.fileName}",
+                            ) { authResult ->
+                                when (authResult) {
+                                    BiometricGateResult.Success,
+                                    BiometricGateResult.UnavailableFallbackAllowed -> {
+                                        controller.markServerUnlocked(server.id)
+                                        proceed()
+                                    }
+                                    is BiometricGateResult.CancelledOrFailed -> {
+                                        viewModel.showNotice(authResult.message)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                onAddServerRequested = {
+                    viewModel.remoteServersController.dismissSendToServerDialog()
+                    viewModel.navigateTo(MiniAppId.REMOTE_SERVERS)
+                },
+                onDismiss = { viewModel.remoteServersController.dismissSendToServerDialog() },
+            )
+            uiState.remoteServers.pendingTofuPrompt?.let { prompt ->
+                if (uiState.currentMiniApp != MiniAppId.REMOTE_SERVERS) {
+                    TofuHostKeyDialog(
+                        prompt = prompt,
+                        onTrustAndPin = { viewModel.remoteServersController.acceptTofuPromptAndRetry() },
+                        onCancel = { viewModel.remoteServersController.dismissTofuPrompt() },
+                    )
+                }
+            }
+        }
     }
 }
 
 private fun featureGroupForMiniApp(id: MiniAppId): ProfileFeatureGroup = when (id) {
     MiniAppId.TUTORIALS -> ProfileFeatureGroup.TUTORIALS
-    MiniAppId.FILES, MiniAppId.TEXT_EDITOR -> ProfileFeatureGroup.FILES
+    MiniAppId.FILES, MiniAppId.TEXT_EDITOR, MiniAppId.REMOTE_SERVERS -> ProfileFeatureGroup.FILES
     MiniAppId.IMAGE_EDITOR -> ProfileFeatureGroup.IMAGE_EDITOR
     MiniAppId.PDF_EDITOR -> ProfileFeatureGroup.PDF_EDITOR
     MiniAppId.CAMERA -> ProfileFeatureGroup.CAMERA

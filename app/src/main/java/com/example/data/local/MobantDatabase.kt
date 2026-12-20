@@ -17,8 +17,13 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ImageEditRecipeEntity::class,
         PdfEditRecipeEntity::class,
         TextDocumentEntity::class,
+        RemoteServerEntity::class,
+        TrustedHostKeyEntity::class,
+        SshSnippetEntity::class,
+        HttpsPresetEntity::class,
+        RemoteActivityLogEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = false,
 )
 abstract class MobantDatabase : RoomDatabase() {
@@ -29,6 +34,11 @@ abstract class MobantDatabase : RoomDatabase() {
     abstract fun imageEditRecipeDao(): ImageEditRecipeDao
     abstract fun pdfEditRecipeDao(): PdfEditRecipeDao
     abstract fun textDocumentDao(): TextDocumentDao
+    abstract fun remoteServerDao(): RemoteServerDao
+    abstract fun trustedHostKeyDao(): TrustedHostKeyDao
+    abstract fun sshSnippetDao(): SshSnippetDao
+    abstract fun httpsPresetDao(): HttpsPresetDao
+    abstract fun remoteActivityLogDao(): RemoteActivityLogDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -196,6 +206,105 @@ abstract class MobantDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `remote_servers` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `host` TEXT NOT NULL,
+                        `sshPort` INTEGER NOT NULL,
+                        `protocolMode` TEXT NOT NULL,
+                        `username` TEXT NOT NULL,
+                        `authMethod` TEXT NOT NULL,
+                        `baseRemotePath` TEXT NOT NULL,
+                        `httpsBaseUrl` TEXT NOT NULL,
+                        `allowCleartextHttp` INTEGER NOT NULL,
+                        `requireBiometric` INTEGER NOT NULL,
+                        `isPinned` INTEGER NOT NULL,
+                        `lastStatus` TEXT NOT NULL,
+                        `lastLatencyMs` INTEGER,
+                        `lastConnectedAtEpochMs` INTEGER,
+                        `secretKeyAlias` TEXT NOT NULL,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        `updatedAtEpochMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `remote_host_keys` (
+                        `hostPortKey` TEXT NOT NULL,
+                        `algorithm` TEXT NOT NULL,
+                        `fingerprintSha256` TEXT NOT NULL,
+                        `publicKeyBase64` TEXT NOT NULL,
+                        `trustedAtEpochMs` INTEGER NOT NULL,
+                        `lastVerifiedAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`hostPortKey`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `remote_ssh_snippets` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `serverId` INTEGER,
+                        `label` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `commandTemplate` TEXT NOT NULL,
+                        `workingDir` TEXT NOT NULL,
+                        `confirmBeforeRun` INTEGER NOT NULL,
+                        `timeoutSeconds` INTEGER NOT NULL,
+                        `lastRunAtEpochMs` INTEGER,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        FOREIGN KEY(`serverId`) REFERENCES `remote_servers`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_remote_ssh_snippets_serverId` ON `remote_ssh_snippets` (`serverId`)",
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `remote_https_presets` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `serverId` INTEGER NOT NULL,
+                        `label` TEXT NOT NULL,
+                        `method` TEXT NOT NULL,
+                        `relativePath` TEXT NOT NULL,
+                        `headersJson` TEXT NOT NULL,
+                        `bodyTemplate` TEXT NOT NULL,
+                        `timeoutSeconds` INTEGER NOT NULL,
+                        `lastRunAtEpochMs` INTEGER,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        FOREIGN KEY(`serverId`) REFERENCES `remote_servers`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_remote_https_presets_serverId` ON `remote_https_presets` (`serverId`)",
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `remote_activity_logs` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `serverId` INTEGER NOT NULL,
+                        `serverName` TEXT NOT NULL,
+                        `kind` TEXT NOT NULL,
+                        `summary` TEXT NOT NULL,
+                        `targetPathOrUrl` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `bytesTransferred` INTEGER NOT NULL,
+                        `durationMs` INTEGER NOT NULL,
+                        `savedArtifactId` INTEGER,
+                        `timestampEpochMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: MobantDatabase? = null
 
@@ -214,6 +323,7 @@ abstract class MobantDatabase : RoomDatabase() {
                         MIGRATION_5_6,
                         MIGRATION_6_7,
                         MIGRATION_7_8,
+                        MIGRATION_8_9,
                     )
                     .build()
                     .also { INSTANCE = it }

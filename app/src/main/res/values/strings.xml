@@ -7,6 +7,7 @@
     <string name="nav_image_editor">Editor</string>
     <string name="nav_pdf_editor">PDF Studio</string>
     <string name="nav_text_editor">Text Studio</string>
+    <string name="nav_remote_servers">Servers</string>
     <string name="nav_tutorials">Tutorials</string>
     <string name="nav_updates">Updates</string>
     <string name="nav_docs">Guide &amp; Docs</string>

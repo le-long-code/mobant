@@ -1050,6 +1050,9 @@ private fun InspectorOrEmptyPane(
             onOpenInTextEditor = {
                 viewModel.handoffEditWorkspaceText(artifact, fromMiniApp = "File Manager")
             },
+            onSendToServer = {
+                viewModel.handoffSendArtifactToServer(artifact, fromMiniApp = "File Manager")
+            },
             isUnzipping = uiState.isUnzipping,
             cacheBustToken = uiState.imageCacheBustToken,
             modifier = modifier,

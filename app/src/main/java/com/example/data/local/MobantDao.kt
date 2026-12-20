@@ -160,3 +160,112 @@ interface TextDocumentDao {
     suspend fun deleteBySourceKey(sourceKey: String)
 }
 
+@Dao
+interface RemoteServerDao {
+    @Query("SELECT * FROM remote_servers ORDER BY isPinned DESC, updatedAtEpochMs DESC")
+    fun observeAll(): Flow<List<RemoteServerEntity>>
+
+    @Query("SELECT * FROM remote_servers WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): RemoteServerEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(server: RemoteServerEntity): Long
+
+    @Update
+    suspend fun update(server: RemoteServerEntity)
+
+    @Query("UPDATE remote_servers SET lastStatus = :status, lastLatencyMs = :latencyMs, lastConnectedAtEpochMs = :connectedAtMs, updatedAtEpochMs = :connectedAtMs WHERE id = :id")
+    suspend fun updateConnectionStatus(id: Long, status: String, latencyMs: Long?, connectedAtMs: Long)
+
+    @Query("UPDATE remote_servers SET isPinned = :pinned, updatedAtEpochMs = :updatedAtMs WHERE id = :id")
+    suspend fun updatePinned(id: Long, pinned: Boolean, updatedAtMs: Long)
+
+    @Query("DELETE FROM remote_servers WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface TrustedHostKeyDao {
+    @Query("SELECT * FROM remote_host_keys ORDER BY trustedAtEpochMs DESC")
+    fun observeAll(): Flow<List<TrustedHostKeyEntity>>
+
+    @Query("SELECT * FROM remote_host_keys WHERE hostPortKey = :hostPortKey LIMIT 1")
+    suspend fun getByHostPort(hostPortKey: String): TrustedHostKeyEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(key: TrustedHostKeyEntity)
+
+    @Query("UPDATE remote_host_keys SET lastVerifiedAtEpochMs = :verifiedAtMs WHERE hostPortKey = :hostPortKey")
+    suspend fun markVerified(hostPortKey: String, verifiedAtMs: Long)
+
+    @Query("DELETE FROM remote_host_keys WHERE hostPortKey = :hostPortKey")
+    suspend fun deleteByHostPort(hostPortKey: String)
+}
+
+@Dao
+interface SshSnippetDao {
+    @Query("SELECT * FROM remote_ssh_snippets WHERE serverId IS NULL OR serverId = :serverId ORDER BY category ASC, label ASC")
+    fun observeForServer(serverId: Long): Flow<List<SshSnippetEntity>>
+
+    @Query("SELECT * FROM remote_ssh_snippets ORDER BY category ASC, label ASC")
+    fun observeAll(): Flow<List<SshSnippetEntity>>
+
+    @Query("SELECT COUNT(*) FROM remote_ssh_snippets")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(snippet: SshSnippetEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(snippets: List<SshSnippetEntity>)
+
+    @Update
+    suspend fun update(snippet: SshSnippetEntity)
+
+    @Query("UPDATE remote_ssh_snippets SET lastRunAtEpochMs = :runAtMs WHERE id = :id")
+    suspend fun markRun(id: Long, runAtMs: Long)
+
+    @Query("DELETE FROM remote_ssh_snippets WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface HttpsPresetDao {
+    @Query("SELECT * FROM remote_https_presets WHERE serverId = :serverId ORDER BY label ASC")
+    fun observeForServer(serverId: Long): Flow<List<HttpsPresetEntity>>
+
+    @Query("SELECT * FROM remote_https_presets ORDER BY label ASC")
+    fun observeAll(): Flow<List<HttpsPresetEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(preset: HttpsPresetEntity): Long
+
+    @Update
+    suspend fun update(preset: HttpsPresetEntity)
+
+    @Query("UPDATE remote_https_presets SET lastRunAtEpochMs = :runAtMs WHERE id = :id")
+    suspend fun markRun(id: Long, runAtMs: Long)
+
+    @Query("DELETE FROM remote_https_presets WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface RemoteActivityLogDao {
+    @Query("SELECT * FROM remote_activity_logs ORDER BY timestampEpochMs DESC LIMIT 200")
+    fun observeRecent(): Flow<List<RemoteActivityLogEntity>>
+
+    @Query("SELECT * FROM remote_activity_logs WHERE serverId = :serverId ORDER BY timestampEpochMs DESC LIMIT 100")
+    fun observeForServer(serverId: Long): Flow<List<RemoteActivityLogEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(log: RemoteActivityLogEntity): Long
+
+    @Query("DELETE FROM remote_activity_logs WHERE serverId = :serverId")
+    suspend fun clearForServer(serverId: Long)
+
+    @Query("DELETE FROM remote_activity_logs")
+    suspend fun clearAll()
+}
+
+

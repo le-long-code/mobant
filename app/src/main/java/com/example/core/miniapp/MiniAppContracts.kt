@@ -7,6 +7,7 @@ enum class MiniAppId(val route: String) {
     IMAGE_EDITOR("image_editor"),
     PDF_EDITOR("pdf_editor"),
     TEXT_EDITOR("text_editor"),
+    REMOTE_SERVERS("remote_servers"),
     TUTORIALS("tutorials"),
     UPDATES("updates"),
     DOCS("docs"),
@@ -37,6 +38,7 @@ object MiniAppRegistry {
         ImageEditorMiniAppModule,
         PdfEditorMiniAppModule,
         TextEditorMiniAppModule,
+        RemoteServersMiniAppModule,
         CameraMiniAppModule,
         UpdatesMiniAppModule,
         DocsMiniAppModule,
@@ -84,6 +86,11 @@ sealed interface HandoffAction {
 
     data class EditTextInEditor(
         val sourceLabel: String,
+        val fromMiniApp: String,
+    ) : HandoffAction
+
+    data class SendToRemoteServer(
+        val fileName: String,
         val fromMiniApp: String,
     ) : HandoffAction
 }

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
@@ -119,6 +120,7 @@ fun WorkspaceArtifactInspector(
     onOpenInPdfStudio: (() -> Unit)? = null,
     onInspectPdfFormatLab: (() -> Unit)? = null,
     onOpenInTextEditor: (() -> Unit)? = null,
+    onSendToServer: (() -> Unit)? = null,
     isUnzipping: Boolean = false,
     cacheBustToken: Long = 0L,
     modifier: Modifier = Modifier,
@@ -294,6 +296,14 @@ fun WorkspaceArtifactInspector(
                     label = { Text("Share") },
                     modifier = Modifier.testTag("inspector_share_button"),
                 )
+                if (onSendToServer != null) {
+                    AssistChip(
+                        onClick = onSendToServer,
+                        leadingIcon = { Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Send to Server") },
+                        modifier = Modifier.testTag("inspector_send_server_button"),
+                    )
+                }
                 AssistChip(
                     onClick = { exportDocumentLauncher.launch(artifact.name) },
                     leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp)) },

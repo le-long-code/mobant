@@ -563,6 +563,7 @@ fun TutorialExportReadyDialog(
     onCopyAllToSaf: (List<WorkspaceArtifactEntity>, PinnedFolderEntity) -> Unit,
     onOpenInFiles: (WorkspaceArtifactEntity) -> Unit,
     onInspectPdfLab: ((WorkspaceArtifactEntity) -> Unit)? = null,
+    onSendArtifactToServer: ((WorkspaceArtifactEntity) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -851,6 +852,18 @@ fun TutorialExportReadyDialog(
                             Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Save MD (SAF)")
+                        }
+                    }
+
+                    val primarySendArtifact = zipArtifact ?: pdfArtifact ?: markdownArtifact
+                    if (primarySendArtifact != null && onSendArtifactToServer != null) {
+                        OutlinedButton(
+                            onClick = { onSendArtifactToServer(primarySendArtifact) },
+                            modifier = Modifier.testTag("tutorial_export_send_server_button"),
+                        ) {
+                            Icon(Icons.Filled.IosShare, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Send to Server")
                         }
                     }
 

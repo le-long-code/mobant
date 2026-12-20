@@ -86,8 +86,17 @@ android {
     .map { it.equals("true", ignoreCase = true) }
     .orElse(false)
     .get()
-  if (compressNativeLibs) {
-    packaging {
+  packaging {
+    resources {
+      excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+      excludes += "/META-INF/BCKEY.DSA"
+      excludes += "/META-INF/BCKEY.SF"
+      excludes += "/META-INF/BC1024KE.DSA"
+      excludes += "/META-INF/BC1024KE.SF"
+      excludes += "/META-INF/BC2048KE.DSA"
+      excludes += "/META-INF/BC2048KE.SF"
+    }
+    if (compressNativeLibs) {
       jniLibs {
         useLegacyPackaging = true
       }
@@ -152,7 +161,7 @@ dependencies {
   implementation(libs.kotlinx.coroutines.core)
   // implementation(libs.logging.interceptor)
   implementation(libs.moshi.kotlin)
-  // implementation(libs.okhttp)
+  implementation(libs.okhttp)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   implementation(libs.zxing.core)
@@ -161,6 +170,15 @@ dependencies {
   implementation(libs.tukaani.xz)
   implementation(libs.mlkit.text.recognition)
   implementation(libs.pdfbox.android)
+  implementation(libs.jsch) {
+    exclude(group = "com.jcraft", module = "jsch")
+  }
+  implementation(libs.bcprov)
+  constraints {
+    implementation("org.bouncycastle:bcpkix-jdk15to18:${libs.versions.bcprov.get()}")
+    implementation("org.bouncycastle:bcutil-jdk15to18:${libs.versions.bcprov.get()}")
+  }
+  implementation(libs.androidx.biometric)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)
