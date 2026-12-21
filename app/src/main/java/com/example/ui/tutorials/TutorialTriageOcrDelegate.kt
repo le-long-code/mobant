@@ -1,0 +1,345 @@
+package com.example.ui.tutorials
+
+import com.example.capture.OcrAndRedactionEngine
+import com.example.capture.OcrExtractionResult
+import com.example.capture.RedactionStyle
+import com.example.capture.TutorialCaptureController
+import com.example.capture.TutorialSlideTriage
+import com.example.capture.TutorialTriageReport
+import com.example.data.local.TutorialStepEntity
+import com.example.data.repository.TutorialRepository
+import com.example.ui.viewmodel.UiMessage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal data class SmartOcrUndoMeta(
+    val isIndexingOcr: Boolean,
+    val ocrProgressText: String,
+    val lastExcludedIds: List<Long>,
+    val isRedactingStep: Boolean,
+)
+
+internal data class SmartTriageMeta(
+    val searchQuery: String,
+    val isRunningTriage: Boolean,
+    val triageProgressText: String,
+    val triageReport: TutorialTriageReport?,
+    val isIndexingOcr: Boolean,
+    val ocrProgressText: String,
+    val lastExcludedIds: List<Long>,
+    val isRedactingStep: Boolean,
+)
+
+/**
+ * Focused delegate owning smart slide triage, search query, auto-focus suggestions,
+ * offline OCR indexing, and sensitive-data redaction for [TutorialsController].
+ */
+internal class TutorialTriageOcrDelegate(
+    private val scope: CoroutineScope,
+    private val tutorialRepository: TutorialRepository,
+    private val allStepsProvider: () -> List<TutorialStepEntity>,
+    private val selectedStepIdProvider: () -> Long?,
+    private val onSelectedStepIdChanged: (Long?) -> Unit,
+    private val emitMessage: (UiMessage) -> Unit,
+) {
+    private val _searchQuery = MutableStateFlow("")
+    private val _isRunningTriage = MutableStateFlow(false)
+    private val _triageProgressText = MutableStateFlow("")
+    private val _triageReport = MutableStateFlow<TutorialTriageReport?>(null)
+    private val _isIndexingOcr = MutableStateFlow(false)
+    private val _ocrProgressText = MutableStateFlow("")
+    private val _lastExcludedStepIdsForUndo = MutableStateFlow<List<Long>>(emptyList())
+    private val _isRedactingStep = MutableStateFlow(false)
+
+    val stateFlow: Flow<SmartTriageMeta> = combine(
+        _searchQuery,
+        _isRunningTriage,
+        _triageProgressText,
+        _triageReport,
+        combine(
+            _isIndexingOcr,
+            _ocrProgressText,
+            _lastExcludedStepIdsForUndo,
+            _isRedactingStep,
+        ) { isIndexing, ocrText, undoIds, isRedacting ->
+            SmartOcrUndoMeta(isIndexing, ocrText, undoIds, isRedacting)
+        },
+    ) { searchQuery, isRunningTriage, triageText, report, ocrUndo ->
+        SmartTriageMeta(
+            searchQuery = searchQuery,
+            isRunningTriage = isRunningTriage,
+            triageProgressText = triageText,
+            triageReport = report,
+            isIndexingOcr = ocrUndo.isIndexingOcr,
+            ocrProgressText = ocrUndo.ocrProgressText,
+            lastExcludedIds = ocrUndo.lastExcludedIds,
+            isRedactingStep = ocrUndo.isRedactingStep,
+        )
+    }
+
+    fun setSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun clearTriageReport() {
+        _triageReport.value = null
+        _triageProgressText.value = ""
+    }
+
+    fun runTriage(tutorialId: Long) {
+        if (_isRunningTriage.value) return
+        val steps = allStepsProvider()
+            .filter { it.tutorialId == tutorialId }
+            .sortedBy { it.orderIndex }
+        if (steps.isEmpty()) {
+            emitMessage(UiMessage.Snackbar("Add slides before running triage"))
+            return
+        }
+        scope.launch {
+            _isRunningTriage.value = true
+            _triageProgressText.value = "Analyzing 0/${steps.size}…"
+            val outcome = runCatching {
+                TutorialSlideTriage.analyzeSteps(
+                    steps = steps,
+                    resolveFile = tutorialRepository.storageEngine::resolveFile,
+                    ignoreSystemBars = TutorialCaptureController.state.value.smartConfig.ignoreSystemBars,
+                    onProgress = { done, total ->
+                        _triageProgressText.value = "Analyzing $done/$total…"
+                    },
+                )
+            }
+            _isRunningTriage.value = false
+            _triageProgressText.value = ""
+            outcome.onSuccess { report ->
+                _triageReport.value = report
+            }.onFailure { err ->
+                emitMessage(UiMessage.Snackbar("Triage failed: ${err.message ?: "error"}"))
+            }
+        }
+    }
+
+    fun excludeSteps(tutorialId: Long, stepIds: List<Long>) {
+        if (stepIds.isEmpty()) return
+        scope.launch {
+            val count = tutorialRepository.setStepsIncluded(tutorialId, stepIds, isIncluded = false)
+            _lastExcludedStepIdsForUndo.value = stepIds
+            _triageReport.value = _triageReport.value?.let { current ->
+                current.copy(
+                    items = current.items.map { item ->
+                        if (item.stepId in stepIds) item.copy(isCurrentlyIncluded = false) else item
+                    },
+                )
+            }
+            emitMessage(UiMessage.Snackbar("Excluded $count slide(s) from slideshow (use Undo to restore)"))
+        }
+    }
+
+    fun undoLastBulkExclude(tutorialId: Long) {
+        val ids = _lastExcludedStepIdsForUndo.value
+        if (ids.isEmpty()) return
+        scope.launch {
+            val count = tutorialRepository.setStepsIncluded(tutorialId, ids, isIncluded = true)
+            _lastExcludedStepIdsForUndo.value = emptyList()
+            emitMessage(UiMessage.Snackbar("Restored $count excluded slide(s)"))
+        }
+    }
+
+    fun restoreAllExcludedSteps(tutorialId: Long) {
+        val excludedIds = allStepsProvider()
+            .filter { it.tutorialId == tutorialId && !it.isIncluded }
+            .map { it.id }
+        if (excludedIds.isEmpty()) return
+        scope.launch {
+            val count = tutorialRepository.setStepsIncluded(tutorialId, excludedIds, isIncluded = true)
+            _lastExcludedStepIdsForUndo.value = emptyList()
+            _triageReport.value = _triageReport.value?.let { current ->
+                current.copy(
+                    items = current.items.map { it.copy(isCurrentlyIncluded = true) },
+                )
+            }
+            emitMessage(UiMessage.Snackbar("Restored all $count excluded slide(s)"))
+        }
+    }
+
+    fun purgeExcludedSteps(tutorialId: Long) {
+        val excludedIds = allStepsProvider()
+            .filter { it.tutorialId == tutorialId && !it.isIncluded }
+            .map { it.id }
+        if (excludedIds.isEmpty()) return
+        scope.launch {
+            val remaining = tutorialRepository.deleteStepsByIds(tutorialId, excludedIds)
+            _lastExcludedStepIdsForUndo.value = emptyList()
+            _triageReport.value = null
+            if (selectedStepIdProvider() in excludedIds) {
+                onSelectedStepIdChanged(remaining.firstOrNull()?.id)
+            }
+            emitMessage(UiMessage.Snackbar("Deleted ${excludedIds.size} excluded slide(s)"))
+        }
+    }
+
+    fun applyAutoFocusFromTriage(
+        tutorialId: Long,
+        suggestions: Map<Long, NormalizedFocusRect>,
+    ) {
+        if (suggestions.isEmpty()) return
+        scope.launch {
+            val applied = tutorialRepository.applyAutoFocusSuggestions(tutorialId, suggestions)
+            _triageReport.value = _triageReport.value?.let { current ->
+                current.copy(
+                    items = current.items.map { item ->
+                        if (item.stepId in suggestions.keys) item.copy(hasManualFocusRect = true) else item
+                    },
+                    autoFocusCandidateCount = (current.autoFocusCandidateCount - applied).coerceAtLeast(0),
+                )
+            }
+            emitMessage(UiMessage.Snackbar("Applied auto-spotlight to $applied slide(s)"))
+        }
+    }
+
+    fun computeAutoFocusForStep(step: TutorialStepEntity) {
+        val projectSteps = allStepsProvider()
+            .filter { it.tutorialId == step.tutorialId }
+            .sortedBy { it.orderIndex }
+        val idx = projectSteps.indexOfFirst { it.id == step.id }
+        if (idx <= 0) {
+            emitMessage(UiMessage.Snackbar("Auto-Focus compares this slide against the previous step"))
+            return
+        }
+        val prevFile = tutorialRepository.storageEngine.resolveFile(projectSteps[idx - 1].imageRelativePath)
+        val currFile = tutorialRepository.storageEngine.resolveFile(step.imageRelativePath)
+        scope.launch {
+            val rect = TutorialSlideTriage.computeAutoFocusRect(
+                previousFile = prevFile,
+                currentFile = currFile,
+                ignoreSystemBars = TutorialCaptureController.state.value.smartConfig.ignoreSystemBars,
+            )
+            if (rect != null) {
+                tutorialRepository.updateStepFocus(step, rect.x, rect.y, rect.width, rect.height)
+                emitMessage(UiMessage.Snackbar("Spotlight placed on changed screen region"))
+            } else {
+                emitMessage(UiMessage.Snackbar("No isolated UI change detected (entire screen changed or identical)"))
+            }
+        }
+    }
+
+    fun scanOcrForStep(
+        step: TutorialStepEntity,
+        onFinished: ((OcrExtractionResult) -> Unit)? = null,
+    ) {
+        scope.launch {
+            _isIndexingOcr.value = true
+            _ocrProgressText.value = "Scanning Step ${step.orderIndex + 1}…"
+            val file = tutorialRepository.storageEngine.resolveFile(step.imageRelativePath)
+            val result = OcrAndRedactionEngine.recognizeFromFile(file)
+            val status = when {
+                !result.succeeded -> "FAILED"
+                result.fullText.isBlank() -> "EMPTY"
+                else -> "DONE"
+            }
+            if (result.succeeded) {
+                tutorialRepository.updateStepOcr(step.id, result.fullText, status)
+            }
+            _isIndexingOcr.value = false
+            _ocrProgressText.value = ""
+            onFinished?.invoke(result)
+            if (!result.succeeded) {
+                emitMessage(UiMessage.Snackbar(result.errorMessage ?: "Offline OCR unavailable"))
+            } else if (result.fullText.isBlank()) {
+                emitMessage(UiMessage.Snackbar("No readable text detected on this slide"))
+            } else {
+                val piiNote = if (result.sensitiveMatches.isNotEmpty()) {
+                    " • ${result.sensitiveMatches.size} sensitive item(s) found"
+                } else {
+                    ""
+                }
+                emitMessage(UiMessage.Snackbar("Indexed OCR text for Step ${step.orderIndex + 1}$piiNote"))
+            }
+        }
+    }
+
+    fun indexOcrForProject(tutorialId: Long) {
+        if (_isIndexingOcr.value) return
+        val unindexed = allStepsProvider()
+            .filter { it.tutorialId == tutorialId && it.ocrStatus != "DONE" && it.ocrStatus != "EMPTY" }
+            .sortedBy { it.orderIndex }
+        if (unindexed.isEmpty()) {
+            emitMessage(UiMessage.Snackbar("All slides are already OCR-indexed"))
+            return
+        }
+        scope.launch {
+            _isIndexingOcr.value = true
+            var done = 0
+            var withText = 0
+            var sensitiveFound = 0
+            for (step in unindexed) {
+                _ocrProgressText.value = "Indexing ${done + 1}/${unindexed.size}…"
+                val file = tutorialRepository.storageEngine.resolveFile(step.imageRelativePath)
+                val res = OcrAndRedactionEngine.recognizeFromFile(file)
+                if (res.succeeded) {
+                    val status = if (res.fullText.isBlank()) "EMPTY" else "DONE"
+                    tutorialRepository.updateStepOcr(step.id, res.fullText, status)
+                    if (res.fullText.isNotBlank()) withText++
+                    sensitiveFound += res.sensitiveMatches.size
+                } else {
+                    tutorialRepository.updateStepOcr(step.id, "", "FAILED")
+                }
+                done++
+            }
+            _isIndexingOcr.value = false
+            _ocrProgressText.value = ""
+            val piiSuffix = if (sensitiveFound > 0) " • $sensitiveFound sensitive match(es)" else ""
+            emitMessage(UiMessage.Snackbar("OCR indexed $done slide(s) ($withText with text)$piiSuffix"))
+        }
+    }
+
+    fun redactSensitiveTextOnStep(
+        step: TutorialStepEntity,
+        style: RedactionStyle = RedactionStyle.PIXELATE,
+    ) {
+        if (_isRedactingStep.value) return
+        scope.launch {
+            _isRedactingStep.value = true
+            val file = tutorialRepository.storageEngine.resolveFile(step.imageRelativePath)
+            val fullBmp = withContext(Dispatchers.IO) {
+                TutorialSlideTriage.decodeSampledBitmap(file, 2048)
+            }
+            if (fullBmp == null) {
+                _isRedactingStep.value = false
+                emitMessage(UiMessage.Snackbar("Unable to open step image for redaction"))
+                return@launch
+            }
+            try {
+                val res = OcrAndRedactionEngine.detectAndRedact(fullBmp, style)
+                if (res.redactedRegions.isEmpty()) {
+                    emitMessage(UiMessage.Snackbar("No emails, keys, cards, or phone numbers detected"))
+                } else {
+                    val updated = tutorialRepository.replaceStepWithRedactedBitmap(
+                        step = step,
+                        redactedBitmap = res.bitmap,
+                        redactedCount = res.redactedRegions.size,
+                    )
+                    if (res.bitmap !== fullBmp && !res.bitmap.isRecycled) {
+                        res.bitmap.recycle()
+                    }
+                    if (updated != null) {
+                        emitMessage(
+                            UiMessage.Snackbar(
+                                "Redacted ${res.redactedRegions.size} sensitive region(s) (${style.label})",
+                            ),
+                        )
+                    } else {
+                        emitMessage(UiMessage.Snackbar("Failed to save redacted slide image"))
+                    }
+                }
+            } finally {
+                if (!fullBmp.isRecycled) fullBmp.recycle()
+                _isRedactingStep.value = false
+            }
+        }
+    }
+}
