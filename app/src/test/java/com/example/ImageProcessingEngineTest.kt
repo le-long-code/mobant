@@ -4,8 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.test.core.app.ApplicationProvider
-import com.example.ui.editor.ImageEditorSource
-import com.example.ui.editor.ImageProcessingEngine
+import com.example.data.image.ImageEditorSource
+import com.example.data.image.ImageProcessingEngine
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull

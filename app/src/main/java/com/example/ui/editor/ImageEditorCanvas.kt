@@ -50,6 +50,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.data.image.ImageHistogram
+import com.example.data.image.MarkupTool
+import com.example.data.image.NormalizedCropRect
+import com.example.data.image.NormalizedPoint
+import com.example.data.image.TextOverlayItem
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max

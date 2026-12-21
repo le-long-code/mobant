@@ -69,7 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.miniapp.ArtifactKind
-import com.example.ui.editor.isEditableImageFile
+import com.example.data.image.isEditableImageFile
 import com.example.ui.viewmodel.MobantUiState
 import com.example.ui.viewmodel.MobantViewModel
 import java.util.Locale

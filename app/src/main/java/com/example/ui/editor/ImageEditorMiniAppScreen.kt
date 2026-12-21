@@ -81,6 +81,15 @@ import com.example.core.designsystem.components.ZeroStateLauncherCard
 import com.example.core.miniapp.MiniAppId
 import com.example.core.profile.EffectiveProfileFeatures
 import com.example.core.profile.ProfileFeatureGroup
+import com.example.data.image.CropAspectRatio
+import com.example.data.image.ExportResizePreset
+import com.example.data.image.ImageAdjustments
+import com.example.data.image.ImageEditRecipe
+import com.example.data.image.ImageEditorSource
+import com.example.data.image.ImageExportFormat
+import com.example.data.image.ImageFilterPreset
+import com.example.data.image.MarkupTool
+import com.example.data.image.isEditableImageFile
 import com.example.data.local.WorkspaceArtifactEntity
 import com.example.ui.profile.ProfileUpgradeHintPill
 import com.example.ui.viewmodel.MobantUiState

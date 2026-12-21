@@ -1,4 +1,4 @@
-package com.example.ui.editor
+package com.example.data.image
 
 import org.json.JSONArray
 import org.json.JSONObject

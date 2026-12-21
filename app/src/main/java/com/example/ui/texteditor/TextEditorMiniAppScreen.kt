@@ -84,6 +84,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.designsystem.MobantBreakpoints
+import com.example.data.text.ActiveTextDocument
+import com.example.data.text.TextDocumentFormat
+import com.example.data.text.TextDocumentSourceType
+import com.example.data.text.TextLibraryItem
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.PlusJakartaSansFontFamily
 import com.example.ui.theme.SpaceGroteskFontFamily

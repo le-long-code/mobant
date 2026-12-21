@@ -1,33 +1,11 @@
 package com.example.ui.texteditor
 
 import androidx.compose.ui.text.input.TextFieldValue
-
-enum class TextDocumentSourceType(val label: String) {
-    WORKSPACE("Workspace"),
-    SAF("Device"),
-}
-
-enum class TextDocumentFormat(val label: String, val defaultExtension: String, val mimeType: String) {
-    MARKDOWN("Markdown", "md", "text/markdown"),
-    PLAIN_TEXT("Plain Text", "txt", "text/plain"),
-    ;
-
-    companion object {
-        fun fromStored(raw: String?): TextDocumentFormat =
-            entries.firstOrNull { it.name == raw } ?: MARKDOWN
-    }
-}
-
-enum class LineEnding(val label: String, val separator: String) {
-    LF("LF", "\n"),
-    CRLF("CRLF", "\r\n"),
-    ;
-
-    companion object {
-        fun fromStored(raw: String?): LineEnding =
-            entries.firstOrNull { it.name == raw } ?: LF
-    }
-}
+import com.example.data.text.ActiveTextDocument
+import com.example.data.text.FindMatch
+import com.example.data.text.MarkdownBlock
+import com.example.data.text.TextLibraryItem
+import com.example.data.text.TextStats
 
 enum class EditorViewMode(val label: String) {
     EDIT("Edit"),
@@ -57,19 +35,6 @@ enum class MarkdownFormatAction(val label: String, val shortToken: String) {
     HORIZONTAL_RULE("Divider", "—"),
 }
 
-data class TextStats(
-    val words: Int = 0,
-    val chars: Int = 0,
-    val charsNoSpaces: Int = 0,
-    val lines: Int = 1,
-    val readingTimeMinutes: Int = 1,
-)
-
-data class FindMatch(
-    val start: Int,
-    val end: Int,
-)
-
 data class FindReplaceState(
     val isOpen: Boolean = false,
     val query: String = "",
@@ -77,45 +42,6 @@ data class FindReplaceState(
     val caseSensitive: Boolean = false,
     val matches: List<FindMatch> = emptyList(),
     val activeIndex: Int = -1,
-)
-
-data class TextLibraryItem(
-    val sourceKey: String,
-    val sourceType: TextDocumentSourceType,
-    val uriOrPath: String,
-    val displayName: String,
-    val folderLabel: String,
-    val format: TextDocumentFormat,
-    val sizeBytes: Long,
-    val isPinned: Boolean,
-    val isReadOnly: Boolean,
-    val hasDraft: Boolean,
-    val lastOpenedAtEpochMs: Long,
-    val updatedAtEpochMs: Long,
-    val workspaceArtifactId: Long? = null,
-)
-
-data class ActiveTextDocument(
-    val sourceKey: String,
-    val sourceType: TextDocumentSourceType,
-    val uriOrPath: String,
-    val displayName: String,
-    val folderLabel: String,
-    val format: TextDocumentFormat,
-    val sizeBytes: Long,
-    val lineEnding: LineEnding,
-    val hasBom: Boolean,
-    val contentHash: String,
-    val isPinned: Boolean,
-    val isReadOnly: Boolean,
-    val wasTruncated: Boolean,
-    val workspaceArtifactId: Long? = null,
-)
-
-data class TextDecodeResult(
-    val text: String,
-    val lineEnding: LineEnding,
-    val hasBom: Boolean,
 )
 
 sealed interface PendingDiscardAction {

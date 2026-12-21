@@ -76,7 +76,7 @@ import com.example.R
 import com.example.core.camera.VideoQualityOption
 import com.example.core.designsystem.components.MobantEmptyState
 import com.example.core.miniapp.ArtifactKind
-import com.example.ui.editor.isEditableImageFile
+import com.example.data.image.isEditableImageFile
 import com.example.ui.theme.StatusError
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.viewmodel.MobantUiState

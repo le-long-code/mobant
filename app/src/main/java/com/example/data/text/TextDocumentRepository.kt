@@ -1,4 +1,4 @@
-package com.example.ui.texteditor
+package com.example.data.text
 
 import android.content.Context
 import android.net.Uri
@@ -53,9 +53,9 @@ class TextDocumentRepository(
 
         // Include eligible Workspace text & Markdown artifacts
         artifacts
-            .filter { TextDocumentTools.isMarkdownOrTextFile(it.mimeType, it.name) }
+            .filter { TextDocumentCodec.isMarkdownOrTextFile(it.mimeType, it.name) }
             .forEach { artifact ->
-                val key = TextDocumentTools.workspaceSourceKey(artifact.relativePath)
+                val key = TextDocumentCodec.workspaceSourceKey(artifact.relativePath)
                 val record = recordsByKey[key]
                 result[key] = TextLibraryItem(
                     sourceKey = key,
@@ -64,7 +64,7 @@ class TextDocumentRepository(
                     displayName = artifact.name,
                     folderLabel = "/${artifact.folderName}",
                     format = TextDocumentFormat.fromStored(
-                        record?.format ?: TextDocumentTools.detectFormat(artifact.name, artifact.mimeType).name,
+                        record?.format ?: TextDocumentCodec.detectFormat(artifact.name, artifact.mimeType).name,
                     ),
                     sizeBytes = artifact.sizeBytes,
                     isPinned = record?.isPinned ?: false,
@@ -114,16 +114,16 @@ class TextDocumentRepository(
 
             val artifact = artifactId?.let { artifactDao.getById(it) }
                 ?: artifactDao.getByRelativePath(relativePath)
-            val key = TextDocumentTools.workspaceSourceKey(relativePath)
+            val key = TextDocumentCodec.workspaceSourceKey(relativePath)
             val existing = textDao.getBySourceKey(key)
 
             val readResult = runCatching {
-                storage.readTextBytes(relativePath, TextDocumentTools.MAX_EDITABLE_BYTES)
+                storage.readTextBytes(relativePath, TextDocumentCodec.MAX_EDITABLE_BYTES)
             }.getOrNull() ?: return@withContext LoadDocumentOutcome.Failure("Unable to read file contents.")
 
-            val decoded = TextDocumentTools.decodeUtf8WithBomAndEol(readResult.bytes)
-            val hash = TextDocumentTools.computeSha256Hex(readResult.bytes)
-            val format = TextDocumentTools.detectFormat(file.name, artifact?.mimeType.orEmpty())
+            val decoded = TextDocumentCodec.decodeUtf8WithBomAndEol(readResult.bytes)
+            val hash = TextDocumentCodec.computeSha256Hex(readResult.bytes)
+            val format = TextDocumentCodec.detectFormat(file.name, artifact?.mimeType.orEmpty())
             val now = System.currentTimeMillis()
             val folderLabel = artifact?.folderName?.let { "/$it" }
                 ?: relativePath.substringBeforeLast('/', "notes").let { "/$it" }
@@ -185,15 +185,15 @@ class TextDocumentRepository(
             val mimeType = stat?.mimeType ?: context.contentResolver.getType(uri).orEmpty()
             val canWrite = stat?.canWrite ?: false
 
-            val readResult = saf.readTextBytes(uriString, TextDocumentTools.MAX_EDITABLE_BYTES)
+            val readResult = saf.readTextBytes(uriString, TextDocumentCodec.MAX_EDITABLE_BYTES)
                 ?: return@withContext LoadDocumentOutcome.Failure(
                     "Unable to open device file. Permission may have been revoked or the file was moved.",
                 )
 
-            val decoded = TextDocumentTools.decodeUtf8WithBomAndEol(readResult.bytes)
-            val hash = TextDocumentTools.computeSha256Hex(readResult.bytes)
-            val format = TextDocumentTools.detectFormat(displayName, mimeType)
-            val key = TextDocumentTools.safSourceKey(uriString)
+            val decoded = TextDocumentCodec.decodeUtf8WithBomAndEol(readResult.bytes)
+            val hash = TextDocumentCodec.computeSha256Hex(readResult.bytes)
+            val format = TextDocumentCodec.detectFormat(displayName, mimeType)
+            val key = TextDocumentCodec.safSourceKey(uriString)
             val existing = textDao.getBySourceKey(key)
             val now = System.currentTimeMillis()
             val isReadOnly = !canWrite || readResult.wasTruncated
@@ -252,18 +252,18 @@ class TextDocumentRepository(
             return@withContext SaveDocumentOutcome.Failure("This file is read-only. Use Save Copy instead.")
         }
 
-        val encodedBytes = TextDocumentTools.encodeWithBomAndEol(text, document.lineEnding, document.hasBom)
-        val newHash = TextDocumentTools.computeSha256Hex(encodedBytes)
+        val encodedBytes = TextDocumentCodec.encodeWithBomAndEol(text, document.lineEnding, document.hasBom)
+        val newHash = TextDocumentCodec.computeSha256Hex(encodedBytes)
         val now = System.currentTimeMillis()
 
         when (document.sourceType) {
             TextDocumentSourceType.WORKSPACE -> {
                 if (!forceOverwrite && document.contentHash.isNotEmpty()) {
                     val currentOnDisk = runCatching {
-                        storage.readTextBytes(document.uriOrPath, TextDocumentTools.MAX_EDITABLE_BYTES)
+                        storage.readTextBytes(document.uriOrPath, TextDocumentCodec.MAX_EDITABLE_BYTES)
                     }.getOrNull()
                     if (currentOnDisk != null && !currentOnDisk.wasTruncated) {
-                        val diskHash = TextDocumentTools.computeSha256Hex(currentOnDisk.bytes)
+                        val diskHash = TextDocumentCodec.computeSha256Hex(currentOnDisk.bytes)
                         if (diskHash != document.contentHash) {
                             return@withContext SaveDocumentOutcome.ExternalConflict(
                                 "This file was modified outside Text Editor. Reload or overwrite to continue.",
@@ -320,9 +320,9 @@ class TextDocumentRepository(
 
             TextDocumentSourceType.SAF -> {
                 if (!forceOverwrite && document.contentHash.isNotEmpty()) {
-                    val currentOnDisk = saf.readTextBytes(document.uriOrPath, TextDocumentTools.MAX_EDITABLE_BYTES)
+                    val currentOnDisk = saf.readTextBytes(document.uriOrPath, TextDocumentCodec.MAX_EDITABLE_BYTES)
                     if (currentOnDisk != null && !currentOnDisk.wasTruncated) {
-                        val diskHash = TextDocumentTools.computeSha256Hex(currentOnDisk.bytes)
+                        val diskHash = TextDocumentCodec.computeSha256Hex(currentOnDisk.bytes)
                         if (diskHash != document.contentHash) {
                             return@withContext SaveDocumentOutcome.ExternalConflict(
                                 "This device file was changed by another app. Reload or overwrite to continue.",
@@ -376,8 +376,8 @@ class TextDocumentRepository(
         format: TextDocumentFormat,
         initialText: String,
     ): LoadDocumentOutcome = withContext(Dispatchers.IO) {
-        val safeName = TextDocumentTools.normalizeFileName(rawFileName, format)
-        val mime = if (TextDocumentTools.isMarkdownFile(safeName)) "text/markdown" else "text/plain"
+        val safeName = TextDocumentCodec.normalizeFileName(rawFileName, format)
+        val mime = if (TextDocumentCodec.isMarkdownFile(safeName)) "text/markdown" else "text/plain"
         val file = storage.writeTextFile(folderName, safeName, initialText)
         val relPath = storage.relativePathFor(file)
         val summary = initialText.lineSequence().firstOrNull { it.isNotBlank() }?.take(100) ?: "Text document"
@@ -406,12 +406,12 @@ class TextDocumentRepository(
         lineEnding: LineEnding,
         hasBom: Boolean,
     ): LoadDocumentOutcome = withContext(Dispatchers.IO) {
-        val safeName = TextDocumentTools.normalizeFileName(rawFileName, format)
-        val bytes = TextDocumentTools.encodeWithBomAndEol(text, lineEnding, hasBom)
+        val safeName = TextDocumentCodec.normalizeFileName(rawFileName, format)
+        val bytes = TextDocumentCodec.encodeWithBomAndEol(text, lineEnding, hasBom)
         val file = storage.createTargetFile(folderName, safeName)
         val relPath = storage.relativePathFor(file)
         storage.writeTextBytesAtomic(relPath, bytes)
-        val mime = if (TextDocumentTools.isMarkdownFile(file.name)) "text/markdown" else "text/plain"
+        val mime = if (TextDocumentCodec.isMarkdownFile(file.name)) "text/markdown" else "text/plain"
         val summary = text.lineSequence().firstOrNull { it.isNotBlank() }?.take(100) ?: "Text document"
         val artifactId = artifactDao.insert(
             WorkspaceArtifactEntity(
@@ -436,7 +436,7 @@ class TextDocumentRepository(
         hasBom: Boolean,
     ): Boolean = withContext(Dispatchers.IO) {
         saf.persistDocumentPermission(destinationUri)
-        val bytes = TextDocumentTools.encodeWithBomAndEol(text, lineEnding, hasBom)
+        val bytes = TextDocumentCodec.encodeWithBomAndEol(text, lineEnding, hasBom)
         saf.writeTextBytes(destinationUri.toString(), bytes)
     }
 
@@ -454,7 +454,7 @@ class TextDocumentRepository(
             if (document.sourceType != TextDocumentSourceType.WORKSPACE) {
                 return@withContext LoadDocumentOutcome.Failure("Rename is supported for Workspace files.")
             }
-            val safeName = TextDocumentTools.normalizeFileName(newNameRaw, document.format)
+            val safeName = TextDocumentCodec.normalizeFileName(newNameRaw, document.format)
             val artifact = document.workspaceArtifactId?.let { artifactDao.getById(it) }
                 ?: artifactDao.getByRelativePath(document.uriOrPath)
                 ?: return@withContext LoadDocumentOutcome.Failure("Workspace record not found.")
@@ -464,9 +464,9 @@ class TextDocumentRepository(
 
             val oldRecord = textDao.getBySourceKey(document.sourceKey)
             textDao.deleteBySourceKey(document.sourceKey)
-            val newKey = TextDocumentTools.workspaceSourceKey(renamed.relativePath)
+            val newKey = TextDocumentCodec.workspaceSourceKey(renamed.relativePath)
             val now = System.currentTimeMillis()
-            val newFormat = TextDocumentTools.detectFormat(renamed.name, renamed.mimeType)
+            val newFormat = TextDocumentCodec.detectFormat(renamed.name, renamed.mimeType)
             if (oldRecord != null) {
                 textDao.upsert(
                     oldRecord.copy(

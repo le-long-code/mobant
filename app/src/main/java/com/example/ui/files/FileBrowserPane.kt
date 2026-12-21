@@ -75,7 +75,7 @@ import com.example.core.miniapp.ArtifactKind
 import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.storage.SafEntry
 import com.example.data.storage.ZipArchiveExtractor
-import com.example.ui.editor.isEditableImageFile
+import com.example.data.image.isEditableImageFile
 import com.example.ui.viewmodel.ArtifactFilter
 import com.example.ui.viewmodel.FileSourceMode
 import com.example.ui.viewmodel.MobantUiState

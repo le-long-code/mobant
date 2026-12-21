@@ -2,12 +2,12 @@ package com.example
 
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
-import com.example.ui.texteditor.LineEnding
-import com.example.ui.texteditor.MarkdownBlock
+import com.example.data.text.LineEnding
+import com.example.data.text.MarkdownBlock
+import com.example.data.text.MarkdownInline
+import com.example.data.text.MarkdownParser
+import com.example.data.text.TextDocumentFormat
 import com.example.ui.texteditor.MarkdownFormatAction
-import com.example.ui.texteditor.MarkdownInline
-import com.example.ui.texteditor.MarkdownParser
-import com.example.ui.texteditor.TextDocumentFormat
 import com.example.ui.texteditor.TextDocumentTools
 import com.example.ui.texteditor.UndoRedoHistory
 import org.junit.Assert.assertEquals

@@ -6,6 +6,16 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.repository.MobantRepository
+import com.example.data.text.FindMatch
+import com.example.data.text.LineEnding
+import com.example.data.text.LoadDocumentOutcome
+import com.example.data.text.MarkdownParser
+import com.example.data.text.SaveDocumentOutcome
+import com.example.data.text.TextDocumentFormat
+import com.example.data.text.TextDocumentRepository
+import com.example.data.text.TextDocumentSourceType
+import com.example.data.text.TextLibraryItem
+import com.example.data.text.TextStats
 import com.example.ui.viewmodel.UiMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

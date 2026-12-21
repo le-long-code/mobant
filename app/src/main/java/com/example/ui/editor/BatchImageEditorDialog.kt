@@ -59,6 +59,12 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.capture.RedactionStyle
+import com.example.data.image.BatchEditConfig
+import com.example.data.image.BatchEditProgress
+import com.example.data.image.ExportResizePreset
+import com.example.data.image.ImageExportFormat
+import com.example.data.image.ImageFilterPreset
+import com.example.data.image.WatermarkPosition
 import com.example.data.local.WorkspaceArtifactEntity
 import java.io.File
 import kotlin.math.roundToInt

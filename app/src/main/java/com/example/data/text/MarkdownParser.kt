@@ -1,4 +1,4 @@
-package com.example.ui.texteditor
+package com.example.data.text
 
 sealed interface MarkdownInline {
     data class Plain(val text: String) : MarkdownInline

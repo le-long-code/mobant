@@ -86,8 +86,8 @@ import com.example.data.local.PinnedFolderEntity
 import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.storage.SafEntry
 import com.example.data.storage.ZipArchiveExtractor
-import com.example.ui.editor.isEditableImageFile
-import com.example.ui.texteditor.TextDocumentTools
+import com.example.data.image.isEditableImageFile
+import com.example.data.text.TextDocumentCodec
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.viewmodel.MobantViewModel
 import java.io.File
@@ -155,7 +155,7 @@ fun WorkspaceArtifactInspector(
     val isZip = ZipArchiveExtractor.isZipArchive(artifact.mimeType, artifact.name)
     val isPdf = artifact.mimeType.equals("application/pdf", ignoreCase = true) ||
         artifact.name.lowercase().endsWith(".pdf")
-    val isEditableText = TextDocumentTools.isMarkdownOrTextFile(artifact.mimeType, artifact.name)
+    val isEditableText = TextDocumentCodec.isMarkdownOrTextFile(artifact.mimeType, artifact.name)
 
     Card(
         modifier = modifier.fillMaxSize(),
@@ -623,7 +623,7 @@ fun SafEntryInspector(
     val isZip = ZipArchiveExtractor.isZipArchive(entry.mimeType, entry.name)
     val isPdf = entry.mimeType.equals("application/pdf", ignoreCase = true) ||
         entry.name.lowercase().endsWith(".pdf")
-    val isEditableText = TextDocumentTools.isMarkdownOrTextFile(entry.mimeType, entry.name)
+    val isEditableText = TextDocumentCodec.isMarkdownOrTextFile(entry.mimeType, entry.name)
 
     val chooseExtractDirLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),

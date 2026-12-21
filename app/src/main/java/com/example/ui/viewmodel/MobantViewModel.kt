@@ -23,6 +23,9 @@ import com.example.data.export.PdfImportConflictResolution
 import com.example.data.export.PdfImportInspection
 import com.example.data.export.PdfRepoEntry
 import com.example.data.export.TutorialPdfExportOptions
+import com.example.data.image.BatchEditConfig
+import com.example.data.image.BatchEditProgress
+import com.example.data.image.ImageEditorSource
 import com.example.data.local.HandoffEventEntity
 import com.example.data.local.PinnedFolderEntity
 import com.example.data.local.TutorialProjectEntity
@@ -32,11 +35,8 @@ import com.example.data.repository.MobantRepository
 import com.example.data.repository.TutorialRepository
 import com.example.data.storage.SafEntry
 import com.example.data.storage.WorkspaceStorageEngine
-import com.example.ui.editor.BatchEditConfig
-import com.example.ui.editor.BatchEditProgress
 import com.example.ui.editor.BatchImageOperationsController
 import com.example.ui.editor.ImageEditorController
-import com.example.ui.editor.ImageEditorSource
 import com.example.ui.files.ArchiveOperationsController
 import com.example.ui.files.SafFilesController
 import com.example.ui.pdfeditor.PdfEditorController

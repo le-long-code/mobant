@@ -2,6 +2,10 @@ package com.example.ui.editor
 
 import android.app.Application
 import com.example.core.miniapp.MiniAppController
+import com.example.data.image.BatchEditConfig
+import com.example.data.image.BatchEditProgress
+import com.example.data.image.ImageBatchProcessor
+import com.example.data.image.ImageEditRecipe
 import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.repository.MobantRepository
 import com.example.ui.viewmodel.UiMessage

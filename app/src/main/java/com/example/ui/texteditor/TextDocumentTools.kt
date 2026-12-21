@@ -2,128 +2,51 @@ package com.example.ui.texteditor
 
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
-import java.security.MessageDigest
-import kotlin.math.ceil
+import com.example.data.text.FindMatch
+import com.example.data.text.LineEnding
+import com.example.data.text.TextDecodeResult
+import com.example.data.text.TextDocumentCodec
+import com.example.data.text.TextDocumentFormat
+import com.example.data.text.TextStats
 
 object TextDocumentTools {
-    const val MAX_EDITABLE_BYTES: Int = 2 * 1024 * 1024
-    private const val AVERAGE_WORDS_PER_MINUTE = 220.0
-    private val UTF8_BOM = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
-    private val WORD_SPLIT_REGEX = Regex("\\S+")
+    const val MAX_EDITABLE_BYTES: Int = TextDocumentCodec.MAX_EDITABLE_BYTES
 
-    fun isMarkdownOrTextFile(mimeType: String, name: String): Boolean {
-        val lower = name.lowercase()
-        val mime = mimeType.lowercase()
-        return lower.endsWith(".md") ||
-            lower.endsWith(".markdown") ||
-            lower.endsWith(".txt") ||
-            lower.endsWith(".text") ||
-            lower.endsWith(".log") ||
-            mime == "text/markdown" ||
-            mime == "text/x-markdown" ||
-            mime == "text/plain"
-    }
+    fun isMarkdownOrTextFile(mimeType: String, name: String): Boolean =
+        TextDocumentCodec.isMarkdownOrTextFile(mimeType, name)
 
-    fun isMarkdownFile(name: String, mimeType: String = ""): Boolean {
-        val lower = name.lowercase()
-        val mime = mimeType.lowercase()
-        return lower.endsWith(".md") ||
-            lower.endsWith(".markdown") ||
-            mime == "text/markdown" ||
-            mime == "text/x-markdown"
-    }
+    fun isMarkdownFile(name: String, mimeType: String = ""): Boolean =
+        TextDocumentCodec.isMarkdownFile(name, mimeType)
 
     fun detectFormat(name: String, mimeType: String = ""): TextDocumentFormat =
-        if (isMarkdownFile(name, mimeType)) TextDocumentFormat.MARKDOWN else TextDocumentFormat.PLAIN_TEXT
+        TextDocumentCodec.detectFormat(name, mimeType)
 
-    fun normalizeFileName(rawName: String, format: TextDocumentFormat): String {
-        val trimmed = rawName.trim().replace(Regex("[/\\\\:*?\"<>|]"), "_")
-        if (trimmed.isEmpty()) return "untitled.${format.defaultExtension}"
-        val hasSupportedExt = isMarkdownOrTextFile("", trimmed)
-        return if (hasSupportedExt) trimmed else "$trimmed.${format.defaultExtension}"
-    }
+    fun normalizeFileName(rawName: String, format: TextDocumentFormat): String =
+        TextDocumentCodec.normalizeFileName(rawName, format)
 
-    fun workspaceSourceKey(relativePath: String): String = "workspace:$relativePath"
-    fun safSourceKey(uriString: String): String = "saf:$uriString"
+    fun workspaceSourceKey(relativePath: String): String =
+        TextDocumentCodec.workspaceSourceKey(relativePath)
 
-    fun computeSha256Hex(bytes: ByteArray): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
-        val hex = StringBuilder(digest.size * 2)
-        for (b in digest) {
-            val v = b.toInt() and 0xFF
-            hex.append(HEX_CHARS[v ushr 4])
-            hex.append(HEX_CHARS[v and 0x0F])
-        }
-        return hex.toString()
-    }
+    fun safSourceKey(uriString: String): String =
+        TextDocumentCodec.safSourceKey(uriString)
 
-    fun computeSha256Hex(text: String): String = computeSha256Hex(text.toByteArray(Charsets.UTF_8))
+    fun computeSha256Hex(bytes: ByteArray): String =
+        TextDocumentCodec.computeSha256Hex(bytes)
 
-    fun decodeUtf8WithBomAndEol(rawBytes: ByteArray): TextDecodeResult {
-        val hasBom = rawBytes.size >= 3 &&
-            rawBytes[0] == UTF8_BOM[0] &&
-            rawBytes[1] == UTF8_BOM[1] &&
-            rawBytes[2] == UTF8_BOM[2]
-        val contentBytes = if (hasBom) rawBytes.copyOfRange(3, rawBytes.size) else rawBytes
-        val rawText = contentBytes.toString(Charsets.UTF_8)
-        val crlfCount = countSubstring(rawText, "\r\n")
-        val lfOnlyCount = countSubstring(rawText.replace("\r\n", ""), "\n")
-        val lineEnding = if (crlfCount > 0 && crlfCount >= lfOnlyCount) LineEnding.CRLF else LineEnding.LF
-        val normalized = rawText.replace("\r\n", "\n").replace("\r", "\n")
-        return TextDecodeResult(
-            text = normalized,
-            lineEnding = lineEnding,
-            hasBom = hasBom,
-        )
-    }
+    fun computeSha256Hex(text: String): String =
+        TextDocumentCodec.computeSha256Hex(text)
 
-    fun encodeWithBomAndEol(text: String, lineEnding: LineEnding, hasBom: Boolean): ByteArray {
-        val normalized = text.replace("\r\n", "\n").replace("\r", "\n")
-        val withEol = if (lineEnding == LineEnding.CRLF) {
-            normalized.replace("\n", "\r\n")
-        } else {
-            normalized
-        }
-        val textBytes = withEol.toByteArray(Charsets.UTF_8)
-        if (!hasBom) return textBytes
-        return UTF8_BOM + textBytes
-    }
+    fun decodeUtf8WithBomAndEol(rawBytes: ByteArray): TextDecodeResult =
+        TextDocumentCodec.decodeUtf8WithBomAndEol(rawBytes)
 
-    fun computeStats(text: String): TextStats {
-        if (text.isEmpty()) {
-            return TextStats(words = 0, chars = 0, charsNoSpaces = 0, lines = 1, readingTimeMinutes = 0)
-        }
-        val words = WORD_SPLIT_REGEX.findAll(text).count()
-        val chars = text.length
-        var charsNoSpaces = 0
-        var lines = 1
-        for (ch in text) {
-            if (!ch.isWhitespace()) charsNoSpaces++
-            if (ch == '\n') lines++
-        }
-        val minutes = if (words == 0) 0 else ceil(words / AVERAGE_WORDS_PER_MINUTE).toInt().coerceAtLeast(1)
-        return TextStats(
-            words = words,
-            chars = chars,
-            charsNoSpaces = charsNoSpaces,
-            lines = lines,
-            readingTimeMinutes = minutes,
-        )
-    }
+    fun encodeWithBomAndEol(text: String, lineEnding: LineEnding, hasBom: Boolean): ByteArray =
+        TextDocumentCodec.encodeWithBomAndEol(text, lineEnding, hasBom)
 
-    fun findMatches(text: String, query: String, caseSensitive: Boolean): List<FindMatch> {
-        if (query.isEmpty() || text.isEmpty()) return emptyList()
-        val matches = mutableListOf<FindMatch>()
-        var searchStart = 0
-        val step = query.length.coerceAtLeast(1)
-        while (searchStart <= text.length - query.length) {
-            val idx = text.indexOf(query, startIndex = searchStart, ignoreCase = !caseSensitive)
-            if (idx < 0) break
-            matches.add(FindMatch(idx, idx + query.length))
-            searchStart = idx + step
-        }
-        return matches
-    }
+    fun computeStats(text: String): TextStats =
+        TextDocumentCodec.computeStats(text)
+
+    fun findMatches(text: String, query: String, caseSensitive: Boolean): List<FindMatch> =
+        TextDocumentCodec.findMatches(text, query, caseSensitive)
 
     fun replaceMatch(text: String, match: FindMatch, replacement: String): Pair<String, TextRange> {
         val safeStart = match.start.coerceIn(0, text.length)
@@ -301,19 +224,4 @@ object TextDocumentTools {
             TextFieldValue(updated, TextRange(lineStart, lineStart + transformed.length))
         }
     }
-
-    private fun countSubstring(text: String, sub: String): Int {
-        if (sub.isEmpty() || text.isEmpty()) return 0
-        var count = 0
-        var idx = 0
-        while (true) {
-            val found = text.indexOf(sub, idx)
-            if (found < 0) break
-            count++
-            idx = found + sub.length
-        }
-        return count
-    }
-
-    private const val HEX_CHARS = "0123456789abcdef"
 }

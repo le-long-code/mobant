@@ -70,6 +70,14 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.image.CropAspectRatio
+import com.example.data.image.ExportResizePreset
+import com.example.data.image.ImageAdjustments
+import com.example.data.image.ImageExportFormat
+import com.example.data.image.ImageFilterPreset
+import com.example.data.image.ImageTransformState
+import com.example.data.image.MarkupTool
+import com.example.data.image.NormalizedCropRect
 import kotlin.math.roundToInt
 
 private val MARKUP_SWATCHES = listOf(

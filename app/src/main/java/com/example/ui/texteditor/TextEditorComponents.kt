@@ -65,6 +65,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.text.ActiveTextDocument
+import com.example.data.text.TextDocumentFormat
+import com.example.data.text.TextDocumentSourceType
+import com.example.data.text.TextLibraryItem
+import com.example.data.text.TextStats
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.PlusJakartaSansFontFamily
 import com.example.ui.theme.SpaceGroteskFontFamily

@@ -1,4 +1,4 @@
-package com.example.ui.editor
+package com.example.data.image
 
 import android.content.Context
 import android.graphics.Bitmap
