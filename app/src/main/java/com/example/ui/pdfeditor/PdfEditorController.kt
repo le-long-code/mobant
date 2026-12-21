@@ -4,23 +4,15 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.OpenableColumns
-import com.example.capture.OcrAndRedactionEngine
 import com.example.capture.RedactionStyle
-import com.example.core.miniapp.ArtifactKind
-import com.example.core.miniapp.MiniAppId
 import com.example.data.export.PdfRepoCodec
 import com.example.data.local.PdfEditRecipeEntity
 import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.pdf.PatchVisualDebugFrames
 import com.example.data.pdf.PdfExportEngine
-import com.example.data.pdf.PdfFormatAuditEngine
-import com.example.data.pdf.PdfInspectionEngine
 import com.example.data.pdf.PdfRenderPool
 import com.example.data.repository.MobantRepository
-import com.example.data.storage.WorkspaceStorageEngine
 import com.example.ui.viewmodel.UiMessage
-import com.tom_roush.pdfbox.pdmodel.PDDocument
-import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +25,11 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/**
+ * State holder & controller for PDF Studio. Owns source loading/merging, page organization,
+ * markup annotations, undo/redo, and autosaved draft recipes. Inspection/Format-Lab auditing
+ * and OCR/export workflows live in [PdfInspectAuditDelegate] and [PdfOcrExportDelegate].
+ */
 class PdfEditorController(
     private val application: Application,
     private val repository: MobantRepository,
@@ -47,12 +44,32 @@ class PdfEditorController(
     val stateFlow: StateFlow<PdfEditorUiState> = _stateFlow.asStateFlow()
     override val uiState: StateFlow<PdfEditorUiState> get() = stateFlow
 
-    private val _activeDebugFrames = MutableStateFlow<PatchVisualDebugFrames?>(null)
-    val activeDebugFrames: StateFlow<PatchVisualDebugFrames?> = _activeDebugFrames.asStateFlow()
+    private val inspectAuditDelegate = PdfInspectAuditDelegate(
+        application = application,
+        repository = repository,
+        renderPool = renderPool,
+        scope = scope,
+        stateFlow = _stateFlow,
+        resolveUriDisplayName = ::resolveUriDisplayName,
+        emitMessage = emitMessage,
+    )
+
+    private val ocrExportDelegate = PdfOcrExportDelegate(
+        application = application,
+        repository = repository,
+        renderPool = renderPool,
+        exportEngine = exportEngine,
+        scope = scope,
+        stateFlow = _stateFlow,
+        mutateDraft = ::mutateDraft,
+        suggestExportName = ::suggestExportName,
+        emitMessage = emitMessage,
+        onSendBitmapToImageEditor = onSendBitmapToImageEditor,
+    )
+
+    val activeDebugFrames: StateFlow<PatchVisualDebugFrames?> get() = inspectAuditDelegate.activeDebugFrames
 
     private var saveDraftJob: Job? = null
-    private var auditJob: Job? = null
-    private var exportJob: Job? = null
 
     fun syncWorkspacePdfs(artifacts: List<WorkspaceArtifactEntity>, recipes: List<PdfEditRecipeEntity>) {
         val pdfs = artifacts.filter { isPdfFile(it.mimeType, it.name) }
@@ -66,7 +83,7 @@ class PdfEditorController(
 
     fun setWorkspaceMode(mode: PdfWorkspaceMode) {
         _stateFlow.update { it.copy(workspaceMode = mode) }
-        val draft = _stateFlow.value.draft ?: return
+        if (_stateFlow.value.draft == null) return
         if (mode == PdfWorkspaceMode.INSPECT && _stateFlow.value.inspectionReport == null && !_stateFlow.value.isInspecting) {
             runInspection()
         } else if (mode == PdfWorkspaceMode.FORMAT_LAB && _stateFlow.value.formatAudit == null && !_stateFlow.value.isAuditingFormat) {
@@ -101,8 +118,8 @@ class PdfEditorController(
 
     fun closeDocument() {
         saveDraftJob?.cancel()
-        auditJob?.cancel()
-        _activeDebugFrames.value = null
+        inspectAuditDelegate.cancelAudit()
+        inspectAuditDelegate.clearDebugFrames()
         _stateFlow.update {
             it.copy(
                 draft = null,
@@ -169,7 +186,7 @@ class PdfEditorController(
             _stateFlow.update { it.copy(errorMessage = "Could not restore saved draft '${entity.displayName}'.") }
             return
         }
-        _activeDebugFrames.value = null
+        inspectAuditDelegate.clearDebugFrames()
         _stateFlow.update {
             it.copy(
                 draft = decoded,
@@ -218,7 +235,7 @@ class PdfEditorController(
                     manifestWarningDismissed = false,
                 )
             }
-            _activeDebugFrames.value = null
+            inspectAuditDelegate.clearDebugFrames()
 
             val tempSource = PdfSourceRef(
                 sourceId = "src_${UUID.randomUUID().toString().take(8)}",
@@ -310,37 +327,13 @@ class PdfEditorController(
                 android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
             )
         }
-        scope.launch {
-            _stateFlow.update { it.copy(isLoading = true, statusText = "Merging $name…") }
-            val ref = PdfSourceRef(
-                sourceId = "src_${UUID.randomUUID().toString().take(8)}",
-                origin = PdfSourceOrigin.SAF,
-                location = uri.toString(),
-                displayName = name,
-                pageCount = 0,
-                sizeBytes = size,
-            )
-            renderPool.openPageCount(ref).onSuccess { count ->
-                val resolved = ref.copy(pageCount = count)
-                val addedPages = (0 until count).map { PdfPageEntry(sourceId = resolved.sourceId, sourcePageIndex = it) }
-                mutateDraft(current) {
-                    it.copy(
-                        sources = it.sources + resolved,
-                        pages = it.pages + addedPages,
-                    )
-                }
-                _stateFlow.update { it.copy(isLoading = false, statusText = "") }
-                emitMessage(UiMessage.Snackbar("Merged $count page(s) from $name"))
-            }.onFailure { err ->
-                _stateFlow.update {
-                    it.copy(
-                        isLoading = false,
-                        statusText = "",
-                        errorMessage = "Merge failed: ${err.message}",
-                    )
-                }
-            }
-        }
+        mergeSourceRef(
+            current = current,
+            origin = PdfSourceOrigin.SAF,
+            location = uri.toString(),
+            displayName = name,
+            sizeBytes = size,
+        )
     }
 
     fun mergeWorkspacePdf(artifact: WorkspaceArtifactEntity) {
@@ -349,22 +342,38 @@ class PdfEditorController(
             return
         }
         val file = repository.storageEngine.resolveFile(artifact.relativePath)
+        mergeSourceRef(
+            current = current,
+            origin = PdfSourceOrigin.WORKSPACE,
+            location = file.absolutePath,
+            displayName = artifact.name,
+            sizeBytes = file.length(),
+        )
+    }
+
+    private fun mergeSourceRef(
+        current: PdfDraftRecipe,
+        origin: PdfSourceOrigin,
+        location: String,
+        displayName: String,
+        sizeBytes: Long,
+    ) {
         scope.launch {
-            _stateFlow.update { it.copy(isLoading = true, statusText = "Merging ${artifact.name}…") }
+            _stateFlow.update { it.copy(isLoading = true, statusText = "Merging $displayName…") }
             val ref = PdfSourceRef(
                 sourceId = "src_${UUID.randomUUID().toString().take(8)}",
-                origin = PdfSourceOrigin.WORKSPACE,
-                location = file.absolutePath,
-                displayName = artifact.name,
+                origin = origin,
+                location = location,
+                displayName = displayName,
                 pageCount = 0,
-                sizeBytes = file.length(),
+                sizeBytes = sizeBytes,
             )
             renderPool.openPageCount(ref).onSuccess { count ->
                 val resolved = ref.copy(pageCount = count)
-                val added = (0 until count).map { PdfPageEntry(sourceId = resolved.sourceId, sourcePageIndex = it) }
-                mutateDraft(current) { it.copy(sources = it.sources + resolved, pages = it.pages + added) }
+                val addedPages = (0 until count).map { PdfPageEntry(sourceId = resolved.sourceId, sourcePageIndex = it) }
+                mutateDraft(current) { it.copy(sources = it.sources + resolved, pages = it.pages + addedPages) }
                 _stateFlow.update { it.copy(isLoading = false, statusText = "") }
-                emitMessage(UiMessage.Snackbar("Merged $count page(s) from ${artifact.name}"))
+                emitMessage(UiMessage.Snackbar("Merged $count page(s) from $displayName"))
             }.onFailure { err ->
                 _stateFlow.update {
                     it.copy(
@@ -543,389 +552,23 @@ class PdfEditorController(
         }
     }
 
-    // --- OCR PII Scanner ---
+    // OCR PII scanner & export delegations
+    fun scanSelectedPageForPii() = ocrExportDelegate.scanSelectedPageForPii()
+    fun toggleOcrCandidate(id: String) = ocrExportDelegate.toggleOcrCandidate(id)
+    fun dismissOcrCandidates() = ocrExportDelegate.dismissOcrCandidates()
+    fun applySelectedOcrRedactions(style: RedactionStyle = RedactionStyle.SOLID_BAR) =
+        ocrExportDelegate.applySelectedOcrRedactions(style)
+    fun exportCopy(externalSafDestination: Uri? = null, splitSelectedOnly: Boolean = false) =
+        ocrExportDelegate.exportCopy(externalSafDestination, splitSelectedOnly)
+    fun sendSelectedPageToImageEditor() = ocrExportDelegate.sendSelectedPageToImageEditor()
 
-    fun scanSelectedPageForPii() {
-        val st = _stateFlow.value
-        val draft = st.draft ?: return
-        val page = draft.pages.getOrNull(st.selectedPageIndex) ?: return
-        val src = draft.sources.firstOrNull { it.sourceId == page.sourceId }
-        scope.launch {
-            _stateFlow.update { it.copy(isScanningOcr = true, statusText = "Scanning page ${st.selectedPageIndex + 1} for PII…") }
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val bmp = renderPool.renderActivePage(src, page.copy(rotationQuarterTurns = 0), maxLongEdgePx = 1600)
-                        ?: error("Could not render page for OCR scan.")
-                    try {
-                        val ocr = OcrAndRedactionEngine.recognizeBitmap(bmp)
-                        OcrAndRedactionEngine.detectSensitiveRegions(ocr.lines)
-                    } finally {
-                        if (!bmp.isRecycled) bmp.recycle()
-                    }
-                }
-            }
-            result.onSuccess { matches ->
-                val candidates = matches.map { m ->
-                    OcrCandidateRedaction(
-                        pageIndex = st.selectedPageIndex,
-                        rect = PdfNormRect(m.rect.left, m.rect.top, m.rect.right, m.rect.bottom).normalized(),
-                        kind = m.kind,
-                        matchedText = m.text,
-                        selected = true,
-                    )
-                }
-                _stateFlow.update { it.copy(isScanningOcr = false, statusText = "", ocrCandidates = candidates) }
-                if (candidates.isEmpty()) {
-                    emitMessage(UiMessage.Snackbar("No emails, keys, cards, phones, or IPs detected on this page."))
-                }
-            }.onFailure { err ->
-                _stateFlow.update { it.copy(isScanningOcr = false, statusText = "", errorMessage = "OCR scan failed: ${err.message}") }
-            }
-        }
-    }
-
-    fun toggleOcrCandidate(id: String) {
-        _stateFlow.update { st ->
-            st.copy(
-                ocrCandidates = st.ocrCandidates.map { c ->
-                    if (c.id == id) c.copy(selected = !c.selected) else c
-                },
-            )
-        }
-    }
-
-    fun dismissOcrCandidates() = _stateFlow.update { it.copy(ocrCandidates = emptyList()) }
-
-    fun applySelectedOcrRedactions(style: RedactionStyle = RedactionStyle.SOLID_BAR) {
-        val st = _stateFlow.value
-        val draft = st.draft ?: return
-        val chosen = st.ocrCandidates.filter { it.selected }
-        if (chosen.isEmpty()) {
-            dismissOcrCandidates()
-            return
-        }
-        mutateDraft(draft) { d ->
-            val grouped = chosen.groupBy { it.pageIndex }
-            d.copy(
-                pages = d.pages.mapIndexed { idx, p ->
-                    val add = grouped[idx].orEmpty().map { c ->
-                        PdfRedactionBox(
-                            rect = c.rect,
-                            style = style,
-                            origin = PdfRedactionOrigin.OCR_AUTO,
-                            sensitiveKind = c.kind,
-                            previewLabel = c.matchedText.take(24),
-                        )
-                    }
-                    if (add.isNotEmpty()) p.copy(redactions = p.redactions + add) else p
-                },
-            )
-        }
-        _stateFlow.update { it.copy(ocrCandidates = emptyList()) }
-        emitMessage(UiMessage.Snackbar("Added ${chosen.size} redaction box(es). Export Copy to burn permanently."))
-    }
-
-    // --- Export Copy & Split Selection ---
-
-    fun exportCopy(
-        externalSafDestination: Uri? = null,
-        splitSelectedOnly: Boolean = false,
-    ) {
-        val st = _stateFlow.value
-        val draft = st.draft ?: return
-        if (exportJob?.isActive == true) return
-        val pagesToExport = if (splitSelectedOnly && st.multiSelectedPageUids.isNotEmpty()) {
-            exportEngine.splitSelectedPages(draft, st.multiSelectedPageUids)
-        } else {
-            draft.pages
-        }
-        if (pagesToExport.isEmpty()) {
-            emitMessage(UiMessage.Snackbar("No pages selected for export."))
-            return
-        }
-
-        val rawName = st.exportOptions.outputName.ifBlank { suggestExportName(draft.displayName) }
-        val safeFileName = repository.storageEngine.sanitizeFileName(
-            if (rawName.endsWith(".pdf", true)) rawName else "$rawName.pdf",
-        )
-
-        exportJob = scope.launch {
-            _stateFlow.update { it.copy(exportProgress = 0.05f, statusText = "Preparing export…", errorMessage = null) }
-            val result = runCatching {
-                val targetFile = if (externalSafDestination != null) {
-                    File.createTempFile("mobant_pdf_exp_", ".pdf", application.cacheDir)
-                } else {
-                    repository.storageEngine.createTargetFile(WorkspaceStorageEngine.FOLDER_TUTORIALS, safeFileName)
-                }
-
-                val exported = exportEngine.exportDraft(
-                    recipe = draft,
-                    pagesSubset = pagesToExport,
-                    outputFile = targetFile,
-                    options = st.exportOptions,
-                ) { prog, label ->
-                    _stateFlow.update { it.copy(exportProgress = prog, statusText = label) }
-                }
-
-                if (externalSafDestination != null) {
-                    withContext(Dispatchers.IO) {
-                        application.contentResolver.openOutputStream(externalSafDestination)?.use { out ->
-                            targetFile.inputStream().use { inp -> inp.copyTo(out) }
-                        } ?: error("Cannot write to chosen SAF destination.")
-                        runCatching { targetFile.delete() }
-                    }
-                    exported to null
-                } else {
-                    val artifact = repository.registerExistingWorkspaceFile(
-                        file = exported.outputFile,
-                        folderName = "tutorials",
-                        kind = ArtifactKind.DOCUMENT,
-                        mimeType = "application/pdf",
-                        sourceMiniApp = "PDF_STUDIO",
-                        metadataSummary = "${exported.pageCount} pages (${exported.vectorPageCount} vector, ${exported.rasterizedPageCount} raster, ${exported.redactionsApplied} redactions)",
-                        tags = "pdf,edited",
-                    )
-                    repository.recordHandoff(
-                        fromMiniApp = "PDF Studio",
-                        toMiniApp = "File Manager",
-                        actionLabel = if (splitSelectedOnly) "Split PDF (${exported.pageCount}p)" else "Export PDF Copy (${exported.pageCount}p)",
-                        artifactName = exported.outputFile.name,
-                    )
-                    exported to artifact
-                }
-            }
-
-            result.onSuccess { (exported, artifact) ->
-                _stateFlow.update { it.copy(exportProgress = null, statusText = "", isDirty = false) }
-                if (artifact != null) {
-                    emitMessage(
-                        UiMessage.Snackbar(
-                            text = "Saved ${artifact.name} (${exported.redactionsApplied} redactions burned)",
-                            actionLabel = "View",
-                            targetArtifactId = artifact.id,
-                            targetFolder = artifact.folderName,
-                        ),
-                    )
-                } else {
-                    emitMessage(UiMessage.Snackbar("Saved PDF copy to tablet storage (${exported.pageCount} pages)"))
-                }
-            }.onFailure { err ->
-                _stateFlow.update {
-                    it.copy(
-                        exportProgress = null,
-                        statusText = "",
-                        errorMessage = "Export failed: ${err.message}",
-                    )
-                }
-            }
-        }
-    }
-
-    fun sendSelectedPageToImageEditor() {
-        val st = _stateFlow.value
-        val draft = st.draft ?: return
-        val page = draft.pages.getOrNull(st.selectedPageIndex) ?: return
-        val src = draft.sources.firstOrNull { it.sourceId == page.sourceId }
-        scope.launch {
-            val bmp = renderPool.renderActivePage(src, page, maxLongEdgePx = 2000)
-            if (bmp != null) {
-                onSendBitmapToImageEditor(bmp, "${draft.displayName}_p${st.selectedPageIndex + 1}.png", "PDF Studio")
-            } else {
-                emitMessage(UiMessage.Snackbar("Could not render page image for Image Editor."))
-            }
-        }
-    }
-
-    // --- Deep Inspection & Format Lab ---
-
-    fun runInspection() {
-        val draft = _stateFlow.value.draft ?: return
-        val primary = draft.sources.firstOrNull() ?: return
-        scope.launch {
-            _stateFlow.update { it.copy(isInspecting = true, statusText = "Inspecting PDF internals…", errorMessage = null) }
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val (file, isTemp) = renderPool.copySourceToTempFileIfNeeded(primary)
-                    try {
-                        PdfInspectionEngine.inspectPdf(application.applicationContext, file, primary.displayName)
-                    } finally {
-                        if (isTemp) runCatching { file.delete() }
-                    }
-                }
-            }
-            result.onSuccess { report ->
-                _stateFlow.update { it.copy(isInspecting = false, statusText = "", inspectionReport = report) }
-            }.onFailure { err ->
-                _stateFlow.update { it.copy(isInspecting = false, statusText = "", errorMessage = "Inspect failed: ${err.message}") }
-            }
-        }
-    }
-
-    fun runFormatAudit(verifyChecksums: Boolean) {
-        val draft = _stateFlow.value.draft ?: return
-        val primary = draft.sources.firstOrNull() ?: return
-        auditJob?.cancel()
-        auditJob = scope.launch {
-            _stateFlow.update { it.copy(isAuditingFormat = true, statusText = "Auditing PDF format…", errorMessage = null) }
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val (file, isTemp) = renderPool.copySourceToTempFileIfNeeded(primary)
-                    try {
-                        val report = _stateFlow.value.inspectionReport
-                            ?: PdfInspectionEngine.inspectPdf(application.applicationContext, file, primary.displayName)
-                        val audit = PdfFormatAuditEngine.auditPdfFormat(
-                            context = application.applicationContext,
-                            pdfFile = file,
-                            report = report,
-                            verifyChecksums = verifyChecksums,
-                        ) { msg -> _stateFlow.update { it.copy(statusText = msg) } }
-                        report to audit
-                    } finally {
-                        if (isTemp) runCatching { file.delete() }
-                    }
-                }
-            }
-            result.onSuccess { (report, audit) ->
-                _stateFlow.update {
-                    it.copy(
-                        isAuditingFormat = false,
-                        statusText = "",
-                        inspectionReport = report,
-                        formatAudit = audit,
-                        selectedPatchStepUid = it.selectedPatchStepUid
-                            ?: audit.stepAudits.firstOrNull { s -> !s.isKeyframe }?.stepUid
-                            ?: audit.stepAudits.firstOrNull()?.stepUid,
-                    )
-                }
-                _stateFlow.value.selectedPatchStepUid?.let { uid -> loadPatchDebugFrames(uid) }
-            }.onFailure { err ->
-                _stateFlow.update { it.copy(isAuditingFormat = false, statusText = "", errorMessage = "Audit failed: ${err.message}") }
-            }
-        }
-    }
-
-    fun selectPatchStep(stepUid: String) {
-        _stateFlow.update { it.copy(selectedPatchStepUid = stepUid) }
-        loadPatchDebugFrames(stepUid)
-    }
-
-    private fun loadPatchDebugFrames(stepUid: String) {
-        val draft = _stateFlow.value.draft ?: return
-        val primary = draft.sources.firstOrNull() ?: return
-        scope.launch {
-            val frames = withContext(Dispatchers.IO) {
-                runCatching {
-                    val (file, isTemp) = renderPool.copySourceToTempFileIfNeeded(primary)
-                    try {
-                        PdfFormatAuditEngine.decodePatchDebugFrames(application.applicationContext, file, stepUid)
-                    } finally {
-                        if (isTemp) runCatching { file.delete() }
-                    }
-                }.getOrNull()
-            }
-            _activeDebugFrames.value = frames
-        }
-    }
-
-    fun diffWithWorkspacePdf(other: WorkspaceArtifactEntity) {
-        val file = repository.storageEngine.resolveFile(other.relativePath)
-        diffWithLocalFile(file, other.name)
-    }
-
-    fun diffWithSafPdf(uri: Uri) {
-        val name = resolveUriDisplayName(uri) ?: "compare.pdf"
-        scope.launch {
-            val temp = withContext(Dispatchers.IO) {
-                runCatching {
-                    val t = File.createTempFile("mobant_pdf_diff_", ".pdf", application.cacheDir)
-                    application.contentResolver.openInputStream(uri)?.use { inp ->
-                        t.outputStream().use { out -> inp.copyTo(out) }
-                    } ?: error("Cannot open compare PDF.")
-                    t
-                }.getOrNull()
-            }
-            if (temp != null) {
-                try {
-                    diffWithLocalFile(temp, name)
-                } finally {
-                    runCatching { temp.delete() }
-                }
-            }
-        }
-    }
-
-    private fun diffWithLocalFile(otherFile: File, otherName: String) {
-        val draft = _stateFlow.value.draft ?: return
-        val primary = draft.sources.firstOrNull() ?: return
-        scope.launch {
-            _stateFlow.update { it.copy(isDiffing = true, statusText = "Comparing PDFs…") }
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val (leftFile, isTemp) = renderPool.copySourceToTempFileIfNeeded(primary)
-                    try {
-                        val leftRep = _stateFlow.value.inspectionReport
-                            ?: PdfInspectionEngine.inspectPdf(application.applicationContext, leftFile, primary.displayName)
-                        val rightRep = PdfInspectionEngine.inspectPdf(application.applicationContext, otherFile, otherName)
-                        val leftMan = PDDocument.load(leftFile).use { PdfRepoCodec.readManifestFromDoc(it) }
-                        val rightMan = PDDocument.load(otherFile).use { PdfRepoCodec.readManifestFromDoc(it) }
-                        leftRep to PdfFormatAuditEngine.diffReports(leftRep, rightRep, leftMan, rightMan)
-                    } finally {
-                        if (isTemp) runCatching { leftFile.delete() }
-                    }
-                }
-            }
-            result.onSuccess { (leftRep, diff) ->
-                _stateFlow.update {
-                    it.copy(
-                        isDiffing = false,
-                        statusText = "",
-                        inspectionReport = leftRep,
-                        diffResult = diff,
-                        activeInspectSection = PdfInspectSection.DIFF,
-                    )
-                }
-            }.onFailure { err ->
-                _stateFlow.update { it.copy(isDiffing = false, statusText = "", errorMessage = "Diff failed: ${err.message}") }
-            }
-        }
-    }
-
-    fun exportInspectionReport(asJson: Boolean) {
-        val st = _stateFlow.value
-        val report = st.inspectionReport ?: run {
-            emitMessage(UiMessage.Snackbar("Run Inspect first before exporting a report."))
-            return
-        }
-        scope.launch {
-            val content = if (asJson) {
-                PdfFormatAuditEngine.formatJsonReport(report, st.formatAudit)
-            } else {
-                PdfFormatAuditEngine.formatMarkdownReport(report, st.formatAudit)
-            }
-            val ext = if (asJson) "json" else "md"
-            val base = report.fileName.removeSuffix(".pdf").replace(Regex("[^A-Za-z0-9._-]"), "_")
-            val fileName = "${base}_inspect_report.$ext"
-            val artifact = repository.createTextArtifact(
-                folderName = WorkspaceStorageEngine.FOLDER_NOTES,
-                fileName = fileName,
-                content = content,
-            )
-            repository.recordHandoff(
-                fromMiniApp = "PDF Studio",
-                toMiniApp = "File Manager",
-                actionLabel = "Export Inspect Report (${ext.uppercase()})",
-                artifactName = artifact.name,
-            )
-            emitMessage(
-                UiMessage.Snackbar(
-                    text = "Saved report ${artifact.name}",
-                    actionLabel = "View",
-                    targetArtifactId = artifact.id,
-                    targetFolder = artifact.folderName,
-                ),
-            )
-        }
-    }
+    // Deep inspection, format lab & diff delegations
+    fun runInspection() = inspectAuditDelegate.runInspection()
+    fun runFormatAudit(verifyChecksums: Boolean) = inspectAuditDelegate.runFormatAudit(verifyChecksums)
+    fun selectPatchStep(stepUid: String) = inspectAuditDelegate.selectPatchStep(stepUid)
+    fun diffWithWorkspacePdf(other: WorkspaceArtifactEntity) = inspectAuditDelegate.diffWithWorkspacePdf(other)
+    fun diffWithSafPdf(uri: Uri) = inspectAuditDelegate.diffWithSafPdf(uri)
+    fun exportInspectionReport(asJson: Boolean) = inspectAuditDelegate.exportInspectionReport(asJson)
 
     fun close() {
         scope.launch { renderPool.closeAll() }
@@ -934,19 +577,6 @@ class PdfEditorController(
     private fun suggestExportName(orig: String): String {
         val stem = orig.removeSuffix(".pdf").removeSuffix(".PDF")
         return "${stem}_edited.pdf"
-    }
-
-    private fun uniqueFile(dir: File, name: String): File {
-        dir.mkdirs()
-        var candidate = File(dir, name)
-        if (!candidate.exists()) return candidate
-        val stem = name.removeSuffix(".pdf")
-        var n = 2
-        while (candidate.exists()) {
-            candidate = File(dir, "${stem}_$n.pdf")
-            n++
-        }
-        return candidate
     }
 
     private fun resolveUriDisplayName(uri: Uri): String? = runCatching {
