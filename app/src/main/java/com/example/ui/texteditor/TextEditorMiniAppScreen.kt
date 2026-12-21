@@ -83,6 +83,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.designsystem.MobantBreakpoints
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.PlusJakartaSansFontFamily
 import com.example.ui.theme.SpaceGroteskFontFamily
@@ -154,7 +155,7 @@ fun TextEditorMiniAppScreen(
                 .imePadding()
                 .testTag("text_editor_screen"),
         ) {
-            val isTabletLayout = maxWidth >= 720.dp
+            val isTabletLayout = MobantBreakpoints.isSplitPane(maxWidth)
 
             // Handle system Back inside Text Editor compact mode before leaving the mini-app
             if (!isTabletLayout && state.activeDocument != null) {

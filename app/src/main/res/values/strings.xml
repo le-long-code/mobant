@@ -82,4 +82,14 @@
     <string name="slideshow_close">Close</string>
     <string name="slideshow_no_active_slides">No active slides</string>
     <string name="slideshow_no_active_slides_desc">Enable \'Include in Slideshow\' on at least one step to play.</string>
+    <string name="nav_all_apps">More</string>
+    <string name="all_apps_title">All Mini-Apps</string>
+    <string name="all_apps_subtitle">Launch any tool or pin favorites to your navigation bar</string>
+    <string name="all_apps_search_placeholder">Search mini-apps or capabilities…</string>
+    <string name="all_apps_empty">No mini-apps match your search.</string>
+    <string name="all_apps_active_label">Active</string>
+    <string name="all_apps_pin_cd">Pin to navigation bar</string>
+    <string name="all_apps_unpin_cd">Unpin from navigation bar</string>
+    <string name="all_apps_clear_search_cd">Clear search</string>
+    <string name="all_apps_open_settings">Profile &amp; Customization</string>
 </resources>

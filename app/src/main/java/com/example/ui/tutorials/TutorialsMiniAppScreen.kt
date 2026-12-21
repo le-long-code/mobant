@@ -108,6 +108,7 @@ import com.example.capture.LiveCaptureState
 import com.example.capture.LiveCaptureStatus
 import com.example.capture.TutorialCaptureController
 import com.example.capture.formatCaptureInterval
+import com.example.core.designsystem.MobantBreakpoints
 import com.example.core.miniapp.ArtifactKind
 import com.example.core.profile.EffectiveProfileFeatures
 import com.example.core.profile.ProfileFeatureGroup
@@ -318,8 +319,8 @@ fun TutorialsMiniAppScreen(
         )
     } else {
         BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-            val isSplitPane = maxWidth >= 720.dp
-            val isSidebar = maxWidth < 360.dp
+            val isSplitPane = MobantBreakpoints.isSplitPane(maxWidth)
+            val isSidebar = maxWidth < MobantBreakpoints.CompactSidebarMax
             val outerPadding = when {
                 isSidebar -> 6.dp
                 isSplitPane -> 16.dp

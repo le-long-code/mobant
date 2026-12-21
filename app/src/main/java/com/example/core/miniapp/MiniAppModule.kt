@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.R
 import com.example.core.designsystem.MiniAppAccentPalette
 import com.example.core.designsystem.MiniAppAccentTokens
+import com.example.core.designsystem.MobantLayoutClass
 import com.example.core.designsystem.MobantMiniAppAccents
 import com.example.core.profile.ProfileFeatureGroup
 import com.example.ui.camera.CameraMiniAppScreen
@@ -65,6 +66,57 @@ data class MiniAppHostContext(
  * Implement this interface and add it to [MiniAppRegistry.modules] to automatically
  * surface the mini-app in Navigation, Hub cards, badges, and screen routing.
  */
+/**
+ * Logical grouping used by Hub launchers and the All-Apps switcher sheet.
+ */
+enum class MiniAppCategory(
+    val displayTitle: String,
+    val sortOrder: Int,
+) {
+    CAPTURE("Capture & Record", 0),
+    STUDIOS("Creative Studios", 1),
+    WORKSPACE("Files & Remote", 2),
+    SYSTEM("System & Docs", 3),
+}
+
+/**
+ * Computes capped navigation bar/rail slots so persistent navigation remains clean
+ * (max 5 items on phone, 6 on medium, 7 on expanded) regardless of total mini-apps registered.
+ */
+data class NavSlotAllocation(
+    val visibleMiddleModules: List<MiniAppModule>,
+    val overflowModules: List<MiniAppModule>,
+    val isActiveInOverflow: Boolean,
+    val hasOverflowBadge: Boolean,
+)
+
+object MiniAppNavigationPolicy {
+    fun maxPinnedMiddleSlots(layoutClass: MobantLayoutClass): Int = when (layoutClass) {
+        MobantLayoutClass.Compact -> 2   // Hub + 2 + More + Profile = 5 total (M3 max)
+        MobantLayoutClass.Medium -> 3    // Hub + 3 + More + Profile = 6 total
+        MobantLayoutClass.Expanded -> 4  // Hub + 4 + More + Profile = 7 total
+    }
+
+    fun allocateSlots(
+        orderedMiddleModules: List<MiniAppModule>,
+        layoutClass: MobantLayoutClass,
+        activeMiniApp: MiniAppId,
+        badgeCheck: (MiniAppModule) -> Boolean = { false },
+    ): NavSlotAllocation {
+        val maxSlots = maxPinnedMiddleSlots(layoutClass)
+        val visible = orderedMiddleModules.take(maxSlots)
+        val overflow = orderedMiddleModules.drop(maxSlots)
+        val activeInOverflow = overflow.any { it.id == activeMiniApp }
+        val overflowBadge = overflow.any(badgeCheck)
+        return NavSlotAllocation(
+            visibleMiddleModules = visible,
+            overflowModules = overflow,
+            isActiveInOverflow = activeInOverflow,
+            hasOverflowBadge = overflowBadge,
+        )
+    }
+}
+
 interface MiniAppModule {
     val id: MiniAppId
     @get:StringRes val navLabelRes: Int
@@ -76,6 +128,8 @@ interface MiniAppModule {
         get() = true
     val featureGroup: ProfileFeatureGroup
         get() = ProfileFeatureGroup.SHELL
+    val category: MiniAppCategory
+        get() = MiniAppCategory.SYSTEM
     val accentPalette: MiniAppAccentPalette?
         get() = null
 
@@ -118,6 +172,7 @@ object CameraMiniAppModule : MiniAppModule {
     override val selectedIcon = Icons.Filled.CameraAlt
     override val unselectedIcon = Icons.Outlined.CameraAlt
     override val featureGroup = ProfileFeatureGroup.CAMERA
+    override val category = MiniAppCategory.CAPTURE
     override val accentPalette = MobantMiniAppAccents.Camera
     override val descriptor = MiniAppDescriptor(
         id = MiniAppId.CAMERA,
@@ -142,6 +197,7 @@ object FilesMiniAppModule : MiniAppModule {
     override val selectedIcon = Icons.Filled.Folder
     override val unselectedIcon = Icons.Outlined.Folder
     override val featureGroup = ProfileFeatureGroup.FILES
+    override val category = MiniAppCategory.WORKSPACE
     override val accentPalette = MobantMiniAppAccents.Files
     override val descriptor = MiniAppDescriptor(
         id = MiniAppId.FILES,
@@ -166,6 +222,7 @@ object ImageEditorMiniAppModule : MiniAppModule {
     override val selectedIcon = Icons.Filled.AutoFixHigh
     override val unselectedIcon = Icons.Outlined.AutoFixHigh
     override val featureGroup = ProfileFeatureGroup.IMAGE_EDITOR
+    override val category = MiniAppCategory.STUDIOS
     override val accentPalette = MobantMiniAppAccents.ImageEditor
     override val descriptor = MiniAppDescriptor(
         id = MiniAppId.IMAGE_EDITOR,
@@ -190,6 +247,7 @@ object PdfEditorMiniAppModule : MiniAppModule {
     override val selectedIcon = Icons.Filled.PictureAsPdf
     override val unselectedIcon = Icons.Outlined.PictureAsPdf
     override val featureGroup = ProfileFeatureGroup.PDF_EDITOR
+    override val category = MiniAppCategory.STUDIOS
     override val accentPalette = MobantMiniAppAccents.PdfEditor
     override val descriptor = MiniAppDescriptor(
         id = MiniAppId.PDF_EDITOR,
@@ -214,6 +272,7 @@ object TextEditorMiniAppModule : MiniAppModule {
     override val selectedIcon = Icons.Filled.EditNote
     override val unselectedIcon = Icons.Outlined.EditNote
     override val featureGroup = ProfileFeatureGroup.FILES
+    override val category = MiniAppCategory.STUDIOS
     override val accentPalette = MobantMiniAppAccents.TextEditor
     override val descriptor = MiniAppDescriptor(
         id = MiniAppId.TEXT_EDITOR,
@@ -238,6 +297,7 @@ object RemoteServersMiniAppModule : MiniAppModule {
     override val selectedIcon = Icons.Filled.Dns
     override val unselectedIcon = Icons.Outlined.Dns
     override val featureGroup = ProfileFeatureGroup.FILES
+    override val category = MiniAppCategory.WORKSPACE
     override val accentPalette = MobantMiniAppAccents.RemoteServers
     override val descriptor = MiniAppDescriptor(
         id = MiniAppId.REMOTE_SERVERS,
@@ -262,6 +322,7 @@ object TutorialsMiniAppModule : MiniAppModule {
     override val selectedIcon = Icons.Filled.AutoStories
     override val unselectedIcon = Icons.Outlined.AutoStories
     override val featureGroup = ProfileFeatureGroup.TUTORIALS
+    override val category = MiniAppCategory.CAPTURE
     override val accentPalette = MobantMiniAppAccents.Tutorials
     override val descriptor = MiniAppDescriptor(
         id = MiniAppId.TUTORIALS,
