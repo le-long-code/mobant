@@ -6,11 +6,8 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.repository.MobantRepository
-import com.example.data.text.FindMatch
 import com.example.data.text.LineEnding
-import com.example.data.text.LoadDocumentOutcome
 import com.example.data.text.MarkdownParser
-import com.example.data.text.SaveDocumentOutcome
 import com.example.data.text.TextDocumentFormat
 import com.example.data.text.TextDocumentRepository
 import com.example.data.text.TextDocumentSourceType
@@ -45,6 +42,27 @@ class TextEditorController(
 
     private var computeJob: Job? = null
     private var draftSaveJob: Job? = null
+
+    private val documentIoDelegate = TextEditorDocumentIoDelegate(
+        repository = repository,
+        scope = scope,
+        stateFlow = _stateFlow,
+        emitMessage = emitMessage,
+        onResetEditingState = {
+            undoHistory.clear()
+            draftSaveJob?.cancel()
+        },
+        onCancelDraftSave = { draftSaveJob?.cancel() },
+        onClearActiveDocument = ::clearActiveDocument,
+        scheduleRecompute = ::scheduleRecompute,
+    )
+
+    private val findReplaceDelegate = TextEditorFindReplaceDelegate(
+        stateFlow = _stateFlow,
+        emitMessage = emitMessage,
+        onEditorValueChange = ::onEditorValueChange,
+        scheduleRecompute = ::scheduleRecompute,
+    )
 
     init {
         scope.launch {
@@ -193,137 +211,23 @@ class TextEditorController(
         }
     }
 
-    fun openWorkspaceArtifact(artifact: WorkspaceArtifactEntity, fromMiniApp: String) {
-        openWorkspaceDocument(artifact.relativePath, artifact.id)
-        scope.launch {
-            repository.recordHandoff(
-                fromMiniApp = fromMiniApp,
-                toMiniApp = "Text Editor",
-                actionLabel = "Edit text document",
-                artifactName = artifact.name,
-            )
-        }
-    }
+    fun openWorkspaceArtifact(artifact: WorkspaceArtifactEntity, fromMiniApp: String) =
+        documentIoDelegate.openWorkspaceArtifact(artifact, fromMiniApp)
 
-    fun openSafDocument(uri: Uri, persistPermission: Boolean = true, fromMiniApp: String? = null) {
-        scope.launch {
-            _stateFlow.update { it.copy(isLoading = true, errorMessage = null) }
-            val outcome = repository.loadSafDocument(uri, persistPermission = persistPermission)
-            applyLoadOutcome(outcome)
-            if (outcome is LoadDocumentOutcome.Success && fromMiniApp != null) {
-                repository.recordHandoff(
-                    fromMiniApp = fromMiniApp,
-                    toMiniApp = "Text Editor",
-                    actionLabel = "Open device text file",
-                    artifactName = outcome.document.displayName,
-                )
-            }
-        }
-    }
+    fun openSafDocument(uri: Uri, persistPermission: Boolean = true, fromMiniApp: String? = null) =
+        documentIoDelegate.openSafDocument(uri, persistPermission, fromMiniApp)
 
-    fun openWorkspaceDocument(relativePath: String, artifactId: Long? = null) {
-        scope.launch {
-            _stateFlow.update { it.copy(isLoading = true, errorMessage = null) }
-            val outcome = repository.loadWorkspaceDocument(relativePath, artifactId)
-            applyLoadOutcome(outcome)
-        }
-    }
+    fun openWorkspaceDocument(relativePath: String, artifactId: Long? = null) =
+        documentIoDelegate.openWorkspaceDocument(relativePath, artifactId)
 
-    fun createNewWorkspaceDocument(folderName: String, fileName: String, format: TextDocumentFormat) {
-        val initialText = if (format == TextDocumentFormat.MARKDOWN) {
-            val title = fileName.substringBeforeLast('.').replace('_', ' ').replace('-', ' ')
-                .replaceFirstChar { it.uppercase() }
-                .ifBlank { "Untitled Note" }
-            "# $title\n\n"
-        } else {
-            ""
-        }
-        scope.launch {
-            _stateFlow.update { it.copy(isLoading = true, errorMessage = null) }
-            val outcome = repository.createWorkspaceDocument(folderName, fileName, format, initialText)
-            applyLoadOutcome(outcome)
-            if (outcome is LoadDocumentOutcome.Success) {
-                emitMessage(UiMessage.Snackbar("Created ${outcome.document.displayName} in /$folderName"))
-            }
-        }
-    }
+    fun createNewWorkspaceDocument(folderName: String, fileName: String, format: TextDocumentFormat) =
+        documentIoDelegate.createNewWorkspaceDocument(folderName, fileName, format)
 
-    fun createAndSaveSafCopy(destinationUri: Uri, label: String = "device file") {
-        val current = _stateFlow.value
-        val doc = current.activeDocument ?: return
-        scope.launch {
-            _stateFlow.update { it.copy(isSaving = true) }
-            val ok = repository.saveCopyToSafUri(
-                destinationUri = destinationUri,
-                text = current.editorValue.text,
-                lineEnding = doc.lineEnding,
-                hasBom = doc.hasBom,
-            )
-            _stateFlow.update { it.copy(isSaving = false) }
-            if (ok) {
-                emitMessage(UiMessage.Snackbar("Saved copy to $label"))
-            } else {
-                emitMessage(UiMessage.Snackbar("Failed to save copy to device storage"))
-            }
-        }
-    }
+    fun createAndSaveSafCopy(destinationUri: Uri, label: String = "device file") =
+        documentIoDelegate.createAndSaveSafCopy(destinationUri, label)
 
-    fun saveCopyToWorkspace(folderName: String, fileName: String) {
-        val current = _stateFlow.value
-        val doc = current.activeDocument ?: return
-        scope.launch {
-            _stateFlow.update { it.copy(isSaving = true) }
-            val outcome = repository.saveCopyToWorkspace(
-                folderName = folderName,
-                rawFileName = fileName,
-                format = doc.format,
-                text = current.editorValue.text,
-                lineEnding = doc.lineEnding,
-                hasBom = doc.hasBom,
-            )
-            _stateFlow.update { it.copy(isSaving = false) }
-            applyLoadOutcome(outcome)
-            if (outcome is LoadDocumentOutcome.Success) {
-                emitMessage(UiMessage.Snackbar("Saved copy as ${outcome.document.displayName}"))
-            }
-        }
-    }
-
-    private fun applyLoadOutcome(outcome: LoadDocumentOutcome) {
-        undoHistory.clear()
-        draftSaveJob?.cancel()
-        when (outcome) {
-            is LoadDocumentOutcome.Success -> {
-                val restoredText = outcome.draftText ?: outcome.diskText
-                val caret = outcome.lastCursorIndex.coerceIn(0, restoredText.length)
-                _stateFlow.update {
-                    it.copy(
-                        activeDocument = outcome.document,
-                        editorValue = TextFieldValue(restoredText, TextRange(caret, caret)),
-                        savedText = outcome.diskText,
-                        isDirty = outcome.draftText != null,
-                        isLoading = false,
-                        externalConflictDetected = false,
-                        recoveredDraftAvailable = outcome.draftText != null,
-                        errorMessage = null,
-                        canUndo = false,
-                        canRedo = false,
-                        findReplace = it.findReplace.copy(matches = emptyList(), activeIndex = -1),
-                    )
-                }
-                scheduleRecompute(immediate = true)
-                if (outcome.draftText != null) {
-                    emitMessage(UiMessage.Snackbar("Recovered unsaved draft for ${outcome.document.displayName}"))
-                }
-            }
-            is LoadDocumentOutcome.Failure -> {
-                _stateFlow.update {
-                    it.copy(isLoading = false, errorMessage = outcome.reason)
-                }
-                emitMessage(UiMessage.Snackbar(outcome.reason))
-            }
-        }
-    }
+    fun saveCopyToWorkspace(folderName: String, fileName: String) =
+        documentIoDelegate.saveCopyToWorkspace(folderName, fileName)
 
     fun onEditorValueChange(newValue: TextFieldValue, forceUndoBoundary: Boolean = false) {
         val current = _stateFlow.value
@@ -399,46 +303,8 @@ class TextEditorController(
         }
     }
 
-    fun saveCurrentDocument(forceOverwrite: Boolean = false, onComplete: ((Boolean) -> Unit)? = null) {
-        val current = _stateFlow.value
-        val doc = current.activeDocument ?: return
-        if (current.isSaving) return
-        scope.launch {
-            draftSaveJob?.cancel()
-            _stateFlow.update { it.copy(isSaving = true, errorMessage = null) }
-            when (val outcome = repository.saveDocument(doc, current.editorValue.text, current.editorValue.selection.end, forceOverwrite)) {
-                is SaveDocumentOutcome.Success -> {
-                    _stateFlow.update {
-                        it.copy(
-                            activeDocument = outcome.updatedDocument,
-                            savedText = it.editorValue.text,
-                            isDirty = false,
-                            isSaving = false,
-                            externalConflictDetected = false,
-                            recoveredDraftAvailable = false,
-                        )
-                    }
-                    emitMessage(UiMessage.Snackbar("Saved ${outcome.updatedDocument.displayName}"))
-                    onComplete?.invoke(true)
-                }
-                is SaveDocumentOutcome.ExternalConflict -> {
-                    _stateFlow.update {
-                        it.copy(
-                            isSaving = false,
-                            externalConflictDetected = true,
-                            errorMessage = outcome.message,
-                        )
-                    }
-                    onComplete?.invoke(false)
-                }
-                is SaveDocumentOutcome.Failure -> {
-                    _stateFlow.update { it.copy(isSaving = false, errorMessage = outcome.reason) }
-                    emitMessage(UiMessage.Snackbar(outcome.reason))
-                    onComplete?.invoke(false)
-                }
-            }
-        }
-    }
+    fun saveCurrentDocument(forceOverwrite: Boolean = false, onComplete: ((Boolean) -> Unit)? = null) =
+        documentIoDelegate.saveCurrentDocument(forceOverwrite, onComplete)
 
     fun revertToSaved() {
         val current = _stateFlow.value
@@ -460,16 +326,7 @@ class TextEditorController(
         emitMessage(UiMessage.Snackbar("Reverted to last saved version"))
     }
 
-    fun reloadFromDisk() {
-        val doc = _stateFlow.value.activeDocument ?: return
-        scope.launch {
-            repository.persistDraft(doc.sourceKey, null, 0)
-            when (doc.sourceType) {
-                TextDocumentSourceType.WORKSPACE -> openWorkspaceDocument(doc.uriOrPath, doc.workspaceArtifactId)
-                TextDocumentSourceType.SAF -> openSafDocument(Uri.parse(doc.uriOrPath), persistPermission = false)
-            }
-        }
-    }
+    fun reloadFromDisk() = documentIoDelegate.reloadFromDisk()
 
     fun togglePinned(item: TextLibraryItem) {
         scope.launch {
@@ -484,118 +341,20 @@ class TextEditorController(
         }
     }
 
-    fun renameActiveDocument(newName: String) {
-        val doc = _stateFlow.value.activeDocument ?: return
-        scope.launch {
-            val outcome = repository.renameWorkspaceDocument(doc, newName)
-            applyLoadOutcome(outcome)
-            if (outcome is LoadDocumentOutcome.Success) {
-                emitMessage(UiMessage.Snackbar("Renamed to ${outcome.document.displayName}"))
-            }
-        }
-    }
+    fun renameActiveDocument(newName: String) = documentIoDelegate.renameActiveDocument(newName)
 
-    fun deleteLibraryItem(item: TextLibraryItem) {
-        scope.launch {
-            val ok = repository.deleteItem(item)
-            if (ok) {
-                if (_stateFlow.value.activeDocument?.sourceKey == item.sourceKey) {
-                    clearActiveDocument()
-                }
-                val verb = if (item.sourceType == TextDocumentSourceType.SAF) "Removed from library" else "Deleted"
-                emitMessage(UiMessage.Snackbar("$verb: ${item.displayName}"))
-            } else {
-                emitMessage(UiMessage.Snackbar("Unable to delete ${item.displayName}"))
-            }
-        }
-    }
+    fun deleteLibraryItem(item: TextLibraryItem) = documentIoDelegate.deleteLibraryItem(item)
 
     // --- Find & Replace ---
 
-    fun toggleFindReplace(open: Boolean) {
-        _stateFlow.update {
-            it.copy(findReplace = it.findReplace.copy(isOpen = open))
-        }
-        if (open) scheduleRecompute(immediate = true)
-    }
-
-    fun updateFindQuery(query: String) {
-        _stateFlow.update {
-            it.copy(findReplace = it.findReplace.copy(query = query, activeIndex = 0))
-        }
-        scheduleRecompute(immediate = true)
-    }
-
-    fun updateReplaceText(replacement: String) {
-        _stateFlow.update {
-            it.copy(findReplace = it.findReplace.copy(replacement = replacement))
-        }
-    }
-
-    fun toggleFindCaseSensitive() {
-        _stateFlow.update {
-            it.copy(findReplace = it.findReplace.copy(caseSensitive = !it.findReplace.caseSensitive, activeIndex = 0))
-        }
-        scheduleRecompute(immediate = true)
-    }
-
-    fun jumpToNextMatch() {
-        val current = _stateFlow.value
-        val matches = current.findReplace.matches
-        if (matches.isEmpty()) return
-        val nextIdx = (current.findReplace.activeIndex + 1).mod(matches.size)
-        selectMatch(nextIdx, matches[nextIdx])
-    }
-
-    fun jumpToPreviousMatch() {
-        val current = _stateFlow.value
-        val matches = current.findReplace.matches
-        if (matches.isEmpty()) return
-        val prevIdx = (current.findReplace.activeIndex - 1).mod(matches.size)
-        selectMatch(prevIdx, matches[prevIdx])
-    }
-
-    private fun selectMatch(index: Int, match: FindMatch) {
-        _stateFlow.update {
-            it.copy(
-                findReplace = it.findReplace.copy(activeIndex = index),
-                editorValue = it.editorValue.copy(selection = TextRange(match.start, match.end)),
-            )
-        }
-    }
-
-    fun replaceActiveMatch() {
-        val current = _stateFlow.value
-        val doc = current.activeDocument ?: return
-        if (doc.isReadOnly) return
-        val fr = current.findReplace
-        val match = fr.matches.getOrNull(fr.activeIndex) ?: return
-        val (updatedText, range) = TextDocumentTools.replaceMatch(current.editorValue.text, match, fr.replacement)
-        onEditorValueChange(TextFieldValue(updatedText, range), forceUndoBoundary = true)
-        scheduleRecompute(immediate = true)
-    }
-
-    fun replaceAllMatches() {
-        val current = _stateFlow.value
-        val doc = current.activeDocument ?: return
-        if (doc.isReadOnly) return
-        val fr = current.findReplace
-        if (fr.query.isEmpty()) return
-        val (updatedText, count) = TextDocumentTools.replaceAllMatches(
-            text = current.editorValue.text,
-            query = fr.query,
-            replacement = fr.replacement,
-            caseSensitive = fr.caseSensitive,
-        )
-        if (count == 0) {
-            emitMessage(UiMessage.Snackbar("No matches found"))
-            return
-        }
-        val caret = current.editorValue.selection.end.coerceIn(0, updatedText.length)
-        onEditorValueChange(TextFieldValue(updatedText, TextRange(caret, caret)), forceUndoBoundary = true)
-        scheduleRecompute(immediate = true)
-        emitMessage(UiMessage.Snackbar("Replaced $count match${if (count == 1) "" else "es"}"))
-    }
+    fun toggleFindReplace(open: Boolean) = findReplaceDelegate.toggleFindReplace(open)
+    fun updateFindQuery(query: String) = findReplaceDelegate.updateFindQuery(query)
+    fun updateReplaceText(replacement: String) = findReplaceDelegate.updateReplaceText(replacement)
+    fun toggleFindCaseSensitive() = findReplaceDelegate.toggleFindCaseSensitive()
+    fun jumpToNextMatch() = findReplaceDelegate.jumpToNextMatch()
+    fun jumpToPreviousMatch() = findReplaceDelegate.jumpToPreviousMatch()
+    fun replaceActiveMatch() = findReplaceDelegate.replaceActiveMatch()
+    fun replaceAllMatches() = findReplaceDelegate.replaceAllMatches()
 
     fun getShareUriForActive(): Uri? {
         val doc = _stateFlow.value.activeDocument ?: return null
