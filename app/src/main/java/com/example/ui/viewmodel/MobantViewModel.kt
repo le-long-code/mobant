@@ -23,6 +23,7 @@ import com.example.capture.TutorialCaptureService
 import com.example.capture.TutorialCaptureTileService
 import com.example.capture.TutorialSlideTriage
 import com.example.capture.TutorialTriageReport
+import com.example.core.di.AppContainer
 import com.example.core.miniapp.ArtifactKind
 import com.example.core.miniapp.HandoffAction
 import com.example.core.miniapp.HandoffRouter
@@ -45,14 +46,14 @@ import com.example.data.local.TutorialStepEntity
 import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.repository.MobantRepository
 import com.example.data.repository.TutorialRepository
-import com.example.data.storage.ArchivePasswordRequiredException
 import com.example.data.storage.SafEntry
 import com.example.data.storage.WorkspaceStorageEngine
 import com.example.ui.editor.BatchEditConfig
 import com.example.ui.editor.BatchEditProgress
-import com.example.ui.editor.ImageBatchProcessor
+import com.example.ui.editor.BatchImageOperationsController
 import com.example.ui.editor.ImageEditorController
 import com.example.ui.editor.ImageEditorSource
+import com.example.ui.files.ArchiveOperationsController
 import com.example.ui.pdfeditor.PdfEditorController
 import com.example.ui.pdfeditor.PdfWorkspaceMode
 import com.example.ui.remote.RemoteServersController
@@ -157,8 +158,9 @@ sealed interface UiMessage {
 
 class MobantViewModel(application: Application) : AndroidViewModel(application) {
 
-    val repository = MobantRepository(application.applicationContext)
-    val tutorialRepository = TutorialRepository(application.applicationContext)
+    val appContainer: AppContainer = AppContainer.get(application)
+    val repository: MobantRepository = appContainer.mobantRepository
+    val tutorialRepository: TutorialRepository = appContainer.tutorialRepository
 
     private val _currentMiniApp = MutableStateFlow(MiniAppId.HUB)
     private val _workspaceFolders = MutableStateFlow(WorkspaceStorageEngine.DEFAULT_FOLDERS)
@@ -176,11 +178,6 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
     private val _selectedSafEntry = MutableStateFlow<SafEntry?>(null)
     private val _selectedSafText = MutableStateFlow("")
     private val _isSafLoading = MutableStateFlow(false)
-    private val _isUnzipping = MutableStateFlow(false)
-    private val _unzipStatusLabel = MutableStateFlow("")
-    private val _archivePasswordRequest = MutableStateFlow<ArchivePasswordRequest?>(null)
-    private val _isBatchProcessing = MutableStateFlow(false)
-    private val _batchProgress = MutableStateFlow<BatchEditProgress?>(null)
     private val _focusedSettingsGroup = MutableStateFlow<ProfileFeatureGroup?>(null)
 
     private val _lastCapturedArtifact = MutableStateFlow<WorkspaceArtifactEntity?>(null)
@@ -425,20 +422,27 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         },
     )
 
-    private val unzipStateFlow = combine(
-        _isUnzipping,
-        _unzipStatusLabel,
-        _archivePasswordRequest,
-    ) { busy, label, pwdReq ->
-        Triple(busy, label, pwdReq)
-    }
+    val archiveController = ArchiveOperationsController(
+        scope = viewModelScope,
+        repository = repository,
+        emitMessage = { _messages.tryEmit(it) },
+        onSafDirectoryChanged = { destUri -> refreshCurrentSafDirectoryIfMatches(destUri) },
+        onWorkspaceFolderExtracted = { folder ->
+            _fileSourceMode.value = FileSourceMode.WORKSPACE
+            _selectedFolderFilter.value = folder
+        },
+        defaultTargetFolderProvider = {
+            _selectedFolderFilter.value ?: WorkspaceStorageEngine.FOLDER_IMPORTS
+        },
+    )
 
-    private val batchStateFlow = combine(
-        _isBatchProcessing,
-        _batchProgress,
-    ) { running, prog ->
-        running to prog
-    }
+    val batchImageController = BatchImageOperationsController(
+        application = application,
+        scope = viewModelScope,
+        repository = repository,
+        currentRecipeProvider = { imageEditorController.stateFlow.value.recipe },
+        emitMessage = { _messages.tryEmit(it) },
+    )
 
     val videoQualityPreference: StateFlow<com.example.core.camera.VideoQualityOption> =
         repository.videoQualityPreference.stateIn(
@@ -466,80 +470,149 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    val uiState: StateFlow<MobantUiState> = combine(
+    private val profileWithFocusFlow = combine(
+        repository.userProfileState,
+        _focusedSettingsGroup,
+    ) { profile, focusedGroup ->
+        profile.copy(focusedSettingsGroup = focusedGroup)
+    }
+
+    private val captureSnapshotFlow = combine(
+        _lastCapturedArtifact,
+        _latestQrDetection,
+    ) { lastCaptured, latestQr ->
+        lastCaptured to latestQr
+    }
+
+    private val shellSnapshotFlow = combine(
         _currentMiniApp,
+        repository.darkThemePreference,
+        profileWithFocusFlow,
+        captureSnapshotFlow,
+        repository.recentHandoffs,
+    ) { miniApp, darkPref, profile, capturePair, handoffs ->
+        ShellSnapshot(
+            currentMiniApp = miniApp,
+            darkThemeOverride = darkPref,
+            profile = profile,
+            lastCapturedArtifact = capturePair.first,
+            latestQrDetection = capturePair.second,
+            recentHandoffs = handoffs,
+        )
+    }
+
+    private val workspaceFilterSnapshotFlow = combine(
         _workspaceFolders,
         repository.activeTargetFolder,
         _selectedFolderFilter,
         _artifactFilter,
         _searchQuery,
+    ) { folders, activeTarget, folderFilter, filter, query ->
+        WorkspaceFilterSnapshot(
+            workspaceFolders = folders,
+            activeTargetFolder = activeTarget,
+            selectedFolderFilter = folderFilter,
+            artifactFilter = filter,
+            searchQuery = query,
+        )
+    }
+
+    private val workspaceSelectionSnapshotFlow = combine(
         repository.artifacts,
         _selectedArtifactId,
         _selectedArtifactText,
         _isEditingText,
         _fileSourceMode,
+    ) { artifacts, selectedId, selectedText, isEditing, sourceMode ->
+        WorkspaceSelectionSnapshot(
+            artifacts = artifacts,
+            selectedArtifactId = selectedId,
+            selectedArtifactText = selectedText,
+            isEditingText = isEditing,
+            fileSourceMode = sourceMode,
+        )
+    }
+
+    private val workspaceSnapshotFlow = combine(
+        workspaceFilterSnapshotFlow,
+        workspaceSelectionSnapshotFlow,
+        repository.editedRecipeKeys,
+    ) { filter, selection, editedKeys ->
+        WorkspaceSnapshot(
+            filter = filter,
+            selection = selection,
+            editedRecipeKeys = editedKeys,
+        )
+    }
+
+    private val safTreeSnapshotFlow = combine(
         repository.pinnedFolders,
         _selectedSafTree,
         _safBreadcrumb,
         _safEntries,
+    ) { pinned, tree, breadcrumb, entries ->
+        SafTreeSnapshot(
+            pinnedFolders = pinned,
+            selectedSafTree = tree,
+            safBreadcrumb = breadcrumb,
+            safEntries = entries,
+        )
+    }
+
+    private val safDetailSnapshotFlow = combine(
         _selectedSafEntry,
         _selectedSafText,
         _isSafLoading,
-        repository.recentHandoffs,
-        _lastCapturedArtifact,
-        _latestQrDetection,
-        repository.darkThemePreference,
+    ) { entry, text, loading ->
+        SafDetailSnapshot(
+            selectedSafEntry = entry,
+            selectedSafText = text,
+            isSafLoading = loading,
+        )
+    }
+
+    private val safSnapshotFlow = combine(
+        safTreeSnapshotFlow,
+        safDetailSnapshotFlow,
+    ) { tree, detail ->
+        SafSnapshot(tree = tree, detail = detail)
+    }
+
+    private val operationsSnapshotFlow = combine(
+        archiveController.uiState,
+        batchImageController.uiState,
+        imageEditorController.stateFlow,
+    ) { archive, batch, editor ->
+        OperationsSnapshot(
+            archive = archive,
+            batch = batch,
+            imageCacheBustToken = editor.cacheBustToken,
+        )
+    }
+
+    private val featureStatesSnapshotFlow = combine(
         tutorialUiStateFlow,
         updaterController.stateFlow,
-        unzipStateFlow,
-        imageEditorController.stateFlow,
-        repository.editedRecipeKeys,
-        batchStateFlow,
-        combine(repository.userProfileState, _focusedSettingsGroup) { profile, focusedGroup ->
-            profile.copy(focusedSettingsGroup = focusedGroup)
-        },
         remoteServersController.state,
-    ) { values ->
-        @Suppress("UNCHECKED_CAST")
-        val miniApp = values[0] as MiniAppId
-        @Suppress("UNCHECKED_CAST")
-        val folders = values[1] as List<String>
-        val activeTarget = values[2] as String
-        val folderFilter = values[3] as String?
-        val filter = values[4] as ArtifactFilter
-        val query = values[5] as String
-        @Suppress("UNCHECKED_CAST")
-        val allArtifacts = values[6] as List<WorkspaceArtifactEntity>
-        val selectedId = values[7] as Long?
-        val selectedText = values[8] as String
-        val editing = values[9] as Boolean
-        val sourceMode = values[10] as FileSourceMode
-        @Suppress("UNCHECKED_CAST")
-        val pinned = values[11] as List<PinnedFolderEntity>
-        val safTree = values[12] as PinnedFolderEntity?
-        @Suppress("UNCHECKED_CAST")
-        val breadcrumb = values[13] as List<SafEntry>
-        @Suppress("UNCHECKED_CAST")
-        val safList = values[14] as List<SafEntry>
-        val safEntry = values[15] as SafEntry?
-        val safText = values[16] as String
-        val safLoading = values[17] as Boolean
-        @Suppress("UNCHECKED_CAST")
-        val handoffs = values[18] as List<HandoffEventEntity>
-        val lastCaptured = values[19] as WorkspaceArtifactEntity?
-        val latestQr = values[20] as QrDetectionState?
-        val darkPref = values[21] as Boolean?
-        val tutorialState = values[22] as TutorialUiState
-        val updaterState = values[23] as UpdaterUiState
-        @Suppress("UNCHECKED_CAST")
-        val unzipTriple = values[24] as Triple<Boolean, String, ArchivePasswordRequest?>
-        val editorState = values[25] as com.example.ui.editor.ImageEditorUiState
-        @Suppress("UNCHECKED_CAST")
-        val editedKeys = values[26] as Set<String>
-        @Suppress("UNCHECKED_CAST")
-        val batchPair = values[27] as Pair<Boolean, BatchEditProgress?>
-        val profileState = values[28] as UserProfileState
-        val remoteState = values[29] as RemoteServersUiState
+    ) { tutorials, updater, remote ->
+        FeatureStatesSnapshot(
+            tutorials = tutorials,
+            updater = updater,
+            remoteServers = remote,
+        )
+    }
+
+    val uiState: StateFlow<MobantUiState> = combine(
+        shellSnapshotFlow,
+        workspaceSnapshotFlow,
+        safSnapshotFlow,
+        operationsSnapshotFlow,
+        featureStatesSnapshotFlow,
+    ) { shell, ws, saf, ops, features ->
+        val folderFilter = ws.filter.selectedFolderFilter
+        val filter = ws.filter.artifactFilter
+        val query = ws.filter.searchQuery
+        val allArtifacts = ws.selection.artifacts
 
         val filtered = allArtifacts.filter { item ->
             val matchesFolder = folderFilter == null || item.folderName == folderFilter
@@ -557,43 +630,43 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
             matchesFolder && matchesKind && matchesQuery
         }
 
-        val selected = allArtifacts.firstOrNull { it.id == selectedId } ?: filtered.firstOrNull()
+        val selected = allArtifacts.firstOrNull { it.id == ws.selection.selectedArtifactId } ?: filtered.firstOrNull()
 
         MobantUiState(
-            currentMiniApp = miniApp,
-            workspaceFolders = folders,
-            activeTargetFolder = activeTarget,
+            currentMiniApp = shell.currentMiniApp,
+            workspaceFolders = ws.filter.workspaceFolders,
+            activeTargetFolder = ws.filter.activeTargetFolder,
             selectedWorkspaceFolderFilter = folderFilter,
             artifactFilter = filter,
             searchQuery = query,
             artifacts = allArtifacts,
             filteredArtifacts = filtered,
             selectedArtifact = selected,
-            selectedArtifactText = selectedText,
-            isEditingText = editing,
-            fileSourceMode = sourceMode,
-            pinnedFolders = pinned,
-            selectedSafTree = safTree,
-            safBreadcrumb = breadcrumb,
-            safEntries = safList,
-            selectedSafEntry = safEntry,
-            selectedSafText = safText,
-            isSafLoading = safLoading,
-            recentHandoffs = handoffs,
-            lastCapturedArtifact = lastCaptured,
-            latestQrDetection = latestQr,
-            darkThemeOverride = darkPref,
-            tutorials = tutorialState,
-            updater = updaterState,
-            isUnzipping = unzipTriple.first,
-            unzipStatusLabel = unzipTriple.second,
-            imageCacheBustToken = editorState.cacheBustToken,
-            editedRecipeKeys = editedKeys,
-            archivePasswordRequest = unzipTriple.third,
-            isBatchProcessing = batchPair.first,
-            batchProgress = batchPair.second,
-            profile = profileState,
-            remoteServers = remoteState,
+            selectedArtifactText = ws.selection.selectedArtifactText,
+            isEditingText = ws.selection.isEditingText,
+            fileSourceMode = ws.selection.fileSourceMode,
+            pinnedFolders = saf.tree.pinnedFolders,
+            selectedSafTree = saf.tree.selectedSafTree,
+            safBreadcrumb = saf.tree.safBreadcrumb,
+            safEntries = saf.tree.safEntries,
+            selectedSafEntry = saf.detail.selectedSafEntry,
+            selectedSafText = saf.detail.selectedSafText,
+            isSafLoading = saf.detail.isSafLoading,
+            recentHandoffs = shell.recentHandoffs,
+            lastCapturedArtifact = shell.lastCapturedArtifact,
+            latestQrDetection = shell.latestQrDetection,
+            darkThemeOverride = shell.darkThemeOverride,
+            tutorials = features.tutorials,
+            updater = features.updater,
+            isUnzipping = ops.archive.isUnzipping,
+            unzipStatusLabel = ops.archive.statusLabel,
+            imageCacheBustToken = ops.imageCacheBustToken,
+            editedRecipeKeys = ws.editedRecipeKeys,
+            archivePasswordRequest = ops.archive.passwordRequest,
+            isBatchProcessing = ops.batch.isBatchProcessing,
+            batchProgress = ops.batch.progress,
+            profile = shell.profile,
+            remoteServers = features.remoteServers,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -1001,93 +1074,19 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
-    fun unzipWorkspaceArtifact(artifact: WorkspaceArtifactEntity, password: String? = null) {
-        if (_isUnzipping.value) return
-        viewModelScope.launch {
-            _isUnzipping.value = true
-            _unzipStatusLabel.value = "Extracting ${artifact.name}…"
-            val outcome = runCatching {
-                repository.unzipWorkspaceArtifact(artifact, password = password) { count, entry ->
-                    _unzipStatusLabel.value = "Extracted $count: $entry"
-                }
-            }
-            _isUnzipping.value = false
-            _unzipStatusLabel.value = ""
-            outcome.onSuccess { res ->
-                _archivePasswordRequest.value = null
-                repository.recordHandoff(
-                    fromMiniApp = "File Manager",
-                    toMiniApp = "File Manager",
-                    actionLabel = "Extract ${res.format.label} (${res.extractedFileCount} files)",
-                    artifactName = artifact.name,
-                )
-                _messages.tryEmit(
-                    UiMessage.Snackbar(
-                        "Extracted ${res.extractedFileCount} file(s) into /${artifact.folderName}/${res.extractedFolderName}/",
-                    ),
-                )
-            }.onFailure { err ->
-                if (err is ArchivePasswordRequiredException) {
-                    _archivePasswordRequest.value = ArchivePasswordRequest(
-                        archiveName = artifact.name,
-                        target = ArchivePasswordTarget.WorkspaceToWorkspace(artifact),
-                        errorMessage = if (err.isInvalidPassword) "Incorrect password. Please try again." else null,
-                    )
-                } else {
-                    _archivePasswordRequest.value = null
-                    _messages.tryEmit(UiMessage.Snackbar("Extract failed: ${err.message ?: "invalid archive"}"))
-                }
-            }
-        }
-    }
+    fun unzipWorkspaceArtifact(artifact: WorkspaceArtifactEntity, password: String? = null) =
+        archiveController.unzipWorkspaceArtifact(artifact, password)
 
     fun unzipWorkspaceArtifactToSafFolder(
         artifact: WorkspaceArtifactEntity,
         destinationTreeUri: Uri,
         password: String? = null,
-    ) {
-        if (_isUnzipping.value) return
-        viewModelScope.launch {
-            _isUnzipping.value = true
-            _unzipStatusLabel.value = "Extracting ${artifact.name} to tablet…"
-            val outcome = runCatching {
-                val file = repository.storageEngine.resolveFile(artifact.relativePath)
-                repository.unzipUriToSafFolder(
-                    zipUri = Uri.fromFile(file),
-                    archiveFileName = artifact.name,
-                    destinationTreeUri = destinationTreeUri,
-                    password = password,
-                ) { count, entry ->
-                    _unzipStatusLabel.value = "Extracted $count: $entry"
-                }
-            }
-            _isUnzipping.value = false
-            _unzipStatusLabel.value = ""
-            outcome.onSuccess { res ->
-                _archivePasswordRequest.value = null
-                refreshCurrentSafDirectoryIfMatches(destinationTreeUri)
-                _messages.tryEmit(
-                    UiMessage.Snackbar("Extracted ${res.extractedFileCount} file(s) to ${res.destinationLabel}/"),
-                )
-            }.onFailure { err ->
-                if (err is ArchivePasswordRequiredException) {
-                    _archivePasswordRequest.value = ArchivePasswordRequest(
-                        archiveName = artifact.name,
-                        target = ArchivePasswordTarget.WorkspaceToSaf(artifact, destinationTreeUri),
-                        errorMessage = if (err.isInvalidPassword) "Incorrect password. Please try again." else null,
-                    )
-                } else {
-                    _archivePasswordRequest.value = null
-                    _messages.tryEmit(UiMessage.Snackbar("Extract failed: ${err.message ?: "error"}"))
-                }
-            }
-        }
-    }
+    ) = archiveController.unzipWorkspaceArtifactToSafFolder(artifact, destinationTreeUri, password)
 
     fun unzipSafEntryIntoCurrentFolder(entry: SafEntry) {
         val tree = _selectedSafTree.value ?: return
         val currentFolderUri = _safBreadcrumb.value.lastOrNull()?.uriString ?: tree.treeUri
-        unzipUriToSafFolder(
+        archiveController.unzipUriToSafFolder(
             zipUri = Uri.parse(entry.uriString),
             archiveName = entry.name,
             destinationTreeUri = Uri.parse(currentFolderUri),
@@ -1099,163 +1098,25 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         archiveName: String,
         destinationTreeUri: Uri,
         password: String? = null,
-    ) {
-        if (_isUnzipping.value) return
-        viewModelScope.launch {
-            _isUnzipping.value = true
-            _unzipStatusLabel.value = "Extracting $archiveName to tablet storage…"
-            val outcome = runCatching {
-                repository.unzipUriToSafFolder(
-                    zipUri = zipUri,
-                    archiveFileName = archiveName,
-                    destinationTreeUri = destinationTreeUri,
-                    password = password,
-                ) { count, currentEntry ->
-                    _unzipStatusLabel.value = "Extracted $count: $currentEntry"
-                }
-            }
-            _isUnzipping.value = false
-            _unzipStatusLabel.value = ""
-            outcome.onSuccess { res ->
-                _archivePasswordRequest.value = null
-                refreshCurrentSafDirectoryIfMatches(destinationTreeUri)
-                repository.recordHandoff(
-                    fromMiniApp = "Tablet Storage",
-                    toMiniApp = "Tablet Storage",
-                    actionLabel = "Extract ${res.format.label} (${res.extractedFileCount} files)",
-                    artifactName = archiveName,
-                )
-                _messages.tryEmit(
-                    UiMessage.Snackbar("Extracted ${res.extractedFileCount} file(s) into ${res.destinationLabel}/"),
-                )
-            }.onFailure { err ->
-                if (err is ArchivePasswordRequiredException) {
-                    _archivePasswordRequest.value = ArchivePasswordRequest(
-                        archiveName = archiveName,
-                        target = ArchivePasswordTarget.UriToSaf(zipUri, archiveName, destinationTreeUri),
-                        errorMessage = if (err.isInvalidPassword) "Incorrect password. Please try again." else null,
-                    )
-                } else {
-                    _archivePasswordRequest.value = null
-                    _messages.tryEmit(UiMessage.Snackbar("Extract failed: ${err.message ?: "error"}"))
-                }
-            }
-        }
-    }
+    ) = archiveController.unzipUriToSafFolder(zipUri, archiveName, destinationTreeUri, password)
 
     fun unzipUriToWorkspace(
         zipUri: Uri,
         archiveName: String,
         targetFolderName: String? = null,
         password: String? = null,
-    ) {
-        if (_isUnzipping.value) return
-        val folder = targetFolderName ?: uiState.value.selectedWorkspaceFolderFilter ?: WorkspaceStorageEngine.FOLDER_IMPORTS
-        viewModelScope.launch {
-            _isUnzipping.value = true
-            _unzipStatusLabel.value = "Extracting $archiveName into /$folder…"
-            val outcome = runCatching {
-                repository.unzipUriToWorkspace(
-                    zipUri = zipUri,
-                    archiveFileName = archiveName,
-                    targetFolderName = folder,
-                    password = password,
-                ) { count, currentEntry ->
-                    _unzipStatusLabel.value = "Extracted $count: $currentEntry"
-                }
-            }
-            _isUnzipping.value = false
-            _unzipStatusLabel.value = ""
-            outcome.onSuccess { res ->
-                _archivePasswordRequest.value = null
-                _fileSourceMode.value = FileSourceMode.WORKSPACE
-                _selectedFolderFilter.value = folder
-                repository.recordHandoff(
-                    fromMiniApp = "Tablet Storage",
-                    toMiniApp = "File Manager",
-                    actionLabel = "Extract ${res.format.label} to /$folder (${res.extractedFileCount} files)",
-                    artifactName = archiveName,
-                )
-                _messages.tryEmit(
-                    UiMessage.Snackbar("Extracted ${res.extractedFileCount} file(s) into /$folder/${res.extractedFolderName}/"),
-                )
-            }.onFailure { err ->
-                if (err is ArchivePasswordRequiredException) {
-                    _archivePasswordRequest.value = ArchivePasswordRequest(
-                        archiveName = archiveName,
-                        target = ArchivePasswordTarget.UriToWorkspace(zipUri, archiveName, folder),
-                        errorMessage = if (err.isInvalidPassword) "Incorrect password. Please try again." else null,
-                    )
-                } else {
-                    _archivePasswordRequest.value = null
-                    _messages.tryEmit(UiMessage.Snackbar("Extract failed: ${err.message ?: "error"}"))
-                }
-            }
-        }
-    }
+    ) = archiveController.unzipUriToWorkspace(zipUri, archiveName, targetFolderName, password)
 
-    fun submitArchivePassword(password: String) {
-        val req = _archivePasswordRequest.value ?: return
-        _archivePasswordRequest.value = null
-        when (val target = req.target) {
-            is ArchivePasswordTarget.WorkspaceToWorkspace -> unzipWorkspaceArtifact(target.artifact, password)
-            is ArchivePasswordTarget.WorkspaceToSaf -> unzipWorkspaceArtifactToSafFolder(target.artifact, target.destinationTreeUri, password)
-            is ArchivePasswordTarget.UriToSaf -> unzipUriToSafFolder(target.zipUri, target.archiveName, target.destinationTreeUri, password)
-            is ArchivePasswordTarget.UriToWorkspace -> unzipUriToWorkspace(target.zipUri, target.archiveName, target.targetFolderName, password)
-        }
-    }
+    fun submitArchivePassword(password: String) = archiveController.submitArchivePassword(password)
 
-    fun dismissArchivePasswordRequest() {
-        _archivePasswordRequest.value = null
-    }
+    fun dismissArchivePasswordRequest() = archiveController.dismissArchivePasswordRequest()
 
     fun runBatchImageEdit(
         artifacts: List<WorkspaceArtifactEntity>,
         config: BatchEditConfig,
         fromMiniApp: String = "Image Editor",
         onComplete: (() -> Unit)? = null,
-    ) {
-        if (_isBatchProcessing.value || artifacts.isEmpty()) return
-        viewModelScope.launch {
-            _isBatchProcessing.value = true
-            _batchProgress.value = BatchEditProgress(0, artifacts.size, artifacts.first().name)
-            val activeRecipe = if (config.applyCurrentRecipe) imageEditorController.stateFlow.value.recipe else null
-            val outcome = runCatching {
-                ImageBatchProcessor.processBatch(
-                    context = getApplication(),
-                    repository = repository,
-                    artifacts = artifacts,
-                    config = config,
-                    currentRecipe = activeRecipe,
-                    onProgress = { prog -> _batchProgress.value = prog },
-                )
-            }
-            _isBatchProcessing.value = false
-            _batchProgress.value = null
-            outcome.onSuccess { res ->
-                repository.recordHandoff(
-                    fromMiniApp = fromMiniApp,
-                    toMiniApp = if (config.safDestinationTreeUri != null) "Tablet Storage" else "File Manager",
-                    actionLabel = "Batch edit (${res.succeededCount} images)",
-                    artifactName = res.destinationLabel,
-                )
-                val redactedPart = if (res.redactedItemCount > 0) {
-                    " • ${res.redactedItemCount} redacted"
-                } else {
-                    ""
-                }
-                val summary = if (res.failedCount > 0) {
-                    "Batch done: ${res.succeededCount} saved, ${res.failedCount} failed$redactedPart → ${res.destinationLabel}"
-                } else {
-                    "Batch saved ${res.succeededCount} image(s)$redactedPart → ${res.destinationLabel}"
-                }
-                _messages.tryEmit(UiMessage.Snackbar(summary))
-                onComplete?.invoke()
-            }.onFailure { err ->
-                _messages.tryEmit(UiMessage.Snackbar("Batch edit failed: ${err.message ?: "error"}"))
-            }
-        }
-    }
+    ) = batchImageController.runBatchImageEdit(artifacts, config, fromMiniApp, onComplete)
 
     fun emitSnackbarMessage(text: String) {
         _messages.tryEmit(UiMessage.Snackbar(text))
@@ -2672,4 +2533,65 @@ private data class PdfRepoMeta(
     val progressText: String,
     val inspection: PdfImportInspection?,
     val isCommitting: Boolean,
+)
+
+private data class ShellSnapshot(
+    val currentMiniApp: MiniAppId,
+    val darkThemeOverride: Boolean?,
+    val profile: UserProfileState,
+    val lastCapturedArtifact: WorkspaceArtifactEntity?,
+    val latestQrDetection: QrDetectionState?,
+    val recentHandoffs: List<HandoffEventEntity>,
+)
+
+private data class WorkspaceFilterSnapshot(
+    val workspaceFolders: List<String>,
+    val activeTargetFolder: String,
+    val selectedFolderFilter: String?,
+    val artifactFilter: ArtifactFilter,
+    val searchQuery: String,
+)
+
+private data class WorkspaceSelectionSnapshot(
+    val artifacts: List<WorkspaceArtifactEntity>,
+    val selectedArtifactId: Long?,
+    val selectedArtifactText: String,
+    val isEditingText: Boolean,
+    val fileSourceMode: FileSourceMode,
+)
+
+private data class WorkspaceSnapshot(
+    val filter: WorkspaceFilterSnapshot,
+    val selection: WorkspaceSelectionSnapshot,
+    val editedRecipeKeys: Set<String>,
+)
+
+private data class SafTreeSnapshot(
+    val pinnedFolders: List<PinnedFolderEntity>,
+    val selectedSafTree: PinnedFolderEntity?,
+    val safBreadcrumb: List<SafEntry>,
+    val safEntries: List<SafEntry>,
+)
+
+private data class SafDetailSnapshot(
+    val selectedSafEntry: SafEntry?,
+    val selectedSafText: String,
+    val isSafLoading: Boolean,
+)
+
+private data class SafSnapshot(
+    val tree: SafTreeSnapshot,
+    val detail: SafDetailSnapshot,
+)
+
+private data class OperationsSnapshot(
+    val archive: com.example.ui.files.ArchiveUiState,
+    val batch: com.example.ui.editor.BatchOperationsUiState,
+    val imageCacheBustToken: Long,
+)
+
+private data class FeatureStatesSnapshot(
+    val tutorials: TutorialUiState,
+    val updater: UpdaterUiState,
+    val remoteServers: RemoteServersUiState,
 )

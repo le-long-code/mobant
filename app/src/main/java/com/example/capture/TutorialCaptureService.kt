@@ -85,7 +85,7 @@ class TutorialCaptureService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        tutorialRepository = TutorialRepository(applicationContext)
+        tutorialRepository = com.example.core.di.AppContainer.get(applicationContext).tutorialRepository
         notificationManager = getSystemService(NotificationManager::class.java)
         ensureNotificationChannel()
     }
