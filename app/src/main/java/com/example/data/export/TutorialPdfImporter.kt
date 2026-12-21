@@ -6,8 +6,8 @@ import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
-import android.provider.OpenableColumns
 import com.example.capture.OcrAndRedactionEngine
+import com.example.data.storage.ContentUriUtils
 import com.example.data.local.TutorialProjectEntity
 import com.example.data.local.TutorialStepEntity
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -594,16 +594,7 @@ class TutorialPdfImporter(private val context: Context) {
         return scaled
     }
 
-    private fun queryDisplayName(uri: Uri): String? {
-        return runCatching {
-            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (idx >= 0) cursor.getString(idx) else null
-                } else null
-            }
-        }.getOrNull()
-    }
+    private fun queryDisplayName(uri: Uri): String? = ContentUriUtils.queryDisplayName(context, uri)
 
     companion object {
         const val MIN_EMBEDDED_TEXT_CHARS = 24

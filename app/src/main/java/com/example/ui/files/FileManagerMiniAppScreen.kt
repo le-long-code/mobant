@@ -1,8 +1,8 @@
 package com.example.ui.files
 
 import android.net.Uri
-import android.provider.OpenableColumns
 import android.text.format.Formatter
+import com.example.data.storage.ContentUriUtils
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -135,11 +135,7 @@ fun FileManagerMiniAppScreen(
         contract = ActivityResultContracts.OpenDocument(),
     ) { zipUri ->
         if (zipUri != null) {
-            val name = runCatching {
-                context.contentResolver.query(zipUri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                    if (c.moveToFirst()) c.getString(0) else null
-                }
-            }.getOrNull() ?: "archive.zip"
+            val name = ContentUriUtils.queryDisplayName(context, zipUri) ?: "archive.zip"
             val mime = context.contentResolver.getType(zipUri).orEmpty()
             if (ZipArchiveExtractor.isSupportedArchive(mime, name)) {
                 pendingZipToExtract = zipUri to name

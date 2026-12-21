@@ -3,7 +3,6 @@ package com.example.data.storage
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import java.io.File
 import java.io.IOException
@@ -295,14 +294,7 @@ class WorkspaceStorageEngine(private val context: Context) {
         }
     }
 
-    private fun queryDisplayName(uri: Uri): String? {
-        return context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0) cursor.getString(idx) else null
-            } else null
-        }
-    }
+    private fun queryDisplayName(uri: Uri): String? = ContentUriUtils.queryDisplayName(context, uri)
 
     private fun inferDefaultName(mimeType: String): String {
         val ts = System.currentTimeMillis()

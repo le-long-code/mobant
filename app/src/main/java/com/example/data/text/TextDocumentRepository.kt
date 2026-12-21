@@ -2,8 +2,8 @@ package com.example.data.text
 
 import android.content.Context
 import android.net.Uri
-import android.provider.OpenableColumns
 import com.example.core.miniapp.ArtifactKind
+import com.example.data.storage.ContentUriUtils
 import com.example.data.local.MobantDatabase
 import com.example.data.local.TextDocumentEntity
 import com.example.data.local.WorkspaceArtifactEntity
@@ -510,12 +510,5 @@ class TextDocumentRepository(
 
     fun getWorkspaceShareUri(relativePath: String): Uri = storage.getShareUri(relativePath)
 
-    private fun queryDisplayName(uri: Uri): String? = runCatching {
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) {
-                val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0) c.getString(idx) else null
-            } else null
-        }
-    }.getOrNull()
+    private fun queryDisplayName(uri: Uri): String? = ContentUriUtils.queryDisplayName(context, uri)
 }

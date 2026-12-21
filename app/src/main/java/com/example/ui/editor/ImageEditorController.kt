@@ -1,11 +1,8 @@
 package com.example.ui.editor
 
 import android.app.Application
-import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
-import androidx.core.content.FileProvider
-import com.example.core.miniapp.ArtifactKind
 import com.example.data.image.CropAspectRatio
 import com.example.data.image.ExportResizePreset
 import com.example.data.image.ImageAdjustments
@@ -21,14 +18,11 @@ import com.example.data.image.MarkupTool
 import com.example.data.image.NormalizedCropRect
 import com.example.data.image.NormalizedPoint
 import com.example.data.image.TextOverlayItem
-import com.example.data.local.ImageEditRecipeEntity
-import com.example.data.local.TutorialStepEntity
 import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.repository.MobantRepository
 import com.example.data.repository.TutorialRepository
 import com.example.data.storage.WorkspaceStorageEngine
 import com.example.ui.viewmodel.UiMessage
-import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -71,11 +65,21 @@ class ImageEditorController(
     private var basePreviewBitmap: Bitmap? = null
     private var loadSourceJob: Job? = null
     private var renderJob: Job? = null
-    private var autoSaveRecipeJob: Job? = null
     private var nextOverlayId = System.currentTimeMillis()
 
+    private val exportDelegate = ImageEditorExportDelegate(
+        application = application,
+        repository = repository,
+        scope = scope,
+        stateFlow = _stateFlow,
+        emitMessage = emitMessage,
+        reopenSource = { source, fromMiniApp, restore ->
+            openSource(source, fromMiniApp = fromMiniApp, restoreSavedRecipe = restore)
+        },
+    )
+
     fun openSource(source: ImageEditorSource, fromMiniApp: String, restoreSavedRecipe: Boolean = true) {
-        autoSaveRecipeJob?.cancel()
+        exportDelegate.cancelAutoSave()
         renderJob?.cancel()
         loadSourceJob?.cancel()
         basePreviewBitmap = null
@@ -211,17 +215,17 @@ class ImageEditorController(
 
     fun setExportFormat(format: ImageExportFormat) {
         _stateFlow.update { it.copy(exportFormat = format) }
-        scheduleAutoSaveRecipe()
+        exportDelegate.scheduleAutoSaveRecipe()
     }
 
     fun setExportQuality(quality: Int) {
         _stateFlow.update { it.copy(exportQuality = quality.coerceIn(10, 100)) }
-        scheduleAutoSaveRecipe()
+        exportDelegate.scheduleAutoSaveRecipe()
     }
 
     fun setExportResize(preset: ExportResizePreset) {
         _stateFlow.update { it.copy(exportResize = preset) }
-        scheduleAutoSaveRecipe()
+        exportDelegate.scheduleAutoSaveRecipe()
     }
 
     fun updateAdjustments(transform: (ImageAdjustments) -> ImageAdjustments, pushUndo: Boolean = false) {
@@ -391,7 +395,7 @@ class ImageEditorController(
             )
         }
         scheduleRender(debounceMs = 0L)
-        scheduleAutoSaveRecipe()
+        exportDelegate.scheduleAutoSaveRecipe()
     }
 
     fun redo() {
@@ -405,7 +409,7 @@ class ImageEditorController(
             )
         }
         scheduleRender(debounceMs = 0L)
-        scheduleAutoSaveRecipe()
+        exportDelegate.scheduleAutoSaveRecipe()
     }
 
     fun resetAll() {
@@ -413,226 +417,30 @@ class ImageEditorController(
         clearSavedRecipe(showSnackbar = false)
     }
 
-    fun saveRecipeOnly(showSnackbar: Boolean = true) {
-        val state = _stateFlow.value
-        val source = state.source ?: return
-        scope.launch {
-            persistRecipeNow(source, state)
-            if (showSnackbar) {
-                emitMessage(UiMessage.Snackbar("Saved non-destructive recipe for ${source.displayName}"))
-            }
-        }
-    }
+    fun saveRecipeOnly(showSnackbar: Boolean = true) =
+        exportDelegate.saveRecipeOnly(showSnackbar)
 
-    fun clearSavedRecipe(showSnackbar: Boolean = true) {
-        val source = _stateFlow.value.source ?: return
-        autoSaveRecipeJob?.cancel()
-        scope.launch {
-            repository.deleteImageEditRecipe(sourceKeyFor(source))
-            _stateFlow.update { it.copy(hasSavedRecipe = false, recipeSavedAtEpochMs = null) }
-            if (showSnackbar) {
-                emitMessage(UiMessage.Snackbar("Cleared saved recipe for ${source.displayName}"))
-            }
-        }
-    }
+    fun clearSavedRecipe(showSnackbar: Boolean = true) =
+        exportDelegate.clearSavedRecipe(showSnackbar)
 
     fun saveAsNewWorkspaceCopy(
         targetFolder: String = WorkspaceStorageEngine.FOLDER_CAPTURES,
         onSaved: ((WorkspaceArtifactEntity) -> Unit)? = null,
-    ) {
-        val state = _stateFlow.value
-        val source = state.source ?: return
-        scope.launch {
-            _stateFlow.update { it.copy(isSaving = true) }
-            val result = runCatching {
-                val bytes = renderExportBytes(source, state)
-                val baseName = source.displayName.substringBeforeLast('.', source.displayName)
-                    .replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
-                    .take(36)
-                    .ifEmpty { "edited" }
-                val outName = "${baseName}_edited.${state.exportFormat.extension}"
-                val file = withContext(Dispatchers.IO) {
-                    val target = repository.storageEngine.createTargetFile(targetFolder, outName)
-                    target.writeBytes(bytes)
-                    target
-                }
-                val artifact = repository.registerCapturedMedia(
-                    file = file,
-                    folderName = targetFolder,
-                    kind = ArtifactKind.PHOTO,
-                    mimeType = state.exportFormat.mimeType,
-                    summary = "Edited in Image Editor from ${source.displayName}",
-                    tags = "edited,image_editor",
-                )
-                repository.recordHandoff(
-                    fromMiniApp = "Image Editor",
-                    toMiniApp = "File Manager",
-                    actionLabel = "Save edited image",
-                    artifactName = artifact.name,
-                )
-                artifact
-            }
-            _stateFlow.update { it.copy(isSaving = false) }
-            result.onSuccess { artifact ->
-                onSaved?.invoke(artifact)
-                emitMessage(
-                    UiMessage.Snackbar(
-                        text = "Saved ${artifact.name} to /$targetFolder",
-                        actionLabel = "Open in Files",
-                        targetArtifactId = artifact.id,
-                        targetFolder = artifact.folderName,
-                    ),
-                )
-            }.onFailure { err ->
-                emitMessage(UiMessage.Snackbar("Save failed: ${err.message ?: "error"}"))
-            }
-        }
-    }
+    ) = exportDelegate.saveAsNewWorkspaceCopy(targetFolder, onSaved)
 
-    fun overwriteSource(onComplete: (() -> Unit)? = null) {
-        val state = _stateFlow.value
-        val source = state.source ?: return
-        if (!source.canOverwrite) {
-            saveAsNewWorkspaceCopy()
-            return
-        }
-        scope.launch {
-            _stateFlow.update { it.copy(isSaving = true) }
-            val outcome = runCatching {
-                val bytes = renderExportBytes(source, state)
-                withContext(Dispatchers.IO) {
-                    when (source) {
-                        is ImageEditorSource.WorkspaceArtifact -> {
-                            source.file.writeBytes(bytes)
-                            repository.updateArtifactSizeAndTimestamp(source.artifact, source.file.length())
-                            repository.recordHandoff(
-                                fromMiniApp = "Image Editor",
-                                toMiniApp = "File Manager",
-                                actionLabel = "Update image in place",
-                                artifactName = source.artifact.name,
-                            )
-                        }
-                        is ImageEditorSource.TutorialStep -> {
-                            source.file.writeBytes(bytes)
-                            source.step.artifactId?.let { artId ->
-                                repository.updateArtifactSizeById(artId, source.file.length())
-                            }
-                            repository.recordHandoff(
-                                fromMiniApp = "Image Editor",
-                                toMiniApp = "Tutorials",
-                                actionLabel = "Update step screenshot",
-                                artifactName = source.step.stepTitle,
-                            )
-                        }
-                        is ImageEditorSource.SafImage -> {
-                            val uri = Uri.parse(source.entry.uriString)
-                            val out = application.contentResolver.openOutputStream(uri, "wt")
-                                ?: application.contentResolver.openOutputStream(uri)
-                                ?: throw IllegalStateException("File is read-only")
-                            out.use { it.write(bytes) }
-                        }
-                        else -> throw IllegalStateException("Source cannot be overwritten")
-                    }
-                }
-            }
-            _stateFlow.update {
-                it.copy(
-                    isSaving = false,
-                    cacheBustToken = if (outcome.isSuccess) System.currentTimeMillis() else it.cacheBustToken,
-                )
-            }
-            outcome.onSuccess {
-                // Baked into the source image, so clear the stored recipe to avoid double-applying edits later
-                repository.deleteImageEditRecipe(sourceKeyFor(source))
-                openSource(source, fromMiniApp = "", restoreSavedRecipe = false)
-                emitMessage(UiMessage.Snackbar("Updated ${source.displayName}"))
-                onComplete?.invoke()
-            }.onFailure { err ->
-                emitMessage(UiMessage.Snackbar("Overwrite failed: ${err.message ?: "error"}"))
-            }
-        }
-    }
+    fun overwriteSource(onComplete: (() -> Unit)? = null) =
+        exportDelegate.overwriteSource(onComplete)
 
-    fun exportToUri(destinationUri: Uri) {
-        val state = _stateFlow.value
-        val source = state.source ?: return
-        scope.launch {
-            _stateFlow.update { it.copy(isSaving = true) }
-            val outcome = runCatching {
-                val bytes = renderExportBytes(source, state)
-                withContext(Dispatchers.IO) {
-                    val out = application.contentResolver.openOutputStream(destinationUri)
-                        ?: throw IllegalStateException("Unable to open destination URI")
-                    out.use { it.write(bytes) }
-                }
-            }
-            _stateFlow.update { it.copy(isSaving = false) }
-            outcome.onSuccess {
-                emitMessage(UiMessage.Snackbar("Exported edited image to tablet storage"))
-            }.onFailure { err ->
-                emitMessage(UiMessage.Snackbar("Export failed: ${err.message ?: "error"}"))
-            }
-        }
-    }
+    fun exportToUri(destinationUri: Uri) =
+        exportDelegate.exportToUri(destinationUri)
 
-    fun shareEditedImage() {
-        val state = _stateFlow.value
-        val source = state.source ?: return
-        scope.launch {
-            _stateFlow.update { it.copy(isSaving = true) }
-            val outcome = runCatching {
-                val bytes = renderExportBytes(source, state)
-                withContext(Dispatchers.IO) {
-                    val shareDir = File(application.cacheDir, "editor_shares").apply { mkdirs() }
-                    val baseName = source.displayName.substringBeforeLast('.', "mobant_edit")
-                        .replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
-                    val shareFile = File(shareDir, "${baseName}_edited.${state.exportFormat.extension}")
-                    shareFile.writeBytes(bytes)
-                    FileProvider.getUriForFile(
-                        application,
-                        "${application.packageName}.fileprovider",
-                        shareFile,
-                    )
-                }
-            }
-            _stateFlow.update { it.copy(isSaving = false) }
-            outcome.onSuccess { uri ->
-                val intent = Intent(Intent.ACTION_SEND).apply {
-                    type = state.exportFormat.mimeType
-                    putExtra(Intent.EXTRA_STREAM, uri)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                val chooser = Intent.createChooser(intent, "Share Edited Image").apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                application.startActivity(chooser)
-            }.onFailure { err ->
-                emitMessage(UiMessage.Snackbar("Share failed: ${err.message ?: "error"}"))
-            }
-        }
-    }
+    fun shareEditedImage() =
+        exportDelegate.shareEditedImage()
 
     fun getOriginalPreviewBitmap(): Bitmap? = basePreviewBitmap
 
-    fun saveTempBitmapAndOpen(bitmap: Bitmap, label: String, fromMiniApp: String) {
-        scope.launch {
-            val file = withContext(Dispatchers.IO) {
-                val dir = File(application.cacheDir, "editor_incoming").apply { mkdirs() }
-                val clean = label.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(32).ifEmpty { "frame" }
-                val out = File(dir, "${clean}_${System.currentTimeMillis()}.png")
-                out.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                out
-            }
-            openSource(
-                source = ImageEditorSource.LocalFile(
-                    file = file,
-                    displayName = "$label.png",
-                    originLabel = fromMiniApp,
-                ),
-                fromMiniApp = fromMiniApp,
-            )
-        }
-    }
+    fun saveTempBitmapAndOpen(bitmap: Bitmap, label: String, fromMiniApp: String) =
+        exportDelegate.saveTempBitmapAndOpen(bitmap, label, fromMiniApp)
 
     private fun updateRecipe(pushUndo: Boolean, transform: (ImageEditRecipe) -> ImageEditRecipe) {
         _stateFlow.update { state ->
@@ -645,39 +453,7 @@ class ImageEditorController(
             )
         }
         scheduleRender(debounceMs = if (pushUndo) 0L else 45L)
-        scheduleAutoSaveRecipe()
-    }
-
-    private fun scheduleAutoSaveRecipe() {
-        val state = _stateFlow.value
-        val source = state.source ?: return
-        autoSaveRecipeJob?.cancel()
-        autoSaveRecipeJob = scope.launch {
-            delay(700L)
-            persistRecipeNow(source, _stateFlow.value)
-        }
-    }
-
-    private suspend fun persistRecipeNow(source: ImageEditorSource, state: ImageEditorUiState) {
-        val key = sourceKeyFor(source)
-        if (state.recipe.isPristine) {
-            repository.deleteImageEditRecipe(key)
-            _stateFlow.update { it.copy(hasSavedRecipe = false, recipeSavedAtEpochMs = null) }
-            return
-        }
-        val now = System.currentTimeMillis()
-        repository.saveImageEditRecipe(
-            ImageEditRecipeEntity(
-                sourceKey = key,
-                displayName = source.displayName,
-                recipeJson = ImageEditRecipeCodec.encode(state.recipe),
-                exportFormat = state.exportFormat.name,
-                exportQuality = state.exportQuality,
-                exportResize = state.exportResize.name,
-                updatedAtEpochMs = now,
-            ),
-        )
-        _stateFlow.update { it.copy(hasSavedRecipe = true, recipeSavedAtEpochMs = now) }
+        exportDelegate.scheduleAutoSaveRecipe()
     }
 
     private fun scheduleRender(debounceMs: Long) {
@@ -735,31 +511,6 @@ class ImageEditorController(
                 }
             }
             _filterThumbnails.value = map
-        }
-    }
-
-    private suspend fun renderExportBytes(source: ImageEditorSource, state: ImageEditorUiState): ByteArray {
-        return withContext(Dispatchers.Default) {
-            val fullRes = ImageProcessingEngine.loadBitmap(
-                context = application,
-                source = source,
-                maxEdge = ImageProcessingEngine.EXPORT_MAX_EDGE,
-            ) ?: throw IllegalStateException("Unable to decode full-resolution source")
-
-            val rendered = ImageProcessingEngine.renderFullPipeline(
-                source = fullRes,
-                recipe = state.recipe,
-                includeOverlays = true,
-            )
-            val bytes = ImageProcessingEngine.encodeBitmap(
-                bitmap = rendered,
-                format = state.exportFormat,
-                quality = state.exportQuality,
-                resizePreset = state.exportResize,
-            )
-            if (rendered !== fullRes && !rendered.isRecycled) rendered.recycle()
-            if (!fullRes.isRecycled) fullRes.recycle()
-            bytes
         }
     }
 

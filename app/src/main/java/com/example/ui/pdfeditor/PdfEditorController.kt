@@ -3,8 +3,8 @@ package com.example.ui.pdfeditor
 import android.app.Application
 import android.graphics.Bitmap
 import android.net.Uri
-import android.provider.OpenableColumns
 import com.example.capture.RedactionStyle
+import com.example.data.storage.ContentUriUtils
 import com.example.data.export.PdfRepoCodec
 import com.example.data.local.PdfEditRecipeEntity
 import com.example.data.local.WorkspaceArtifactEntity
@@ -579,15 +579,9 @@ class PdfEditorController(
         return "${stem}_edited.pdf"
     }
 
-    private fun resolveUriDisplayName(uri: Uri): String? = runCatching {
-        application.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) c.getString(0) else null
-        }
-    }.getOrNull()
+    private fun resolveUriDisplayName(uri: Uri): String? =
+        ContentUriUtils.queryDisplayName(application, uri)
 
-    private fun resolveUriSize(uri: Uri): Long = runCatching {
-        application.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
-            if (c.moveToFirst()) c.getLong(0) else 0L
-        } ?: 0L
-    }.getOrDefault(0L)
+    private fun resolveUriSize(uri: Uri): Long =
+        ContentUriUtils.queryFileSize(application, uri)
 }

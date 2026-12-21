@@ -1,7 +1,7 @@
 package com.example.ui.editor
 
 import android.graphics.Bitmap
-import android.provider.OpenableColumns
+import com.example.data.storage.ContentUriUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -118,11 +118,7 @@ fun ImageEditorMiniAppScreen(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
         if (uri != null) {
-            val name = runCatching {
-                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                    if (c.moveToFirst()) c.getString(0) else null
-                }
-            }.getOrNull() ?: "picked_image.jpg"
+            val name = ContentUriUtils.queryDisplayName(context, uri) ?: "picked_image.jpg"
             controller.openSource(
                 source = ImageEditorSource.ExternalUri(uri = uri, displayName = name, originLabel = "Photo Picker"),
                 fromMiniApp = "Photo Picker",
