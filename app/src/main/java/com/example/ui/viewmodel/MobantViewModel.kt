@@ -24,6 +24,8 @@ import com.example.capture.TutorialCaptureTileService
 import com.example.capture.TutorialSlideTriage
 import com.example.capture.TutorialTriageReport
 import com.example.core.miniapp.ArtifactKind
+import com.example.core.miniapp.HandoffAction
+import com.example.core.miniapp.HandoffRouter
 import com.example.core.miniapp.MiniAppId
 import com.example.core.profile.ProfileFeatureGroup
 import com.example.core.profile.ProfileFeatureKey
@@ -392,6 +394,20 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         mobantRepository = repository,
         scope = viewModelScope,
         emitMessage = { _messages.tryEmit(it) },
+    )
+
+    val handoffRouter = HandoffRouter(
+        navigateTo = { target -> _currentMiniApp.value = target },
+        logHandoff = { from, to, action, artifactName ->
+            viewModelScope.launch {
+                repository.recordHandoff(
+                    fromMiniApp = from,
+                    toMiniApp = to,
+                    actionLabel = action,
+                    artifactName = artifactName,
+                )
+            }
+        },
     )
 
     val remoteServersController = RemoteServersController(
@@ -826,13 +842,10 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
     fun handoffCaptureIntoFolder(folderName: String) {
         viewModelScope.launch {
             repository.setActiveTargetFolder(folderName)
-            repository.recordHandoff(
-                fromMiniApp = "File Manager",
-                toMiniApp = "Camera",
-                actionLabel = "Capture into /$folderName",
-                artifactName = "/$folderName",
+            handoffRouter.dispatch(
+                source = MiniAppId.FILES,
+                action = HandoffAction.CaptureIntoFolder(folderName = folderName),
             )
-            _currentMiniApp.value = MiniAppId.CAMERA
         }
     }
 
@@ -842,13 +855,15 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
             _selectedFolderFilter.value = artifact.folderName
             _artifactFilter.value = ArtifactFilter.ALL
             selectWorkspaceArtifact(artifact)
-            repository.recordHandoff(
-                fromMiniApp = fromMiniApp,
-                toMiniApp = "File Manager",
-                actionLabel = "Inspect artifact",
-                artifactName = artifact.name,
+            handoffRouter.dispatch(
+                source = MiniAppId.CAMERA,
+                overrideSourceLabel = fromMiniApp,
+                action = HandoffAction.OpenArtifactInFiles(
+                    artifactId = artifact.id,
+                    folderName = artifact.folderName,
+                    artifactName = artifact.name,
+                ),
             )
-            _currentMiniApp.value = MiniAppId.FILES
         }
     }
 
@@ -865,7 +880,11 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
             source = ImageEditorSource.WorkspaceArtifact(artifact = artifact, file = file),
             fromMiniApp = fromMiniApp,
         )
-        _currentMiniApp.value = MiniAppId.IMAGE_EDITOR
+        handoffRouter.dispatch(
+            source = MiniAppId.FILES,
+            overrideSourceLabel = fromMiniApp,
+            action = HandoffAction.EditImageInEditor(sourceLabel = artifact.name, fromMiniApp = fromMiniApp),
+        )
     }
 
     fun handoffEditTutorialStepImage(step: TutorialStepEntity, fromMiniApp: String = "Tutorials") {
@@ -875,7 +894,11 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
             source = ImageEditorSource.TutorialStep(step = step, file = file),
             fromMiniApp = fromMiniApp,
         )
-        _currentMiniApp.value = MiniAppId.IMAGE_EDITOR
+        handoffRouter.dispatch(
+            source = MiniAppId.TUTORIALS,
+            overrideSourceLabel = fromMiniApp,
+            action = HandoffAction.EditImageInEditor(sourceLabel = step.stepTitle, fromMiniApp = fromMiniApp),
+        )
     }
 
     fun handoffEditSafImage(entry: SafEntry, fromMiniApp: String = "Tablet Storage") {
@@ -883,12 +906,20 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
             source = ImageEditorSource.SafImage(entry = entry),
             fromMiniApp = fromMiniApp,
         )
-        _currentMiniApp.value = MiniAppId.IMAGE_EDITOR
+        handoffRouter.dispatch(
+            source = MiniAppId.FILES,
+            overrideSourceLabel = fromMiniApp,
+            action = HandoffAction.EditImageInEditor(sourceLabel = entry.name, fromMiniApp = fromMiniApp),
+        )
     }
 
     fun handoffEditBitmapInEditor(bitmap: android.graphics.Bitmap, label: String, fromMiniApp: String) {
         imageEditorController.saveTempBitmapAndOpen(bitmap = bitmap, label = label, fromMiniApp = fromMiniApp)
-        _currentMiniApp.value = MiniAppId.IMAGE_EDITOR
+        handoffRouter.dispatch(
+            source = MiniAppId.PDF_EDITOR,
+            overrideSourceLabel = fromMiniApp,
+            action = HandoffAction.EditImageInEditor(sourceLabel = label, fromMiniApp = fromMiniApp),
+        )
     }
 
     fun handoffEditWorkspacePdf(artifact: WorkspaceArtifactEntity, fromMiniApp: String) {
@@ -897,7 +928,11 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
             fromMiniApp = fromMiniApp,
             initialMode = PdfWorkspaceMode.EDIT,
         )
-        _currentMiniApp.value = MiniAppId.PDF_EDITOR
+        handoffRouter.dispatch(
+            source = MiniAppId.FILES,
+            overrideSourceLabel = fromMiniApp,
+            action = HandoffAction.EditPdfInEditor(sourceLabel = artifact.name, fromMiniApp = fromMiniApp),
+        )
     }
 
     fun handoffInspectWorkspacePdf(
@@ -910,7 +945,15 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
             fromMiniApp = fromMiniApp,
             initialMode = if (openFormatLab) PdfWorkspaceMode.FORMAT_LAB else PdfWorkspaceMode.INSPECT,
         )
-        _currentMiniApp.value = MiniAppId.PDF_EDITOR
+        handoffRouter.dispatch(
+            source = MiniAppId.FILES,
+            overrideSourceLabel = fromMiniApp,
+            action = HandoffAction.InspectPdfInEditor(
+                sourceLabel = artifact.name,
+                fromMiniApp = fromMiniApp,
+                openFormatLab = openFormatLab,
+            ),
+        )
     }
 
     fun handoffEditSafPdf(uri: Uri, fromMiniApp: String = "Tablet Storage", openFormatLab: Boolean = false) {
@@ -919,17 +962,43 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
             fromMiniApp = fromMiniApp,
             initialMode = if (openFormatLab) PdfWorkspaceMode.FORMAT_LAB else PdfWorkspaceMode.EDIT,
         )
-        _currentMiniApp.value = MiniAppId.PDF_EDITOR
+        handoffRouter.dispatch(
+            source = MiniAppId.FILES,
+            overrideSourceLabel = fromMiniApp,
+            action = if (openFormatLab) {
+                HandoffAction.InspectPdfInEditor(
+                    sourceLabel = uri.lastPathSegment ?: "document.pdf",
+                    fromMiniApp = fromMiniApp,
+                    openFormatLab = true,
+                )
+            } else {
+                HandoffAction.EditPdfInEditor(
+                    sourceLabel = uri.lastPathSegment ?: "document.pdf",
+                    fromMiniApp = fromMiniApp,
+                )
+            },
+        )
     }
 
     fun handoffEditWorkspaceText(artifact: WorkspaceArtifactEntity, fromMiniApp: String = "File Manager") {
         textEditorController.openWorkspaceArtifact(artifact = artifact, fromMiniApp = fromMiniApp)
-        _currentMiniApp.value = MiniAppId.TEXT_EDITOR
+        handoffRouter.dispatch(
+            source = MiniAppId.FILES,
+            overrideSourceLabel = fromMiniApp,
+            action = HandoffAction.EditTextInEditor(sourceLabel = artifact.name, fromMiniApp = fromMiniApp),
+        )
     }
 
     fun handoffEditSafText(uri: Uri, fromMiniApp: String = "Tablet Storage") {
         textEditorController.openSafDocument(uri = uri, persistPermission = true, fromMiniApp = fromMiniApp)
-        _currentMiniApp.value = MiniAppId.TEXT_EDITOR
+        handoffRouter.dispatch(
+            source = MiniAppId.FILES,
+            overrideSourceLabel = fromMiniApp,
+            action = HandoffAction.EditTextInEditor(
+                sourceLabel = uri.lastPathSegment ?: "document.txt",
+                fromMiniApp = fromMiniApp,
+            ),
+        )
     }
 
     fun unzipWorkspaceArtifact(artifact: WorkspaceArtifactEntity, password: String? = null) {
@@ -1872,13 +1941,13 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
     fun handoffCapturePhotosForTutorials() {
         viewModelScope.launch {
             repository.setActiveTargetFolder(WorkspaceStorageEngine.FOLDER_CAPTURES)
-            repository.recordHandoff(
-                fromMiniApp = "Tutorials",
-                toMiniApp = "Camera",
-                actionLabel = "Capture step photo",
-                artifactName = "/${WorkspaceStorageEngine.FOLDER_CAPTURES}",
+            handoffRouter.dispatch(
+                source = MiniAppId.TUTORIALS,
+                action = HandoffAction.CaptureIntoFolder(
+                    folderName = WorkspaceStorageEngine.FOLDER_CAPTURES,
+                    actionLabel = "Capture step photo",
+                ),
             )
-            _currentMiniApp.value = MiniAppId.CAMERA
         }
     }
 
@@ -2489,6 +2558,11 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
                 mimeType = artifact.mimeType,
                 sizeBytes = artifact.sizeBytes,
             ),
+        )
+        handoffRouter.dispatch(
+            source = MiniAppId.FILES,
+            overrideSourceLabel = fromMiniApp,
+            action = HandoffAction.SendToRemoteServer(fileName = artifact.name, fromMiniApp = fromMiniApp),
         )
     }
 

@@ -36,9 +36,10 @@ class ImageEditorController(
     private val tutorialRepository: TutorialRepository,
     private val scope: CoroutineScope,
     private val emitMessage: (UiMessage) -> Unit,
-) {
+) : com.example.core.miniapp.MiniAppController<ImageEditorUiState> {
     private val _stateFlow = MutableStateFlow(ImageEditorUiState())
     val stateFlow: StateFlow<ImageEditorUiState> = _stateFlow.asStateFlow()
+    override val uiState: StateFlow<ImageEditorUiState> get() = stateFlow
 
     private val _previewBitmap = MutableStateFlow<Bitmap?>(null)
     val previewBitmap: StateFlow<Bitmap?> = _previewBitmap.asStateFlow()

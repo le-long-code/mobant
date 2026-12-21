@@ -2,16 +2,19 @@ package com.example.ui.updater
 
 import android.app.Application
 import android.content.Context
+import com.example.core.miniapp.MiniAppController
 import com.example.core.miniapp.MiniAppId
 import com.example.data.repository.MobantRepository
 import com.example.data.updater.AppUpdateManager
 import com.example.data.updater.ReleaseFetchResult
 import com.example.ui.viewmodel.UiMessage
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class UpdaterController(
@@ -19,7 +22,7 @@ class UpdaterController(
     private val repository: MobantRepository,
     private val scope: CoroutineScope,
     private val emitMessage: (UiMessage) -> Unit,
-) {
+) : MiniAppController<UpdaterUiState> {
     private val installedInfo = AppUpdateManager.readInstalledBuildInfo(application)
 
     private val _status = MutableStateFlow(UpdateCheckStatus.IDLE)
@@ -58,7 +61,7 @@ class UpdaterController(
         )
     }
 
-    val stateFlow: Flow<UpdaterUiState> = combine(
+    val stateFlow: StateFlow<UpdaterUiState> = combine(
         repository.githubRepoSlug,
         repository.autoCheckUpdates,
         repository.lastUpdateCheckAtMs,
@@ -89,7 +92,17 @@ class UpdaterController(
             latestRelease = latest,
             selectedRelease = selected,
         )
-    }
+    }.stateIn(
+        scope = scope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = UpdaterUiState(
+            installedVersionCode = installedInfo.versionCode,
+            installedVersionName = installedInfo.versionName,
+            applicationId = installedInfo.applicationId,
+        ),
+    )
+
+    override val uiState: StateFlow<UpdaterUiState> get() = stateFlow
 
     fun startAutoCheckIfEnabled() {
         scope.launch {

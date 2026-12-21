@@ -39,12 +39,13 @@ class PdfEditorController(
     private val scope: CoroutineScope,
     private val emitMessage: (UiMessage) -> Unit,
     private val onSendBitmapToImageEditor: (Bitmap, String, String) -> Unit = { _, _, _ -> },
-) {
+) : com.example.core.miniapp.MiniAppController<PdfEditorUiState> {
     val renderPool = PdfRenderPool(application.applicationContext)
     private val exportEngine = PdfExportEngine(application.applicationContext, renderPool)
 
     private val _stateFlow = MutableStateFlow(PdfEditorUiState())
     val stateFlow: StateFlow<PdfEditorUiState> = _stateFlow.asStateFlow()
+    override val uiState: StateFlow<PdfEditorUiState> get() = stateFlow
 
     private val _activeDebugFrames = MutableStateFlow<PatchVisualDebugFrames?>(null)
     val activeDebugFrames: StateFlow<PatchVisualDebugFrames?> = _activeDebugFrames.asStateFlow()

@@ -25,12 +25,13 @@ class TextEditorController(
     private val emitMessage: (UiMessage) -> Unit,
     private val onRequestOpenSafPicker: () -> Unit = {},
     private val onRequestOpenNewDialog: () -> Unit = {},
-) {
+) : com.example.core.miniapp.MiniAppController<TextEditorUiState> {
     val repository = TextDocumentRepository(application.applicationContext, mobantRepository)
     private val undoHistory = UndoRedoHistory(maxEntries = 60, coalesceWindowMs = 700L)
 
     private val _stateFlow = MutableStateFlow(TextEditorUiState())
     val stateFlow: StateFlow<TextEditorUiState> = _stateFlow.asStateFlow()
+    override val uiState: StateFlow<TextEditorUiState> get() = stateFlow
 
     private var computeJob: Job? = null
     private var draftSaveJob: Job? = null

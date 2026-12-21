@@ -39,13 +39,14 @@ class RemoteServersController(
     private val mobantRepository: MobantRepository,
     private val onNotify: (String) -> Unit,
     private val onHandoffLogged: suspend (from: String, to: String, action: String, artifactName: String) -> Unit,
-) {
+) : com.example.core.miniapp.MiniAppController<RemoteServersUiState> {
     val repository = RemoteRepository(context)
     private val sshEngine = SshSftpEngine()
     private val httpsEngine = HttpsClientEngine()
 
     private val _state = MutableStateFlow(RemoteServersUiState())
     val state: StateFlow<RemoteServersUiState> = _state.asStateFlow()
+    override val uiState: StateFlow<RemoteServersUiState> get() = state
 
     private var activeTransferJob: Job? = null
     private var pendingRetryAction: (() -> Unit)? = null

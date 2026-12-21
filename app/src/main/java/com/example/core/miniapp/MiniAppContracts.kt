@@ -59,38 +59,78 @@ object MiniAppRegistry {
 }
 
 sealed interface HandoffAction {
+    val targetMiniApp: MiniAppId
+    val actionLabel: String
+    val artifactName: String
+    val shouldNavigate: Boolean get() = true
+    val shouldLog: Boolean get() = true
+
     data class OpenArtifactInFiles(
         val artifactId: Long,
         val folderName: String,
-    ) : HandoffAction
+        override val artifactName: String = "/$folderName",
+        override val actionLabel: String = "Inspect artifact",
+    ) : HandoffAction {
+        override val targetMiniApp: MiniAppId = MiniAppId.FILES
+    }
 
     data class CaptureIntoFolder(
         val folderName: String,
-    ) : HandoffAction
+        override val actionLabel: String = "Capture into /$folderName",
+    ) : HandoffAction {
+        override val targetMiniApp: MiniAppId = MiniAppId.CAMERA
+        override val artifactName: String = "/$folderName"
+    }
 
     data class EditImageInEditor(
         val sourceLabel: String,
         val fromMiniApp: String,
-    ) : HandoffAction
+    ) : HandoffAction {
+        override val targetMiniApp: MiniAppId = MiniAppId.IMAGE_EDITOR
+        override val actionLabel: String = "Edit image"
+        override val artifactName: String = sourceLabel
+        override val shouldLog: Boolean = false
+    }
 
     data class EditPdfInEditor(
         val sourceLabel: String,
         val fromMiniApp: String,
-    ) : HandoffAction
+    ) : HandoffAction {
+        override val targetMiniApp: MiniAppId = MiniAppId.PDF_EDITOR
+        override val actionLabel: String = "Edit PDF"
+        override val artifactName: String = sourceLabel
+        override val shouldLog: Boolean = false
+    }
 
     data class InspectPdfInEditor(
         val sourceLabel: String,
         val fromMiniApp: String,
         val openFormatLab: Boolean = false,
-    ) : HandoffAction
+    ) : HandoffAction {
+        override val targetMiniApp: MiniAppId = MiniAppId.PDF_EDITOR
+        override val actionLabel: String = if (openFormatLab) "Audit PDF in Format Lab" else "Inspect PDF"
+        override val artifactName: String = sourceLabel
+        override val shouldLog: Boolean = false
+    }
 
     data class EditTextInEditor(
         val sourceLabel: String,
         val fromMiniApp: String,
-    ) : HandoffAction
+    ) : HandoffAction {
+        override val targetMiniApp: MiniAppId = MiniAppId.TEXT_EDITOR
+        override val actionLabel: String = "Edit text"
+        override val artifactName: String = sourceLabel
+        override val shouldLog: Boolean = false
+    }
 
     data class SendToRemoteServer(
         val fileName: String,
         val fromMiniApp: String,
-    ) : HandoffAction
+    ) : HandoffAction {
+        override val targetMiniApp: MiniAppId = MiniAppId.REMOTE_SERVERS
+        override val actionLabel: String = "Send to remote server"
+        override val artifactName: String = fileName
+        override val shouldNavigate: Boolean = false
+        override val shouldLog: Boolean = false
+    }
 }
