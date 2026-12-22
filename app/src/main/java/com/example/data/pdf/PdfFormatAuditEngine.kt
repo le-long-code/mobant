@@ -2,9 +2,6 @@ package com.example.data.pdf
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
 import com.example.data.export.DecodedPixelFrame
 import com.example.data.export.PdfRepoCodec
 import com.example.data.export.StepAssetEncoding
@@ -401,260 +398,34 @@ object PdfFormatAuditEngine {
         context: Context,
         pdfFile: File,
         targetStepUid: String,
-    ): PatchVisualDebugFrames? = withContext(Dispatchers.IO) {
-        PdfRepoCodec.ensurePdfBoxInit(context)
-        PDDocument.load(pdfFile).use { doc ->
-            val manifest = PdfRepoCodec.readManifestFromDoc(doc) ?: return@withContext null
-            val step = manifest.steps.firstOrNull { it.stepUid == targetStepUid } ?: return@withContext null
-            val namesDict = PDDocumentNameDictionary(doc.documentCatalog)
-            val efTree = namesDict.embeddedFiles
-            val spec = efTree?.names?.get(TutorialRepoManifest.ASSETS_ZIP_ENTRY_NAME)
-                ?: efTree?.kids?.firstNotNullOfOrNull { it.names?.get(TutorialRepoManifest.ASSETS_ZIP_ENTRY_NAME) }
-                ?: return@withContext null
-            val zipBytes = spec.embeddedFile?.toByteArray() ?: return@withContext null
-
-            val entries = mutableMapOf<String, ByteArray>()
-            ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
-                var e = zis.nextEntry
-                while (e != null) {
-                    if (!e.isDirectory) {
-                        val needed = e.name == step.assetEntryName ||
-                            (step.baseStepUid != null && manifest.steps.any {
-                                it.stepUid == step.baseStepUid && it.assetEntryName == e.name
-                            })
-                        if (needed) entries[e.name] = zis.readBytes()
-                    }
-                    zis.closeEntry()
-                    e = zis.nextEntry
-                }
-            }
-
-            val stepBytes = entries[step.assetEntryName] ?: return@withContext null
-            val stepFrame = TutorialPatchCodec.decodeRawPixelFrame(stepBytes) ?: return@withContext null
-
-            if (step.assetEncoding == StepAssetEncoding.FULL.name || step.baseStepUid.isNullOrBlank()) {
-                val fullBmp = TutorialPatchCodec.pixelFrameToBitmap(stepFrame)
-                return@withContext PatchVisualDebugFrames(
-                    stepTitle = step.stepTitle,
-                    baseKeyframe = fullBmp,
-                    reconstructed = fullBmp,
-                    bboxOverlay = fullBmp,
-                    alphaMaskCheckerboard = fullBmp,
-                    caption = "Keyframe (${step.assetEncoding}) — stored as a complete lossless image (${stepBytes.size} B).",
-                )
-            }
-
-            val baseStep = manifest.steps.firstOrNull { it.stepUid == step.baseStepUid } ?: return@withContext null
-            val baseBytes = entries[baseStep.assetEntryName] ?: return@withContext null
-            val baseFrame = TutorialPatchCodec.decodeRawPixelFrame(baseBytes) ?: return@withContext null
-
-            val px = step.patchX ?: return@withContext null
-            val py = step.patchY ?: return@withContext null
-            val pw = step.patchW ?: return@withContext null
-            val ph = step.patchH ?: return@withContext null
-            val enc = if (step.assetEncoding == StepAssetEncoding.ALPHA_PATCH.name) {
-                StepAssetEncoding.ALPHA_PATCH
-            } else {
-                StepAssetEncoding.DIRTY_RECT
-            }
-
-            val reconFrame = TutorialPatchCodec.reconstructPatchFrame(baseFrame, stepFrame, enc, px, py, pw, ph)
-            val baseBmp = TutorialPatchCodec.pixelFrameToBitmap(baseFrame)
-            val reconBmp = TutorialPatchCodec.pixelFrameToBitmap(reconFrame)
-
-            // Dirty-Rect Bounding Box Overlay
-            val bboxBmp = reconBmp.copy(Bitmap.Config.ARGB_8888, true).also { bmp ->
-                val c = Canvas(bmp)
-                val shade = Paint().apply { color = Color.argb(95, 14, 20, 27) }
-                // Shade outside bbox slightly to emphasize changed region
-                c.drawRect(0f, 0f, bmp.width.toFloat(), py.toFloat(), shade)
-                c.drawRect(0f, (py + ph).toFloat(), bmp.width.toFloat(), bmp.height.toFloat(), shade)
-                c.drawRect(0f, py.toFloat(), px.toFloat(), (py + ph).toFloat(), shade)
-                c.drawRect((px + pw).toFloat(), py.toFloat(), bmp.width.toFloat(), (py + ph).toFloat(), shade)
-                val stroke = Paint().apply {
-                    style = Paint.Style.STROKE
-                    color = Color.rgb(255, 202, 40)
-                    strokeWidth = (maxOf(bmp.width, bmp.height) * 0.006f).coerceAtLeast(3f)
-                }
-                c.drawRect(px.toFloat(), py.toFloat(), (px + pw).toFloat(), (py + ph).toFloat(), stroke)
-            }
-
-            // Checkerboard Alpha-Mask view showing transparent sentinel pixels vs changed ARGB pixels
-            val alphaBmp = Bitmap.createBitmap(stepFrame.width, stepFrame.height, Bitmap.Config.ARGB_8888)
-            val tile = maxOf(8, minOf(stepFrame.width, stepFrame.height) / 16)
-            val outPx = IntArray(stepFrame.width * stepFrame.height)
-            var idx = 0
-            var transparentCount = 0
-            for (y in 0 until stepFrame.height) {
-                for (x in 0 until stepFrame.width) {
-                    val p = stepFrame.pixels[idx]
-                    if (enc == StepAssetEncoding.ALPHA_PATCH && p == TutorialPatchCodec.TRANSPARENT_SENTINEL) {
-                        transparentCount++
-                        val checker = ((x / tile) + (y / tile)) % 2 == 0
-                        outPx[idx] = if (checker) Color.rgb(34, 46, 60) else Color.rgb(20, 28, 38)
-                    } else {
-                        outPx[idx] = p
-                    }
-                    idx++
-                }
-            }
-            alphaBmp.setPixels(outPx, 0, stepFrame.width, 0, 0, stepFrame.width, stepFrame.height)
-            val sparsePct = if (outPx.isNotEmpty()) (transparentCount * 100) / outPx.size else 0
-
-            PatchVisualDebugFrames(
-                stepTitle = step.stepTitle,
-                baseKeyframe = baseBmp,
-                reconstructed = reconBmp,
-                bboxOverlay = bboxBmp,
-                alphaMaskCheckerboard = alphaBmp,
-                caption = "${enc.name}: bbox ($px,$py) ${pw}×${ph}px · ${stepBytes.size} B · $sparsePct% transparent sentinel",
-            )
-        }
-    }
+    ): PatchVisualDebugFrames? = PdfPatchVisualDebugger.decodePatchDebugFrames(
+        context = context,
+        pdfFile = pdfFile,
+        targetStepUid = targetStepUid,
+    )
 
     fun diffReports(
         left: PdfInspectionReport,
         right: PdfInspectionReport,
         leftManifest: TutorialRepoManifest? = null,
         rightManifest: TutorialRepoManifest? = null,
-    ): PdfDiffResult {
-        val allInfoKeys = (left.infoStandard.keys + left.infoCustom.keys + right.infoStandard.keys + right.infoCustom.keys)
-            .toSortedSet()
-        val infoDiffs = allInfoKeys.mapNotNull { k ->
-            val lv = left.infoStandard[k] ?: left.infoCustom[k] ?: "—"
-            val rv = right.infoStandard[k] ?: right.infoCustom[k] ?: "—"
-            if (lv != rv) Triple(k, lv, rv) else null
-        }
-
-        val leftEf = left.embeddedFiles.associateBy { it.name }
-        val rightEf = right.embeddedFiles.associateBy { it.name }
-        val efKeys = (leftEf.keys + rightEf.keys).toSortedSet()
-        val efDiffs = efKeys.mapNotNull { k ->
-            val lf = leftEf[k]
-            val rf = rightEf[k]
-            val lv = if (lf != null) "${lf.compressedBytes} B (${lf.sha256.take(8)})" else "missing"
-            val rv = if (rf != null) "${rf.compressedBytes} B (${rf.sha256.take(8)})" else "missing"
-            if (lv != rv) Triple(k, lv, rv) else null
-        }
-
-        var added = 0
-        var modified = 0
-        var removed = 0
-        var unchanged = 0
-        var summary: String? = null
-        if (leftManifest != null && rightManifest != null) {
-            val lMap = leftManifest.steps.associateBy { it.stepUid }
-            val rMap = rightManifest.steps.associateBy { it.stepUid }
-            rMap.forEach { (uid, rs) ->
-                val ls = lMap[uid]
-                when {
-                    ls == null -> added++
-                    ls.stepHash != rs.stepHash || ls.pixelSha256 != rs.pixelSha256 -> modified++
-                    else -> unchanged++
-                }
-            }
-            removed = lMap.keys.count { it !in rMap }
-            summary = "v${leftManifest.revision} → v${rightManifest.revision}: +$added ~$modified -$removed =$unchanged steps"
-        }
-
-        return PdfDiffResult(
-            leftName = left.fileName,
-            rightName = right.fileName,
-            leftSizeBytes = left.fileSizeBytes,
-            rightSizeBytes = right.fileSizeBytes,
-            leftPages = left.pageCount,
-            rightPages = right.pageCount,
-            leftFormat = left.detectedFormatIds.joinToString(", "),
-            rightFormat = right.detectedFormatIds.joinToString(", "),
-            infoDiffs = infoDiffs,
-            embeddedDiffs = efDiffs,
-            manifestDiffSummary = summary,
-            addedSteps = added,
-            modifiedSteps = modified,
-            removedSteps = removed,
-            unchangedSteps = unchanged,
-        )
-    }
+    ): PdfDiffResult = PdfFormatReportFormatter.diffReports(
+        left = left,
+        right = right,
+        leftManifest = leftManifest,
+        rightManifest = rightManifest,
+    )
 
     fun formatMarkdownReport(
         report: PdfInspectionReport,
         audit: FormatAuditResult?,
-    ): String = buildString {
-        appendLine("# PDF Inspection Report: ${report.fileName}")
-        appendLine()
-        appendLine("- **Version:** ${report.pdfVersion}")
-        appendLine("- **Pages:** ${report.pageCount}")
-        appendLine("- **Size:** ${report.fileSizeBytes} bytes")
-        appendLine("- **Encrypted:** ${report.isEncrypted} (${report.permissionSummary})")
-        appendLine("- **EOF Markers:** ${report.eofMarkerCount} (Incremental updates: ${report.hasIncrementalUpdates})")
-        appendLine("- **Detected Formats:** ${report.detectedFormatIds.joinToString(", ")}")
-        appendLine()
-
-        appendLine("## Privacy & Redaction Audit")
-        if (report.privacyFindings.isEmpty()) {
-            appendLine("- No issues detected.")
-        } else {
-            report.privacyFindings.forEach { f ->
-                appendLine("- **[${f.severity}] ${f.title}** — ${f.detail}")
-            }
-        }
-        appendLine()
-
-        if (report.infoCustom.isNotEmpty()) {
-            appendLine("## Custom / MOBANT-* Info Keys")
-            report.infoCustom.forEach { (k, v) -> appendLine("- `$k`: `$v`") }
-            appendLine()
-        }
-
-        appendLine("## Embedded Files (${report.embeddedFiles.size})")
-        report.embeddedFiles.forEach { ef ->
-            appendLine("- `${ef.name}` (${ef.mimeType}) — ${ef.uncompressedBytes} B raw / ${ef.compressedBytes} B stream · SHA-256 `${ef.sha256.take(16)}…`")
-        }
-        appendLine()
-
-        if (audit != null && audit.checks.isNotEmpty()) {
-            appendLine("## Format Lab Integrity Checks")
-            audit.checks.forEach { c ->
-                appendLine("- **[${c.status.label}]** ${c.label}: expected `${c.expected}`, actual `${c.actual}`")
-            }
-            appendLine()
-        }
-
-        appendLine("## Byte Breakdown")
-        report.byteBreakdown.forEach { b ->
-            appendLine("- ${b.label}: ${b.bytes} bytes")
-        }
-    }
+    ): String = PdfFormatReportFormatter.formatMarkdownReport(report = report, audit = audit)
 
     fun formatJsonReport(
         report: PdfInspectionReport,
         audit: FormatAuditResult?,
-    ): String {
-        val root = JSONObject()
-            .put("fileName", report.fileName)
-            .put("fileSizeBytes", report.fileSizeBytes)
-            .put("pdfVersion", report.pdfVersion)
-            .put("pageCount", report.pageCount)
-            .put("isEncrypted", report.isEncrypted)
-            .put("eofMarkerCount", report.eofMarkerCount)
-            .put("hasIncrementalUpdates", report.hasIncrementalUpdates)
-            .put("infoStandard", JSONObject(report.infoStandard))
-            .put("infoCustom", JSONObject(report.infoCustom))
-            .put("detectedFormats", report.detectedFormatIds)
-        if (audit != null) {
-            root.put("formatSchema", audit.schemaVersion ?: JSONObject.NULL)
-            root.put("repoAssetEncoding", audit.repoAssetEncoding ?: JSONObject.NULL)
-            root.put("keyframeCount", audit.keyframeCount)
-            root.put("patchCount", audit.patchCount)
-            root.put("checksumsVerified", audit.checksumsVerified)
-        }
-        return root.toString(2)
-    }
+    ): String = PdfFormatReportFormatter.formatJsonReport(report = report, audit = audit)
 
-    fun pickBitmapForMode(frames: PatchVisualDebugFrames, mode: PatchVisualMode): Bitmap? = when (mode) {
-        PatchVisualMode.RECONSTRUCTED -> frames.reconstructed
-        PatchVisualMode.BASE_KEYFRAME -> frames.baseKeyframe
-        PatchVisualMode.BBOX_OVERLAY -> frames.bboxOverlay
-        PatchVisualMode.ALPHA_MASK -> frames.alphaMaskCheckerboard
-    }
+    fun pickBitmapForMode(frames: PatchVisualDebugFrames, mode: PatchVisualMode): Bitmap? =
+        PdfPatchVisualDebugger.pickBitmapForMode(frames = frames, mode = mode)
 }
