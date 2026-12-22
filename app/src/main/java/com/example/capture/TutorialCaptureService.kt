@@ -407,55 +407,15 @@ class TutorialCaptureService : Service() {
                 )
 
                 val accepted = when (decision) {
-                    is FrameFilterDecision.SkipBlank -> {
-                        TutorialCaptureController.updateState(applicationContext) { state ->
-                            state.copy(
-                                skippedBlankCount = state.skippedBlankCount + 1,
-                                lastFrameSummary = decision.summary,
-                                lastSampleEpochMs = nowMs,
-                            )
-                        }
-                        checkIdleAutoPause(cfg, nowMs)
-                        updateNotification()
-                        return@withLock true
-                    }
-                    is FrameFilterDecision.SkipDuplicate -> {
-                        TutorialCaptureController.updateState(applicationContext) { state ->
-                            state.copy(
-                                skippedDuplicateCount = state.skippedDuplicateCount + 1,
-                                lastFrameSummary = decision.summary,
-                                lastSampleEpochMs = nowMs,
-                            )
-                        }
-                        checkIdleAutoPause(cfg, nowMs)
-                        updateNotification()
-                        return@withLock true
-                    }
-                    is FrameFilterDecision.SkipRevisit -> {
-                        TutorialCaptureController.updateState(applicationContext) { state ->
-                            state.copy(
-                                skippedRevisitCount = state.skippedRevisitCount + 1,
-                                lastFrameSummary = decision.summary,
-                                lastSampleEpochMs = nowMs,
-                            )
-                        }
-                        checkIdleAutoPause(cfg, nowMs)
-                        updateNotification()
-                        return@withLock true
-                    }
-                    is FrameFilterDecision.SkipUnstable -> {
-                        TutorialCaptureController.updateState(applicationContext) { state ->
-                            state.copy(
-                                skippedUnstableCount = state.skippedUnstableCount + 1,
-                                lastFrameSummary = decision.summary,
-                                lastSampleEpochMs = nowMs,
-                            )
-                        }
-                        checkIdleAutoPause(cfg, nowMs)
-                        updateNotification()
-                        return@withLock true
-                    }
                     is FrameFilterDecision.Accept -> decision
+                    else -> {
+                        TutorialCaptureController.updateState(applicationContext) { state ->
+                            TutorialCaptureIntentHelper.applySkipDecision(state, decision, nowMs)
+                        }
+                        checkIdleAutoPause(cfg, nowMs)
+                        updateNotification()
+                        return@withLock true
+                    }
                 }
 
                 val autoRegion = accepted.autoRegion
@@ -621,25 +581,11 @@ class TutorialCaptureService : Service() {
         private const val INITIAL_SETTLE_DELAY_MS = 1_200L
         private const val FRAME_CACHE_THROTTLE_MS = 400L
 
-        fun putSmartConfigExtras(intent: Intent, config: SmartCaptureConfig) {
-            intent.putExtra(EXTRA_IGNORE_SYSTEM_BARS, config.ignoreSystemBars)
-            intent.putExtra(EXTRA_DETECT_REVISITS, config.detectRevisits)
-            intent.putExtra(EXTRA_REQUIRE_SETTLE, config.requireSettleFrame)
-            intent.putExtra(EXTRA_SKIP_BLANK, config.skipBlankFrames)
-            intent.putExtra(EXTRA_AUTO_SPOTLIGHT, config.autoSpotlightDiff)
-            intent.putExtra(EXTRA_MAX_SESSION_STEPS, config.maxSessionSteps)
-            intent.putExtra(EXTRA_IDLE_AUTO_PAUSE_MS, config.idleAutoPauseMs)
-        }
+        fun putSmartConfigExtras(intent: Intent, config: SmartCaptureConfig) =
+            TutorialCaptureIntentHelper.putSmartConfigExtras(intent, config)
 
-        fun readSmartConfigExtras(intent: Intent): SmartCaptureConfig = SmartCaptureConfig(
-            ignoreSystemBars = intent.getBooleanExtra(EXTRA_IGNORE_SYSTEM_BARS, true),
-            detectRevisits = intent.getBooleanExtra(EXTRA_DETECT_REVISITS, true),
-            requireSettleFrame = intent.getBooleanExtra(EXTRA_REQUIRE_SETTLE, true),
-            skipBlankFrames = intent.getBooleanExtra(EXTRA_SKIP_BLANK, true),
-            autoSpotlightDiff = intent.getBooleanExtra(EXTRA_AUTO_SPOTLIGHT, false),
-            maxSessionSteps = intent.getIntExtra(EXTRA_MAX_SESSION_STEPS, SmartCaptureConfig.DEFAULT_MAX_SESSION_STEPS),
-            idleAutoPauseMs = intent.getLongExtra(EXTRA_IDLE_AUTO_PAUSE_MS, SmartCaptureConfig.DEFAULT_IDLE_AUTO_PAUSE_MS),
-        )
+        fun readSmartConfigExtras(intent: Intent): SmartCaptureConfig =
+            TutorialCaptureIntentHelper.readSmartConfigExtras(intent)
 
         fun createStartIntent(
             context: Context,
@@ -650,17 +596,15 @@ class TutorialCaptureService : Service() {
             consentMode: CaptureConsentMode,
             intervalMs: Long = SAMPLE_INTERVAL_MS,
             smartConfig: SmartCaptureConfig = SmartCaptureConfig(),
-        ): Intent {
-            return Intent(context, TutorialCaptureService::class.java).apply {
-                action = ACTION_START_CAPTURE
-                putExtra(EXTRA_RESULT_CODE, resultCode)
-                putExtra(EXTRA_RESULT_DATA, resultData)
-                putExtra(EXTRA_TUTORIAL_ID, tutorialId)
-                putExtra(EXTRA_TUTORIAL_TITLE, tutorialTitle)
-                putExtra(EXTRA_CONSENT_MODE, consentMode.name)
-                putExtra(EXTRA_INTERVAL_MS, intervalMs.coerceIn(MIN_SAMPLE_INTERVAL_MS, MAX_SAMPLE_INTERVAL_MS))
-                putSmartConfigExtras(this, smartConfig)
-            }
-        }
+        ): Intent = TutorialCaptureIntentHelper.buildStartIntent(
+            context = context,
+            resultCode = resultCode,
+            resultData = resultData,
+            tutorialId = tutorialId,
+            tutorialTitle = tutorialTitle,
+            consentMode = consentMode,
+            intervalMs = intervalMs,
+            smartConfig = smartConfig,
+        )
     }
 }
