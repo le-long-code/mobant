@@ -1,0 +1,368 @@
+package com.example.data.export
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import com.example.data.local.TutorialProjectEntity
+import com.example.data.local.TutorialStepEntity
+import com.example.data.storage.WorkspaceStorageEngine
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+internal object TutorialPdfRenderer {
+
+    fun renderPdfDocument(
+        storageEngine: WorkspaceStorageEngine,
+        pdfWriter: PdfDocumentWriter,
+        project: TutorialProjectEntity,
+        steps: List<TutorialStepEntity>,
+        outputFile: File,
+        exportedAtMs: Long,
+        options: TutorialPdfExportOptions,
+    ) {
+        val pageSizes = steps.map { step ->
+            val file = runCatching { storageEngine.resolveFile(step.imageRelativePath) }.getOrNull()
+            val (imgW, imgH) = file?.takeIf { it.exists() }?.let(::readImageBounds) ?: (0 to 0)
+            resolvePageSize(imgW, imgH, options)
+        }
+
+        val bitmapFilterPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val dateText = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(exportedAtMs))
+
+        pdfWriter.writePdfWithPageSizes(
+            outputFile = outputFile,
+            pageSizes = pageSizes,
+        ) { index, pageWidth, pageHeight, canvas ->
+            val step = steps[index]
+            canvas.drawColor(Color.WHITE)
+
+            val imageFile = runCatching { storageEngine.resolveFile(step.imageRelativePath) }.getOrNull()
+            val maxDecodeDim = maxOf(pageWidth, pageHeight, 1440).coerceAtMost(2048)
+            val bitmap = imageFile?.takeIf { it.exists() }?.let {
+                decodeScaledBitmap(it, maxDecodeDim, maxDecodeDim)
+            }
+
+            if (options.contentMode == PdfContentMode.IMAGES_ONLY) {
+                val margin = if (options.pageSizePreset == PdfPageSizePreset.NATIVE_IMAGE) 0f else {
+                    12f * (minOf(pageWidth, pageHeight) / 595f).coerceAtLeast(1f)
+                }
+                val bounds = RectF(
+                    margin,
+                    margin,
+                    (pageWidth - margin).coerceAtLeast(margin + 1f),
+                    (pageHeight - margin).coerceAtLeast(margin + 1f),
+                )
+                if (bitmap != null) {
+                    val drawnRect = computeFitRect(
+                        srcWidth = bitmap.width.toFloat(),
+                        srcHeight = bitmap.height.toFloat(),
+                        bounds = bounds,
+                    )
+                    canvas.drawBitmap(bitmap, null, drawnRect, bitmapFilterPaint)
+                    bitmap.recycle()
+                }
+                return@writePdfWithPageSizes
+            }
+
+            // Full Walkthrough mode (responsive to both Portrait & Landscape + page resolution)
+            val scale = (minOf(pageWidth, pageHeight) / 595f).coerceIn(0.85f, 2.2f)
+            val margin = 36f * scale
+            val contentWidth = pageWidth - margin * 2f
+
+            val headerTitlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(16, 24, 32)
+                textSize = 15f * scale
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+            val headerMetaPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(79, 94, 110)
+                textSize = 10f * scale
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+            }
+            val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(0, 104, 118)
+            }
+            val badgeTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = 10f * scale
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+            val stepHeadlinePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(16, 24, 32)
+                textSize = 17f * scale
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+            val instructionPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(42, 54, 66)
+                textSize = 12f * scale
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+            }
+            val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(208, 218, 229)
+                strokeWidth = 1f * scale
+            }
+            val frameBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(241, 245, 249)
+            }
+            val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(145, 8, 12, 18)
+            }
+            val spotlightStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(77, 208, 225)
+                style = Paint.Style.STROKE
+                strokeWidth = 2.5f * scale
+            }
+
+            // Header bar
+            var cursorY = margin
+            canvas.drawText(project.title, margin, cursorY + 14f * scale, headerTitlePaint)
+            val slideCounter = "Slide ${index + 1} of ${steps.size}"
+            val counterWidth = headerMetaPaint.measureText(slideCounter)
+            canvas.drawText(slideCounter, pageWidth - margin - counterWidth, cursorY + 14f * scale, headerMetaPaint)
+
+            cursorY += 22f * scale
+            val subMeta = buildString {
+                if (project.targetAppName.isNotBlank()) {
+                    append(project.targetAppName)
+                    append("  •  ")
+                }
+                append("Exported $dateText")
+            }
+            canvas.drawText(subMeta, margin, cursorY + 10f * scale, headerMetaPaint)
+            cursorY += 18f * scale
+            canvas.drawLine(margin, cursorY, pageWidth - margin, cursorY, dividerPaint)
+            cursorY += 16f * scale
+
+            val footerTopY = pageHeight - margin - 18f * scale
+            val bodyAvailableHeight = (footerTopY - cursorY - 12f * scale).coerceAtLeast(120f)
+            val isLandscape = pageWidth > pageHeight
+
+            val imageBoxRect: RectF
+            val textColumnX: Float
+            var textColumnY: Float
+            val textColumnWidth: Int
+
+            if (isLandscape) {
+                val gap = 20f * scale
+                val leftWidth = (contentWidth - gap) * 0.60f
+                imageBoxRect = RectF(
+                    margin,
+                    cursorY,
+                    margin + leftWidth,
+                    cursorY + bodyAvailableHeight,
+                )
+                textColumnX = imageBoxRect.right + gap
+                textColumnY = cursorY
+                textColumnWidth = (pageWidth - margin - textColumnX).toInt().coerceAtLeast(80)
+            } else {
+                val imageBoxMaxHeight = (bodyAvailableHeight * 0.65f).coerceAtLeast(140f)
+                imageBoxRect = RectF(
+                    margin,
+                    cursorY,
+                    pageWidth - margin,
+                    cursorY + imageBoxMaxHeight,
+                )
+                textColumnX = margin
+                textColumnY = imageBoxRect.bottom + 18f * scale
+                textColumnWidth = contentWidth.toInt().coerceAtLeast(80)
+            }
+
+            canvas.drawRoundRect(imageBoxRect, 10f * scale, 10f * scale, frameBgPaint)
+            if (bitmap != null) {
+                val innerPad = 8f * scale
+                val drawnRect = computeFitRect(
+                    srcWidth = bitmap.width.toFloat(),
+                    srcHeight = bitmap.height.toFloat(),
+                    bounds = RectF(
+                        imageBoxRect.left + innerPad,
+                        imageBoxRect.top + innerPad,
+                        imageBoxRect.right - innerPad,
+                        imageBoxRect.bottom - innerPad,
+                    ),
+                )
+                canvas.drawBitmap(bitmap, null, drawnRect, bitmapFilterPaint)
+                drawSpotlightOnPdfCanvas(
+                    canvas = canvas,
+                    imageRect = drawnRect,
+                    step = step,
+                    scrimPaint = scrimPaint,
+                    strokePaint = spotlightStrokePaint,
+                    cornerRadius = 6f * scale,
+                )
+                bitmap.recycle()
+            } else {
+                val missingText = "Screenshot unavailable (${step.imageRelativePath})"
+                canvas.drawText(missingText, imageBoxRect.left + 16f * scale, imageBoxRect.top + 40f * scale, headerMetaPaint)
+            }
+
+            // Step badge
+            val badgeLabel = "STEP ${index + 1}"
+            val badgePadH = 9f * scale
+            val badgeW = badgeTextPaint.measureText(badgeLabel) + badgePadH * 2f
+            val badgeH = 20f * scale
+            val badgeRect = RectF(textColumnX, textColumnY, textColumnX + badgeW, textColumnY + badgeH)
+            canvas.drawRoundRect(badgeRect, 6f * scale, 6f * scale, badgeBgPaint)
+            canvas.drawText(badgeLabel, textColumnX + badgePadH, textColumnY + 13.5f * scale, badgeTextPaint)
+
+            textColumnY += 32f * scale
+
+            // Headline
+            textColumnY += drawStaticLayout(
+                canvas = canvas,
+                text = step.stepTitle,
+                paint = stepHeadlinePaint,
+                width = textColumnWidth,
+                x = textColumnX,
+                y = textColumnY,
+            ) + 10f * scale
+
+            // Instruction body
+            val instructionText = step.actionInstruction.ifBlank {
+                "Follow the highlighted area on screen."
+            }
+            drawStaticLayout(
+                canvas = canvas,
+                text = instructionText,
+                paint = instructionPaint,
+                width = textColumnWidth,
+                x = textColumnX,
+                y = textColumnY,
+            )
+
+            // Footer
+            canvas.drawLine(margin, footerTopY, pageWidth - margin, footerTopY, dividerPaint)
+            canvas.drawText(
+                "Generated by MOBANT Tutorial Slideshow Builder",
+                margin,
+                pageHeight - margin - 4f * scale,
+                headerMetaPaint,
+            )
+        }
+    }
+
+    private fun resolvePageSize(
+        imageWidth: Int,
+        imageHeight: Int,
+        options: TutorialPdfExportOptions,
+    ): Pair<Int, Int> {
+        if (options.pageSizePreset == PdfPageSizePreset.NATIVE_IMAGE) {
+            if (imageWidth > 0 && imageHeight > 0) {
+                val maxEdge = 2048f
+                val longest = maxOf(imageWidth, imageHeight).toFloat()
+                val factor = if (longest > maxEdge) maxEdge / longest else 1f
+                val scaledW = (imageWidth * factor).toInt().coerceAtLeast(100)
+                val scaledH = (imageHeight * factor).toInt().coerceAtLeast(100)
+                return when (options.orientation) {
+                    PdfPageOrientation.AUTO -> scaledW to scaledH
+                    PdfPageOrientation.PORTRAIT -> minOf(scaledW, scaledH) to maxOf(scaledW, scaledH)
+                    PdfPageOrientation.LANDSCAPE -> maxOf(scaledW, scaledH) to minOf(scaledW, scaledH)
+                }
+            }
+            val fallbackPortrait = options.orientation != PdfPageOrientation.LANDSCAPE
+            return if (fallbackPortrait) 595 to 842 else 842 to 595
+        }
+
+        val shortEdge = options.pageSizePreset.shortEdgePt
+        val longEdge = options.pageSizePreset.longEdgePt
+        val useLandscape = when (options.orientation) {
+            PdfPageOrientation.PORTRAIT -> false
+            PdfPageOrientation.LANDSCAPE -> true
+            PdfPageOrientation.AUTO -> imageWidth > imageHeight && imageWidth > 0 && imageHeight > 0
+        }
+        return if (useLandscape) longEdge to shortEdge else shortEdge to longEdge
+    }
+
+    private fun readImageBounds(file: File): Pair<Int, Int> {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, opts)
+        return opts.outWidth.coerceAtLeast(0) to opts.outHeight.coerceAtLeast(0)
+    }
+
+    private fun drawSpotlightOnPdfCanvas(
+        canvas: Canvas,
+        imageRect: RectF,
+        step: TutorialStepEntity,
+        scrimPaint: Paint,
+        strokePaint: Paint,
+        cornerRadius: Float = 6f,
+    ) {
+        val fx = step.focusX ?: return
+        val fy = step.focusY ?: return
+        val fw = step.focusWidth ?: return
+        val fh = step.focusHeight ?: return
+        if (fw <= 0f || fh <= 0f) return
+
+        val spotLeft = imageRect.left + fx.coerceIn(0f, 1f) * imageRect.width()
+        val spotTop = imageRect.top + fy.coerceIn(0f, 1f) * imageRect.height()
+        val spotRight = (spotLeft + fw.coerceIn(0f, 1f) * imageRect.width()).coerceAtMost(imageRect.right)
+        val spotBottom = (spotTop + fh.coerceIn(0f, 1f) * imageRect.height()).coerceAtMost(imageRect.bottom)
+
+        if (spotTop > imageRect.top) {
+            canvas.drawRect(imageRect.left, imageRect.top, imageRect.right, spotTop, scrimPaint)
+        }
+        if (spotBottom < imageRect.bottom) {
+            canvas.drawRect(imageRect.left, spotBottom, imageRect.right, imageRect.bottom, scrimPaint)
+        }
+        if (spotLeft > imageRect.left) {
+            canvas.drawRect(imageRect.left, spotTop, spotLeft, spotBottom, scrimPaint)
+        }
+        if (spotRight < imageRect.right) {
+            canvas.drawRect(spotRight, spotTop, imageRect.right, spotBottom, scrimPaint)
+        }
+
+        val spotRect = RectF(spotLeft, spotTop, spotRight, spotBottom)
+        canvas.drawRoundRect(spotRect, cornerRadius, cornerRadius, strokePaint)
+    }
+
+    private fun drawStaticLayout(
+        canvas: Canvas,
+        text: String,
+        paint: TextPaint,
+        width: Int,
+        x: Float,
+        y: Float,
+    ): Float {
+        val layout = StaticLayout.Builder
+            .obtain(text, 0, text.length, paint, width.coerceAtLeast(1))
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setLineSpacing(2f, 1.12f)
+            .build()
+        canvas.save()
+        canvas.translate(x, y)
+        layout.draw(canvas)
+        canvas.restore()
+        return layout.height.toFloat()
+    }
+
+    private fun computeFitRect(srcWidth: Float, srcHeight: Float, bounds: RectF): RectF {
+        if (srcWidth <= 0f || srcHeight <= 0f) return bounds
+        val scale = minOf(bounds.width() / srcWidth, bounds.height() / srcHeight)
+        val drawnW = srcWidth * scale
+        val drawnH = srcHeight * scale
+        val left = bounds.left + (bounds.width() - drawnW) / 2f
+        val top = bounds.top + (bounds.height() - drawnH) / 2f
+        return RectF(left, top, left + drawnW, top + drawnH)
+    }
+
+    private fun decodeScaledBitmap(file: File, maxDim: Int, maxHeight: Int): Bitmap? {
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, boundsOpts)
+        if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return null
+
+        var inSampleSize = 1
+        while (boundsOpts.outWidth / inSampleSize > maxDim || boundsOpts.outHeight / inSampleSize > maxHeight) {
+            inSampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { this.inSampleSize = inSampleSize }
+        return BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
+    }
+}
