@@ -9,14 +9,9 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
-import androidx.camera.core.CameraSelector
-import androidx.camera.core.ImageAnalysis
-import androidx.camera.core.Preview
-import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,21 +20,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -50,11 +33,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -113,58 +94,17 @@ fun CameraTutorialCaptureDialog(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
             if (!hasCameraPermission) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Card(
-                        modifier = Modifier.widthIn(max = 480.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(24.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Videocam,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(36.dp),
-                            )
-                            Text("Camera Stream Capture", style = MaterialTheme.typography.headlineSmall)
-                            Text(
-                                text = "Grant camera access to point your tablet at another screen, whiteboard, or hardware setup and capture tutorial steps directly from the live video stream.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Button(
-                                    onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
-                                    modifier = Modifier.testTag("camera_stream_grant_permission_button"),
-                                ) {
-                                    Text("Enable Camera")
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        val intent = Intent(
-                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                            Uri.fromParts("package", context.packageName, null),
-                                        )
-                                        context.startActivity(intent)
-                                    },
-                                ) {
-                                    Text("Settings")
-                                }
-                                OutlinedButton(onClick = onDismiss) {
-                                    Text("Close")
-                                }
-                            }
-                        }
-                    }
-                }
+                CameraStreamPermissionCard(
+                    onGrantPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+                    onOpenSettings = {
+                        val intent = Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", context.packageName, null),
+                        )
+                        context.startActivity(intent)
+                    },
+                    onDismiss = onDismiss,
+                )
             } else {
                 CameraStreamCaptureContent(
                     projectTitle = projectTitle,
@@ -332,88 +272,29 @@ private fun CameraStreamCaptureContent(
         }
     }
 
-    // Rebind Preview + ImageAnalysis whenever camera lens, resolution preset, or aspect ratio changes.
-    DisposableEffect(
-        lifecycleOwner,
-        useFrontCamera,
-        streamSettings.resolution,
-        streamSettings.aspectRatio,
-    ) {
-        val providerFuture = ProcessCameraProvider.getInstance(context)
-        val listener = Runnable {
-            runCatching {
-                val cameraProvider = providerFuture.get()
-                val resolutionSelector = streamSettings.resolution.toResolutionSelector(streamSettings.aspectRatio)
-                val preview = Preview.Builder()
-                    .setResolutionSelector(resolutionSelector)
-                    .build()
-                    .also { it.surfaceProvider = previewView.surfaceProvider }
-
-                val imageAnalysis = ImageAnalysis.Builder()
-                    .setResolutionSelector(resolutionSelector)
-                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .build()
-
-                imageAnalysis.setAnalyzer(analysisExecutor) { imageProxy ->
-                    try {
-                        val now = System.currentTimeMillis()
-                        val needImmediate = snapRequested.get()
-                        val hasCached = synchronized(frameLock) { latestFrameRef[0] != null }
-                        if (!hasCached || needImmediate || now - lastCacheTimeRef[0] >= 250L) {
-                            val shouldMirror = useFrontCamera && streamSettings.mirrorFrontCamera
-                            val rotated = imageProxyToRotatedBitmap(imageProxy, mirrorHorizontal = shouldMirror)
-                            if (rotated != null) {
-                                lastFrameDims = "${rotated.width}×${rotated.height}"
-                                synchronized(frameLock) {
-                                    latestFrameRef[0]?.let { old -> if (!old.isRecycled) old.recycle() }
-                                    latestFrameRef[0] = rotated
-                                    lastCacheTimeRef[0] = now
-                                }
-                                if (snapRequested.compareAndSet(true, false)) {
-                                    scope.launch {
-                                        processLatestFrame(forceCapture = true, triggerLabel = "Manual Snap")
-                                    }
-                                }
-                            }
-                        }
-                    } finally {
-                        imageProxy.close()
-                    }
-                }
-
-                val selector = if (useFrontCamera) {
-                    CameraSelector.DEFAULT_FRONT_CAMERA
-                } else {
-                    CameraSelector.DEFAULT_BACK_CAMERA
-                }
-                cameraProvider.unbindAll()
-                val cam = cameraProvider.bindToLifecycle(
-                    lifecycleOwner,
-                    selector,
-                    preview,
-                    imageAnalysis,
-                )
-                activeCamera = cam
-                exposureIndex = cam.cameraInfo.exposureState.exposureCompensationIndex
-                linearZoom = cam.cameraInfo.zoomState.value?.linearZoom ?: 0f
-                zoomRatio = cam.cameraInfo.zoomState.value?.zoomRatio ?: 1f
-                cameraError = null
-            }.onFailure { err ->
-                cameraError = err.message ?: "Unable to start CameraX preview"
-            }
-        }
-        providerFuture.addListener(listener, ContextCompat.getMainExecutor(context))
-
-        onDispose {
-            runCatching {
-                if (providerFuture.isDone) {
-                    providerFuture.get().unbindAll()
-                }
-            }
-            activeCamera = null
-        }
-    }
+    CameraStreamBindingEffect(
+        context = context,
+        lifecycleOwner = lifecycleOwner,
+        previewView = previewView,
+        analysisExecutor = analysisExecutor,
+        useFrontCamera = useFrontCamera,
+        streamSettings = streamSettings,
+        frameLock = frameLock,
+        latestFrameRef = latestFrameRef,
+        lastCacheTimeRef = lastCacheTimeRef,
+        snapRequested = snapRequested,
+        scope = scope,
+        onFrameDims = { dims -> lastFrameDims = dims },
+        onSnapFrameReady = { processLatestFrame(forceCapture = true, triggerLabel = "Manual Snap") },
+        onCameraBound = { cam ->
+            activeCamera = cam
+            exposureIndex = cam.cameraInfo.exposureState.exposureCompensationIndex
+            linearZoom = cam.cameraInfo.zoomState.value?.linearZoom ?: 0f
+            zoomRatio = cam.cameraInfo.zoomState.value?.zoomRatio ?: 1f
+        },
+        onCameraCleared = { activeCamera = null },
+        onCameraError = { err -> cameraError = err },
+    )
 
     DisposableEffect(Unit) {
         onDispose {
@@ -436,37 +317,14 @@ private fun CameraStreamCaptureContent(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Camera Video Stream Capture", style = MaterialTheme.typography.titleLarge)
-                Text(
-                    text = "$projectTitle • ${streamSettings.summaryLabel}" +
-                        if (lastFrameDims.isNotBlank()) " ($lastFrameDims)" else "",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Button(
-                    onClick = { onDone(capturedCount) },
-                    modifier = Modifier.testTag("camera_stream_done_button"),
-                ) {
-                    Text(if (capturedCount > 0) "Done ($capturedCount)" else "Close")
-                }
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.testTag("camera_stream_close_button"),
-                ) {
-                    Icon(Icons.Filled.Close, contentDescription = "Close camera capture")
-                }
-            }
-        }
+        CameraStreamHeaderRow(
+            projectTitle = projectTitle,
+            summaryLabel = streamSettings.summaryLabel,
+            lastFrameDims = lastFrameDims,
+            capturedCount = capturedCount,
+            onDone = onDone,
+            onDismiss = onDismiss,
+        )
 
         BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
             val isWide = maxWidth >= 720.dp
