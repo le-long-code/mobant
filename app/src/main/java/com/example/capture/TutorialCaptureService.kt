@@ -1,33 +1,23 @@
 package com.example.capture
 
 import android.app.Activity
-import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
-import android.media.Image
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
-import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
-import android.view.WindowManager
-import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.IntentCompat
-import com.example.MainActivity
-import com.example.R
 import com.example.data.repository.TutorialRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -74,11 +64,7 @@ class TutorialCaptureService : Service() {
 
     private var latestFrameBitmap: Bitmap? = null
     private var lastFrameCopyTimeMs: Long = 0L
-    private var lastAcceptedSignature: PerceptualSignature? = null
-    private var lastRawSignature: PerceptualSignature? = null
-    private var lastAcceptedEpochMs: Long = 0L
-    private var hasCapturedAnyInSession: Boolean = false
-    private val recentSignatures = RollingSignatureWindow(PerceptualFrameHasher.DEFAULT_REVISIT_WINDOW)
+    private val frameFilter = TutorialCaptureFrameFilter()
 
     private val immediateSnapPending = AtomicBoolean(false)
     private val isCleanedUp = AtomicBoolean(false)
@@ -87,7 +73,7 @@ class TutorialCaptureService : Service() {
         super.onCreate()
         tutorialRepository = com.example.core.di.AppContainer.get(applicationContext).tutorialRepository
         notificationManager = getSystemService(NotificationManager::class.java)
-        ensureNotificationChannel()
+        TutorialCaptureNotifications.ensureNotificationChannel(this, notificationManager)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -120,7 +106,16 @@ class TutorialCaptureService : Service() {
 
         // Android 14+ requires startForeground() with FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         // BEFORE calling MediaProjectionManager.getMediaProjection().
-        startForegroundCompat(buildNotification(LiveCaptureStatus.CAPTURING, 0, 0))
+        TutorialCaptureNotifications.startForegroundCompat(
+            this,
+            TutorialCaptureNotifications.buildNotification(
+                context = this,
+                tutorialTitle = activeTutorialTitle,
+                status = LiveCaptureStatus.CAPTURING,
+                capturedCount = 0,
+                skippedCount = 0,
+            ),
+        )
 
         if (resultCode != Activity.RESULT_OK || resultData == null || activeTutorialId <= 0L) {
             TutorialCaptureController.resetToIdle(
@@ -146,15 +141,11 @@ class TutorialCaptureService : Service() {
         }
 
         mediaProjection = projection
-        val (initWidth, initHeight, densityDpi) = resolveInitialCaptureMetrics()
+        val (initWidth, initHeight, densityDpi) = TutorialCaptureFrameHelper.resolveInitialCaptureMetrics(this)
         currentWidth = initWidth
         currentHeight = initHeight
         currentDensityDpi = densityDpi
-        lastAcceptedSignature = null
-        lastRawSignature = null
-        lastAcceptedEpochMs = System.currentTimeMillis()
-        hasCapturedAnyInSession = false
-        recentSignatures.clear()
+        frameFilter.reset(System.currentTimeMillis())
 
         val callback = object : MediaProjection.Callback() {
             override fun onStop() {
@@ -235,7 +226,7 @@ class TutorialCaptureService : Service() {
                         val hasCached = synchronized(frameLock) { latestFrameBitmap != null }
                         val cacheThrottleMs = (currentSampleIntervalMs / 2L).coerceIn(50L, FRAME_CACHE_THROTTLE_MS)
                         if (!hasCached || needImmediate || now - lastFrameCopyTimeMs >= cacheThrottleMs) {
-                            val bitmap = imageToBitmap(img) ?: return@use
+                            val bitmap = TutorialCaptureFrameHelper.imageToBitmap(img) ?: return@use
                             synchronized(frameLock) {
                                 latestFrameBitmap?.let { old ->
                                     if (!old.isRecycled) old.recycle()
@@ -354,7 +345,7 @@ class TutorialCaptureService : Service() {
             LiveCaptureStatus.CAPTURING
         }
         if (nextStatus == LiveCaptureStatus.CAPTURING) {
-            lastAcceptedEpochMs = System.currentTimeMillis()
+            frameFilter.markResumed(System.currentTimeMillis())
         }
         TutorialCaptureController.updateState(applicationContext) { state ->
             state.copy(
@@ -408,20 +399,19 @@ class TutorialCaptureService : Service() {
             try {
                 val cfg = smartConfig
                 val nowMs = System.currentTimeMillis()
-                val signature = PerceptualFrameHasher.computeSignature(
+                val decision = frameFilter.evaluate(
                     bitmap = snapshotCopy,
-                    ignoreSystemBars = cfg.ignoreSystemBars,
+                    cfg = cfg,
+                    forceCapture = forceCapture,
+                    triggerLabel = triggerLabel,
                 )
-                val previousRaw = lastRawSignature
-                lastRawSignature = signature
 
-                if (!forceCapture) {
-                    // 1. Blank / solid loading frame check
-                    if (cfg.skipBlankFrames && PerceptualFrameHasher.isBlankOrSolidFrame(signature)) {
+                val accepted = when (decision) {
+                    is FrameFilterDecision.SkipBlank -> {
                         TutorialCaptureController.updateState(applicationContext) { state ->
                             state.copy(
                                 skippedBlankCount = state.skippedBlankCount + 1,
-                                lastFrameSummary = "Skipped blank/loading frame ($triggerLabel)",
+                                lastFrameSummary = decision.summary,
                                 lastSampleEpochMs = nowMs,
                             )
                         }
@@ -429,14 +419,11 @@ class TutorialCaptureService : Service() {
                         updateNotification()
                         return@withLock true
                     }
-
-                    // 2. Immediate duplicate vs previous accepted frame
-                    val comparison = PerceptualFrameHasher.compare(lastAcceptedSignature, signature)
-                    if (!comparison.hasChanged) {
+                    is FrameFilterDecision.SkipDuplicate -> {
                         TutorialCaptureController.updateState(applicationContext) { state ->
                             state.copy(
                                 skippedDuplicateCount = state.skippedDuplicateCount + 1,
-                                lastFrameSummary = "Skipped duplicate frame ($triggerLabel, Δhash=${comparison.hammingDistance})",
+                                lastFrameSummary = decision.summary,
                                 lastSampleEpochMs = nowMs,
                             )
                         }
@@ -444,32 +431,23 @@ class TutorialCaptureService : Service() {
                         updateNotification()
                         return@withLock true
                     }
-
-                    // 3. Rolling A -> B -> A revisit detection
-                    if (cfg.detectRevisits) {
-                        val revisit = recentSignatures.findMatch(signature)
-                        if (revisit != null) {
-                            TutorialCaptureController.updateState(applicationContext) { state ->
-                                state.copy(
-                                    skippedRevisitCount = state.skippedRevisitCount + 1,
-                                    lastFrameSummary = "Skipped revisited screen (Δhash=${revisit.comparison.hammingDistance})",
-                                    lastSampleEpochMs = nowMs,
-                                )
-                            }
-                            checkIdleAutoPause(cfg, nowMs)
-                            updateNotification()
-                            return@withLock true
+                    is FrameFilterDecision.SkipRevisit -> {
+                        TutorialCaptureController.updateState(applicationContext) { state ->
+                            state.copy(
+                                skippedRevisitCount = state.skippedRevisitCount + 1,
+                                lastFrameSummary = decision.summary,
+                                lastSampleEpochMs = nowMs,
+                            )
                         }
+                        checkIdleAutoPause(cfg, nowMs)
+                        updateNotification()
+                        return@withLock true
                     }
-
-                    // 4. Settle filter: after the first frame, wait for a stable consecutive sample
-                    if (cfg.requireSettleFrame && hasCapturedAnyInSession &&
-                        !PerceptualFrameHasher.isStableTransition(previousRaw, signature)
-                    ) {
+                    is FrameFilterDecision.SkipUnstable -> {
                         TutorialCaptureController.updateState(applicationContext) { state ->
                             state.copy(
                                 skippedUnstableCount = state.skippedUnstableCount + 1,
-                                lastFrameSummary = "Waiting for screen to settle ($triggerLabel)",
+                                lastFrameSummary = decision.summary,
                                 lastSampleEpochMs = nowMs,
                             )
                         }
@@ -477,14 +455,10 @@ class TutorialCaptureService : Service() {
                         updateNotification()
                         return@withLock true
                     }
+                    is FrameFilterDecision.Accept -> decision
                 }
 
-                val autoRegion = if (cfg.autoSpotlightDiff && lastAcceptedSignature != null) {
-                    PerceptualFrameHasher.computeChangedRegion(lastAcceptedSignature, signature)
-                } else {
-                    null
-                }
-
+                val autoRegion = accepted.autoRegion
                 val note = if (forceCapture) {
                     "Manual Snap Now (${snapshotCopy.width}x${snapshotCopy.height})"
                 } else {
@@ -501,10 +475,7 @@ class TutorialCaptureService : Service() {
                 )
 
                 if (savedStep != null) {
-                    lastAcceptedSignature = signature
-                    recentSignatures.record(signature)
-                    lastAcceptedEpochMs = nowMs
-                    hasCapturedAnyInSession = true
+                    frameFilter.recordAccepted(accepted.signature, nowMs)
                     var newCapturedCount = 0
                     TutorialCaptureController.updateState(applicationContext) { state ->
                         newCapturedCount = state.capturedCount + 1
@@ -533,46 +504,7 @@ class TutorialCaptureService : Service() {
     }
 
     private fun checkIdleAutoPause(cfg: SmartCaptureConfig, nowMs: Long) {
-        if (cfg.idleAutoPauseMs <= 0L) return
-        if (nowMs - lastAcceptedEpochMs >= cfg.idleAutoPauseMs) {
-            val mins = (cfg.idleAutoPauseMs / 60_000L).coerceAtLeast(1L)
-            autoPauseWithReason("Auto-paused after ${mins}m with no new screens")
-        }
-    }
-
-    private fun imageToBitmap(image: Image): Bitmap? {
-        val planes = image.planes
-        if (planes.isEmpty()) return null
-        val plane = planes[0]
-        val buffer = plane.buffer ?: return null
-        val pixelStride = plane.pixelStride
-        val rowStride = plane.rowStride
-        if (pixelStride <= 0) return null
-
-        val rowPadding = rowStride - pixelStride * image.width
-        val paddedWidth = image.width + rowPadding / pixelStride
-        val fullBitmap = Bitmap.createBitmap(paddedWidth, image.height, Bitmap.Config.ARGB_8888)
-        fullBitmap.copyPixelsFromBuffer(buffer)
-
-        return if (paddedWidth == image.width) {
-            fullBitmap
-        } else {
-            val cropped = Bitmap.createBitmap(fullBitmap, 0, 0, image.width, image.height)
-            fullBitmap.recycle()
-            cropped
-        }
-    }
-
-    private fun resolveInitialCaptureMetrics(): Triple<Int, Int, Int> {
-        val densityDpi = resources.configuration.densityDpi.coerceAtLeast(160)
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val windowManager = getSystemService(WindowManager::class.java)
-            val bounds = windowManager.maximumWindowMetrics.bounds
-            Triple(bounds.width().coerceAtLeast(1), bounds.height().coerceAtLeast(1), densityDpi)
-        } else {
-            val metrics = resources.displayMetrics
-            Triple(metrics.widthPixels.coerceAtLeast(1), metrics.heightPixels.coerceAtLeast(1), densityDpi)
-        }
+        frameFilter.idleAutoPauseMessage(cfg, nowMs)?.let(::autoPauseWithReason)
     }
 
     private fun cleanupAndStop(fromSystemCallback: Boolean) {
@@ -611,9 +543,7 @@ class TutorialCaptureService : Service() {
             latestFrameBitmap?.let { if (!it.isRecycled) it.recycle() }
             latestFrameBitmap = null
         }
-        lastAcceptedSignature = null
-        lastRawSignature = null
-        recentSignatures.clear()
+        frameFilter.clearSignatures()
 
         val tutorialIdToReset = activeTutorialId
         if (tutorialIdToReset > 0L) {
@@ -636,103 +566,20 @@ class TutorialCaptureService : Service() {
         stopSelf()
     }
 
-    private fun startForegroundCompat(notification: Notification) {
-        val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-        } else {
-            0
-        }
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
-    }
-
     private fun updateNotification() {
         if (isCleanedUp.get()) return
         val current = TutorialCaptureController.state.value
         notificationManager.notify(
             NOTIFICATION_ID,
-            buildNotification(
+            TutorialCaptureNotifications.buildNotification(
+                context = this,
+                tutorialTitle = activeTutorialTitle,
                 status = current.status,
                 capturedCount = current.capturedCount,
                 skippedCount = current.totalSkippedCount,
+                autoPausedReason = current.autoPausedReason,
             ),
         )
-    }
-
-    private fun buildNotification(
-        status: LiveCaptureStatus,
-        capturedCount: Int,
-        skippedCount: Int,
-    ): Notification {
-        val openAppIntent = Intent(this, MainActivity::class.java).apply {
-            action = ACTION_OPEN_TUTORIALS_FROM_NOTIFICATION
-            putExtra(EXTRA_OPEN_TUTORIALS, true)
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val contentPendingIntent = PendingIntent.getActivity(
-            this,
-            REQ_OPEN_APP,
-            openAppIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-
-        val snapIntent = PendingIntent.getService(
-            this,
-            REQ_SNAP_NOW,
-            Intent(this, TutorialCaptureService::class.java).apply { action = ACTION_SNAP_NOW },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val pauseResumeIntent = PendingIntent.getService(
-            this,
-            REQ_PAUSE_RESUME,
-            Intent(this, TutorialCaptureService::class.java).apply { action = ACTION_TOGGLE_PAUSE },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val stopIntent = PendingIntent.getService(
-            this,
-            REQ_STOP,
-            Intent(this, TutorialCaptureService::class.java).apply { action = ACTION_STOP_CAPTURE },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-
-        val title = if (status == LiveCaptureStatus.PAUSED) {
-            "Paused: $activeTutorialTitle"
-        } else {
-            "Capturing: $activeTutorialTitle"
-        }
-        val contentText = TutorialCaptureController.state.value.autoPausedReason
-            ?: "$capturedCount step(s) saved • $skippedCount skipped"
-        val pauseResumeLabel = if (status == LiveCaptureStatus.PAUSED) {
-            getString(R.string.capture_action_resume)
-        } else {
-            getString(R.string.capture_action_pause)
-        }
-
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_qs_tutorial_capture)
-            .setContentTitle(title)
-            .setContentText(contentText)
-            .setContentIntent(contentPendingIntent)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .addAction(0, getString(R.string.capture_action_snap_now), snapIntent)
-            .addAction(0, pauseResumeLabel, pauseResumeIntent)
-            .addAction(0, getString(R.string.capture_action_stop), stopIntent)
-            .build()
-    }
-
-    private fun ensureNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                getString(R.string.capture_notification_channel_name),
-                NotificationManager.IMPORTANCE_LOW,
-            ).apply {
-                description = getString(R.string.capture_notification_channel_desc)
-                setShowBadge(false)
-            }
-            notificationManager.createNotificationChannel(channel)
-        }
     }
 
     override fun onDestroy() {
@@ -773,11 +620,6 @@ class TutorialCaptureService : Service() {
         const val MAX_SAMPLE_INTERVAL_MS = 60_000L
         private const val INITIAL_SETTLE_DELAY_MS = 1_200L
         private const val FRAME_CACHE_THROTTLE_MS = 400L
-
-        private const val REQ_OPEN_APP = 100
-        private const val REQ_SNAP_NOW = 101
-        private const val REQ_PAUSE_RESUME = 102
-        private const val REQ_STOP = 103
 
         fun putSmartConfigExtras(intent: Intent, config: SmartCaptureConfig) {
             intent.putExtra(EXTRA_IGNORE_SYSTEM_BARS, config.ignoreSystemBars)
