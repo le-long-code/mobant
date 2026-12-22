@@ -1,8 +1,5 @@
 package com.example.ui.tutorials
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,37 +17,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AddCircleOutline
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.AutoFixHigh
-import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FilterAlt
-import androidx.compose.material.icons.filled.FolderCopy
-import androidx.compose.material.icons.filled.IosShare
-import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.PictureAsPdf
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapVert
-import androidx.compose.material.icons.filled.Title
 import androidx.compose.material.icons.filled.Verified
-import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -67,22 +42,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.example.R
-import com.example.capture.formatCaptureInterval
 import com.example.core.profile.EffectiveProfileFeatures
 import com.example.data.local.TutorialProjectEntity
 import com.example.data.local.TutorialStepEntity
 import com.example.ui.viewmodel.MobantViewModel
-import java.io.File
 import kotlinx.coroutines.launch
 
 @Composable
@@ -200,214 +168,29 @@ internal fun TutorialProjectAndFilmstripPane(
             }
         }
 
-        // Compact & Collapsible Selected Project Header Card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            shape = RoundedCornerShape(if (isSidebar) 14.dp else 16.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier.padding(if (isSidebar) 8.dp else 12.dp),
-                verticalArrangement = Arrangement.spacedBy(if (isSidebar) 6.dp else 8.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = selectedProject.title,
-                            style = if (isSidebar) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (!isSidebar) {
-                            val subtitle = buildString {
-                                if (selectedProject.targetAppName.isNotBlank()) {
-                                    append(selectedProject.targetAppName)
-                                    append(" • ")
-                                }
-                                append("$includedCount/${steps.size} slide(s) • ")
-                                append("v${selectedProject.revision} • ")
-                                append("Timer ${formatCaptureInterval(selectedProject.captureIntervalMs)}")
-                            }
-                            Text(
-                                text = subtitle,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = { actionsExpanded = !actionsExpanded },
-                            modifier = Modifier.testTag("tutorial_toggle_actions_button"),
-                        ) {
-                            Icon(
-                                imageVector = if (actionsExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                                contentDescription = if (actionsExpanded) "Collapse project actions" else "Expand project actions",
-                            )
-                        }
-                        if (!isSidebar || actionsExpanded) {
-                            IconButton(
-                                onClick = onEditProject,
-                                modifier = Modifier.testTag("tutorial_edit_project_button"),
-                            ) {
-                                Icon(Icons.Filled.Edit, contentDescription = "Edit tutorial details")
-                            }
-                            IconButton(
-                                onClick = { viewModel.deleteTutorialProject(selectedProject) },
-                                modifier = Modifier.testTag("tutorial_delete_project_button"),
-                            ) {
-                                Icon(
-                                    Icons.Filled.DeleteOutline,
-                                    contentDescription = "Delete tutorial project",
-                                    tint = MaterialTheme.colorScheme.error,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                AnimatedVisibility(visible = actionsExpanded) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            if (features.tutorialScreenCapture || features.tutorialVideoExtract || features.tutorialAdvancedExport) {
-                                Button(
-                                    onClick = onOpenInputSources,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("tutorial_add_source_button"),
-                                ) {
-                                    Icon(Icons.Filled.AddCircleOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Add Source", maxLines = 1)
-                                }
-                            }
-                            OutlinedButton(
-                                onClick = onImportScreenshots,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("tutorial_import_screenshots_button"),
-                            ) {
-                                Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Photos", maxLines = 1)
-                            }
-                            OutlinedButton(
-                                onClick = onOpenWorkspacePicker,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("tutorial_add_workspace_photo_button"),
-                            ) {
-                                Icon(Icons.Filled.FolderCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Workspace", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-
-                        if (features.tutorialVideoExtract || features.tutorialAdvancedExport) {
-                            // Quick Input Source Chips
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                if (features.tutorialVideoExtract) {
-                                    FilterChip(
-                                        selected = false,
-                                        onClick = onOpenCameraStream,
-                                        label = { Text("Camera Stream") },
-                                        leadingIcon = {
-                                            Icon(Icons.Filled.Videocam, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        },
-                                        modifier = Modifier.testTag("tutorial_quick_camera_stream_chip"),
-                                    )
-                                    FilterChip(
-                                        selected = false,
-                                        onClick = onOpenVideoPicker,
-                                        label = { Text("Video Frames") },
-                                        leadingIcon = {
-                                            Icon(Icons.Filled.Movie, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        },
-                                        modifier = Modifier.testTag("tutorial_quick_video_chip"),
-                                    )
-                                }
-                                if (features.tutorialAdvancedExport) {
-                                    FilterChip(
-                                        selected = false,
-                                        onClick = onPasteClipboard,
-                                        label = { Text("Clipboard") },
-                                        leadingIcon = {
-                                            Icon(Icons.Filled.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        },
-                                        modifier = Modifier.testTag("tutorial_quick_clipboard_chip"),
-                                    )
-                                    FilterChip(
-                                        selected = false,
-                                        onClick = onImportPdf,
-                                        label = { Text("Import PDF") },
-                                        leadingIcon = {
-                                            Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        },
-                                        modifier = Modifier.testTag("tutorial_quick_pdf_chip"),
-                                    )
-                                    FilterChip(
-                                        selected = false,
-                                        onClick = onOpenTitleCard,
-                                        label = { Text("Title Card") },
-                                        leadingIcon = {
-                                            Icon(Icons.Filled.Title, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        },
-                                        modifier = Modifier.testTag("tutorial_quick_title_card_chip"),
-                                    )
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            FilledTonalButton(
-                                onClick = onPlaySlideshow,
-                                enabled = includedCount > 0,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("tutorial_play_slideshow_button"),
-                            ) {
-                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Play Slideshow", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            OutlinedButton(
-                                onClick = onOpenExportOptions,
-                                enabled = includedCount > 0 && !isExporting,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("tutorial_export_slideshow_button"),
-                            ) {
-                                Icon(Icons.Filled.IosShare, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (isExporting) "Exporting…" else "Export", maxLines = 1)
-                            }
-                        }
-                    }
-                }
-
-                if (isImporting || isExporting) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                }
-            }
-        }
+        TutorialProjectHeaderCard(
+            features = features,
+            selectedProject = selectedProject,
+            includedCount = includedCount,
+            totalStepCount = steps.size,
+            isSidebar = isSidebar,
+            actionsExpanded = actionsExpanded,
+            isImporting = isImporting,
+            isExporting = isExporting,
+            onToggleActionsExpanded = { actionsExpanded = !actionsExpanded },
+            onEditProject = onEditProject,
+            onDeleteProject = { viewModel.deleteTutorialProject(selectedProject) },
+            onOpenInputSources = onOpenInputSources,
+            onImportScreenshots = onImportScreenshots,
+            onOpenWorkspacePicker = onOpenWorkspacePicker,
+            onOpenCameraStream = onOpenCameraStream,
+            onOpenVideoPicker = onOpenVideoPicker,
+            onPasteClipboard = onPasteClipboard,
+            onImportPdf = onImportPdf,
+            onOpenTitleCard = onOpenTitleCard,
+            onPlaySlideshow = onPlaySlideshow,
+            onOpenExportOptions = onOpenExportOptions,
+        )
 
         // Search OCR + titles + instructions & undo banner
         if (features.tutorialTriageAndOcr && steps.isNotEmpty() && (showSearchField || searchQuery.isNotBlank())) {
@@ -603,166 +386,6 @@ internal fun TutorialProjectAndFilmstripPane(
                         onMoveUp = { viewModel.moveTutorialStep(selectedProject.id, step.id, -1) },
                         onMoveDown = { viewModel.moveTutorialStep(selectedProject.id, step.id, +1) },
                     )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TutorialStepFilmstripRow(
-    step: TutorialStepEntity,
-    isSelected: Boolean,
-    isLatest: Boolean,
-    canMoveUp: Boolean,
-    canMoveDown: Boolean,
-    showReorderButtons: Boolean,
-    isSidebar: Boolean,
-    imageFile: File,
-    cacheBustToken: Long,
-    onClick: () -> Unit,
-    onEditImage: () -> Unit,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit,
-) {
-    val context = LocalContext.current
-    val thumbRequest = remember(imageFile, step.id, cacheBustToken) {
-        ImageRequest.Builder(context)
-            .data(imageFile)
-            .memoryCacheKey("${imageFile.absolutePath}_${step.id}_$cacheBustToken")
-            .diskCacheKey("${imageFile.absolutePath}_${step.id}_$cacheBustToken")
-            .build()
-    }
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (isSelected) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
-        border = BorderStroke(
-            width = if (isSelected) 1.5.dp else 1.dp,
-            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .testTag("tutorial_step_row_${step.id}"),
-    ) {
-        Row(
-            modifier = Modifier.padding(if (isSidebar) 8.dp else 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (isSidebar) 8.dp else 10.dp),
-        ) {
-            AsyncImage(
-                model = thumbRequest,
-                contentDescription = "Thumbnail for ${step.stepTitle}",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(if (isSidebar) 48.dp else 56.dp)
-                    .clip(RoundedCornerShape(10.dp)),
-            )
-
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = "#${step.orderIndex + 1}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    if (isLatest) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                        ) {
-                            Text(
-                                text = "LATEST",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                            )
-                        }
-                    }
-                    if (NormalizedFocusRect.fromStep(step) != null) {
-                        Icon(
-                            imageVector = Icons.Filled.CenterFocusStrong,
-                            contentDescription = "Spotlight set",
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(14.dp),
-                        )
-                    }
-                    if (!step.isIncluded) {
-                        Text(
-                            text = "HIDDEN",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (step.ocrStatus == "DONE" && step.ocrText.isNotBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-                        ) {
-                            Text(
-                                text = "OCR",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
-                            )
-                        }
-                    }
-                }
-                Text(
-                    text = step.stepTitle,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (!isSidebar) {
-                    Text(
-                        text = step.actionInstruction.ifBlank { "Tap to add action instruction" },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            if (showReorderButtons || (isSelected && !isSidebar)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (isSelected && !isSidebar) {
-                        IconButton(
-                            onClick = onEditImage,
-                            modifier = Modifier.testTag("tutorial_step_edit_${step.id}"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.AutoFixHigh,
-                                contentDescription = "Edit step image",
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
-                    if (showReorderButtons) {
-                        IconButton(
-                            onClick = onMoveUp,
-                            enabled = canMoveUp,
-                            modifier = Modifier.testTag("tutorial_step_up_${step.id}"),
-                        ) {
-                            Icon(Icons.Filled.ArrowUpward, contentDescription = "Move step up")
-                        }
-                        IconButton(
-                            onClick = onMoveDown,
-                            enabled = canMoveDown,
-                            modifier = Modifier.testTag("tutorial_step_down_${step.id}"),
-                        ) {
-                            Icon(Icons.Filled.ArrowDownward, contentDescription = "Move step down")
-                        }
-                    }
                 }
             }
         }
