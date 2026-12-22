@@ -1,14 +1,11 @@
 package com.example.ui.remote
 
 import android.content.Context
-import android.webkit.MimeTypeMap
-import com.example.core.miniapp.ArtifactKind
 import com.example.data.local.HttpsPresetEntity
 import com.example.data.local.RemoteServerEntity
 import com.example.data.local.SshSnippetEntity
 import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.remote.HttpsClientEngine
-import com.example.data.remote.RemoteAuthMethod
 import com.example.data.remote.RemoteConnectOutcome
 import com.example.data.remote.RemoteFileEntry
 import com.example.data.remote.RemoteHttpsMethod
@@ -16,16 +13,11 @@ import com.example.data.remote.RemoteProtocolMode
 import com.example.data.remote.RemoteRepository
 import com.example.data.remote.RemoteSecretPayload
 import com.example.data.remote.RemoteServerDraft
-import com.example.data.remote.RemoteTransferProgress
 import com.example.data.remote.RemoteValidationAndSecurity
 import com.example.data.remote.SshKeyGenerator
 import com.example.data.remote.SshSftpEngine
 import com.example.data.repository.MobantRepository
-import com.example.data.storage.WorkspaceStorageEngine
-import java.io.File
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,8 +40,34 @@ class RemoteServersController(
     val state: StateFlow<RemoteServersUiState> = _state.asStateFlow()
     override val uiState: StateFlow<RemoteServersUiState> get() = state
 
-    private var activeTransferJob: Job? = null
     private var pendingRetryAction: (() -> Unit)? = null
+
+    private val transferDelegate = RemoteTransferDelegate(
+        scope = scope,
+        repository = repository,
+        mobantRepository = mobantRepository,
+        sshEngine = sshEngine,
+        httpsEngine = httpsEngine,
+        state = _state,
+        onNotify = onNotify,
+        onHandoffLogged = onHandoffLogged,
+        resolveSecret = ::resolveSecret,
+        setPendingRetry = { pendingRetryAction = it },
+        browseDirectory = ::browseDirectory,
+    )
+
+    private val executionDelegate = RemoteExecutionDelegate(
+        scope = scope,
+        repository = repository,
+        mobantRepository = mobantRepository,
+        sshEngine = sshEngine,
+        httpsEngine = httpsEngine,
+        state = _state,
+        onNotify = onNotify,
+        onHandoffLogged = onHandoffLogged,
+        resolveSecret = ::resolveSecret,
+        setPendingRetry = { pendingRetryAction = it },
+    )
 
     init {
         scope.launch {
@@ -353,192 +371,16 @@ class RemoteServersController(
         }
     }
 
-    fun cancelActiveTransfer() {
-        activeTransferJob?.cancel()
-        activeTransferJob = null
-        _state.update { it.copy(transferProgress = null, isSendingArtifact = false) }
-        onNotify("Transfer cancelled.")
-    }
+    fun cancelActiveTransfer() = transferDelegate.cancelActiveTransfer()
 
     fun uploadWorkspaceArtifact(
         server: RemoteServerEntity,
         artifact: WorkspaceArtifactEntity,
         remoteDir: String = _state.value.currentRemotePath,
-    ) {
-        val localFile = mobantRepository.storageEngine.resolveFile(artifact.relativePath)
-        if (!localFile.exists()) {
-            onNotify("Local file missing: ${artifact.name}")
-            return
-        }
-        activeTransferJob?.cancel()
-        activeTransferJob = scope.launch {
-            _state.update {
-                it.copy(
-                    transferProgress = RemoteTransferProgress(
-                        label = "Uploading to ${server.name}",
-                        fileName = artifact.name,
-                        bytesTransferred = 0L,
-                        totalBytes = localFile.length(),
-                        isUpload = true,
-                    ),
-                )
-            }
-            val startMs = System.currentTimeMillis()
-            try {
-                val secret = resolveSecret(server) ?: RemoteSecretPayload()
-                val pinned = repository.getHostKey(server.host, server.sshPort)
-                when (
-                    val outcome = sshEngine.uploadFile(
-                        server = server,
-                        secret = secret,
-                        pinnedHostKey = pinned,
-                        localFile = localFile,
-                        remoteDir = remoteDir,
-                        remoteFileName = artifact.name,
-                        onProgress = { sent, total ->
-                            _state.update { current ->
-                                current.copy(
-                                    transferProgress = current.transferProgress?.copy(
-                                        bytesTransferred = sent,
-                                        totalBytes = total,
-                                    ),
-                                )
-                            }
-                        },
-                    )
-                ) {
-                    is RemoteConnectOutcome.Success -> {
-                        val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
-                        repository.updateConnectionStatus(server.id, "OK", outcome.latencyMs)
-                        repository.logActivity(
-                            server, "UPLOAD", "Uploaded ${artifact.name}",
-                            outcome.value, "SUCCESS", bytesTransferred = localFile.length(), durationMs = elapsed,
-                        )
-                        onHandoffLogged("FILES", "REMOTE_SERVERS", "SFTP upload to ${server.name}", artifact.name)
-                        onNotify("Uploaded ${artifact.name} → ${outcome.value}")
-                        if (_state.value.selectedServerId == server.id && _state.value.activeTab == RemoteDetailTab.FILES) {
-                            browseDirectory(server, remoteDir)
-                        }
-                    }
-                    is RemoteConnectOutcome.HostKeyPrompt -> {
-                        pendingRetryAction = { uploadWorkspaceArtifact(server, artifact, remoteDir) }
-                        _state.update { it.copy(pendingTofuPrompt = outcome.prompt) }
-                    }
-                    is RemoteConnectOutcome.Failure -> {
-                        repository.logActivity(
-                            server, "UPLOAD", outcome.message,
-                            RemoteValidationAndSecurity.joinRemotePath(remoteDir, artifact.name), "FAILED",
-                        )
-                        onNotify(outcome.message)
-                    }
-                }
-            } catch (_: CancellationException) {
-                repository.logActivity(
-                    server, "UPLOAD", "Cancelled ${artifact.name}",
-                    remoteDir, "CANCELLED",
-                )
-            } finally {
-                _state.update { it.copy(transferProgress = null) }
-            }
-        }
-    }
+    ) = transferDelegate.uploadWorkspaceArtifact(server, artifact, remoteDir)
 
-    fun downloadRemoteFile(server: RemoteServerEntity, entry: RemoteFileEntry) {
-        if (entry.isDirectory) return
-        val folderName = _state.value.localTargetFolder.ifBlank { WorkspaceStorageEngine.FOLDER_IMPORTS }
-        val safeName = RemoteValidationAndSecurity.sanitizeDownloadFilename(entry.name)
-        val targetFile = mobantRepository.storageEngine.createTargetFile(folderName, safeName)
-
-        activeTransferJob?.cancel()
-        activeTransferJob = scope.launch {
-            _state.update {
-                it.copy(
-                    transferProgress = RemoteTransferProgress(
-                        label = "Downloading from ${server.name}",
-                        fileName = entry.name,
-                        bytesTransferred = 0L,
-                        totalBytes = entry.sizeBytes,
-                        isUpload = false,
-                    ),
-                )
-            }
-            val startMs = System.currentTimeMillis()
-            try {
-                val secret = resolveSecret(server) ?: RemoteSecretPayload()
-                val pinned = repository.getHostKey(server.host, server.sshPort)
-                val outcome = targetFile.outputStream().use { out ->
-                    sshEngine.downloadFile(
-                        server = server,
-                        secret = secret,
-                        pinnedHostKey = pinned,
-                        remoteFilePath = entry.fullPath,
-                        expectedSizeBytes = entry.sizeBytes,
-                        outputStream = out,
-                        onProgress = { got, total ->
-                            _state.update { current ->
-                                current.copy(
-                                    transferProgress = current.transferProgress?.copy(
-                                        bytesTransferred = got,
-                                        totalBytes = total,
-                                    ),
-                                )
-                            }
-                        },
-                    )
-                }
-                when (outcome) {
-                    is RemoteConnectOutcome.Success -> {
-                        val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
-                        val relPath = mobantRepository.storageEngine.relativePathFor(targetFile)
-                        val mime = inferMimeType(targetFile.name)
-                        val kind = inferArtifactKind(mime, targetFile.name)
-                        val artifact = mobantRepository.registerExistingWorkspaceFile(
-                            file = targetFile,
-                            folderName = folderName,
-                            kind = kind,
-                            mimeType = mime,
-                            sourceMiniApp = "REMOTE_SERVERS",
-                            metadataSummary = "Downloaded from ${server.name}:${entry.fullPath}",
-                            tags = "remote,sftp",
-                        )
-                        repository.logActivity(
-                            server, "DOWNLOAD", "Downloaded ${entry.name}",
-                            entry.fullPath, "SUCCESS", bytesTransferred = targetFile.length(),
-                            durationMs = elapsed, savedArtifactId = artifact.id,
-                        )
-                        onHandoffLogged("REMOTE_SERVERS", "FILES", "SFTP download from ${server.name}", artifact.name)
-                        _state.update {
-                            it.copy(
-                                lastDownloadedArtifactId = artifact.id,
-                                lastDownloadedArtifactName = artifact.name,
-                                lastDownloadedArtifactMime = artifact.mimeType,
-                                lastDownloadedArtifactFolder = artifact.folderName,
-                            )
-                        }
-                        onNotify("Saved ${artifact.name} to /$folderName")
-                    }
-                    is RemoteConnectOutcome.HostKeyPrompt -> {
-                        targetFile.delete()
-                        pendingRetryAction = { downloadRemoteFile(server, entry) }
-                        _state.update { it.copy(pendingTofuPrompt = outcome.prompt) }
-                    }
-                    is RemoteConnectOutcome.Failure -> {
-                        targetFile.delete()
-                        repository.logActivity(server, "DOWNLOAD", outcome.message, entry.fullPath, "FAILED")
-                        onNotify(outcome.message)
-                    }
-                }
-            } catch (_: CancellationException) {
-                targetFile.delete()
-                repository.logActivity(server, "DOWNLOAD", "Cancelled ${entry.name}", entry.fullPath, "CANCELLED")
-            } catch (e: Exception) {
-                targetFile.delete()
-                onNotify("Download failed: ${e.message ?: "Unknown error"}")
-            } finally {
-                _state.update { it.copy(transferProgress = null) }
-            }
-        }
-    }
+    fun downloadRemoteFile(server: RemoteServerEntity, entry: RemoteFileEntry) =
+        transferDelegate.downloadRemoteFile(server, entry)
 
     fun dismissDownloadedBanner() {
         _state.update {
@@ -551,126 +393,20 @@ class RemoteServersController(
         }
     }
 
-    fun runSshSnippet(server: RemoteServerEntity, snippet: SshSnippetEntity) {
-        scope.launch {
-            _state.update { it.copy(isRunningCommand = true, lastSshError = null) }
-            val secret = resolveSecret(server) ?: RemoteSecretPayload()
-            val pinned = repository.getHostKey(server.host, server.sshPort)
-            when (
-                val outcome = sshEngine.executeCommand(
-                    server = server,
-                    secret = secret,
-                    pinnedHostKey = pinned,
-                    command = snippet.commandTemplate,
-                    workingDir = snippet.workingDir,
-                    timeoutSeconds = snippet.timeoutSeconds,
-                )
-            ) {
-                is RemoteConnectOutcome.Success -> {
-                    val res = outcome.value
-                    repository.markSnippetRun(snippet.id)
-                    repository.updateConnectionStatus(server.id, "OK", outcome.latencyMs)
-                    repository.logActivity(
-                        server = server,
-                        kind = "SSH_EXEC",
-                        summary = "${snippet.label} (exit ${res.exitStatus})",
-                        targetPathOrUrl = snippet.commandTemplate.take(120),
-                        status = if (res.exitStatus == 0) "SUCCESS" else "FAILED",
-                        durationMs = res.durationMs,
-                    )
-                    _state.update {
-                        it.copy(isRunningCommand = false, lastSshResult = res, lastSshError = null)
-                    }
-                }
-                is RemoteConnectOutcome.HostKeyPrompt -> {
-                    pendingRetryAction = { runSshSnippet(server, snippet) }
-                    _state.update {
-                        it.copy(isRunningCommand = false, pendingTofuPrompt = outcome.prompt)
-                    }
-                }
-                is RemoteConnectOutcome.Failure -> {
-                    repository.logActivity(
-                        server, "SSH_EXEC", outcome.message,
-                        snippet.commandTemplate.take(120), "FAILED",
-                    )
-                    _state.update {
-                        it.copy(isRunningCommand = false, lastSshError = outcome.message)
-                    }
-                }
-            }
-        }
-    }
+    fun runSshSnippet(server: RemoteServerEntity, snippet: SshSnippetEntity) =
+        executionDelegate.runSshSnippet(server, snippet)
 
-    fun runCustomSshCommand(server: RemoteServerEntity, command: String, workingDir: String = "") {
-        val trimmed = command.trim()
-        if (trimmed.isEmpty()) return
-        runSshSnippet(
-            server,
-            SshSnippetEntity(
-                serverId = server.id,
-                label = "Ad-hoc Command",
-                category = "Custom",
-                commandTemplate = trimmed,
-                workingDir = workingDir,
-            ),
-        )
-    }
+    fun runCustomSshCommand(server: RemoteServerEntity, command: String, workingDir: String = "") =
+        executionDelegate.runCustomSshCommand(server, command, workingDir)
 
-    fun saveSnippet(snippet: SshSnippetEntity) {
-        scope.launch {
-            repository.saveSnippet(snippet)
-            onNotify("Saved SSH snippet \"${snippet.label}\".")
-        }
-    }
+    fun saveSnippet(snippet: SshSnippetEntity) = executionDelegate.saveSnippet(snippet)
 
-    fun deleteSnippet(id: Long) {
-        scope.launch {
-            repository.deleteSnippet(id)
-            onNotify("Deleted SSH snippet.")
-        }
-    }
+    fun deleteSnippet(id: Long) = executionDelegate.deleteSnippet(id)
 
-    fun saveSshOutputToNotes(server: RemoteServerEntity) {
-        val result = _state.value.lastSshResult ?: return
-        scope.launch {
-            val safeServer = server.name.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifEmpty { "server" }
-            val fileName = "ssh_${safeServer}_${System.currentTimeMillis() % 100000}.log"
-            val content = buildString {
-                appendLine("# SSH Output — ${server.name} (${server.host}:${server.sshPort})")
-                appendLine("# Command: ${result.command}")
-                appendLine("# Exit Status: ${result.exitStatus} | Duration: ${result.durationMs} ms")
-                appendLine()
-                if (result.stdout.isNotBlank()) {
-                    appendLine("--- STDOUT ---")
-                    appendLine(result.stdout)
-                }
-                if (result.stderr.isNotBlank()) {
-                    appendLine("--- STDERR ---")
-                    appendLine(result.stderr)
-                }
-            }
-            val artifact = mobantRepository.createTextArtifact(
-                folderName = WorkspaceStorageEngine.FOLDER_NOTES,
-                fileName = fileName,
-                content = content,
-            )
-            onHandoffLogged("REMOTE_SERVERS", "FILES", "Saved SSH output log", artifact.name)
-            onNotify("Saved ${artifact.name} to /notes")
-        }
-    }
+    fun saveSshOutputToNotes(server: RemoteServerEntity) = executionDelegate.saveSshOutputToNotes(server)
 
-    fun runHttpsPreset(server: RemoteServerEntity, preset: HttpsPresetEntity) {
-        runHttpsRequest(
-            server = server,
-            method = RemoteHttpsMethod.fromStored(preset.method),
-            relativePath = preset.relativePath,
-            headersJson = preset.headersJson,
-            bodyTemplate = preset.bodyTemplate,
-            timeoutSeconds = preset.timeoutSeconds,
-            presetId = preset.id,
-            label = preset.label,
-        )
-    }
+    fun runHttpsPreset(server: RemoteServerEntity, preset: HttpsPresetEntity) =
+        executionDelegate.runHttpsPreset(server, preset)
 
     fun runHttpsRequest(
         server: RemoteServerEntity,
@@ -681,74 +417,16 @@ class RemoteServersController(
         timeoutSeconds: Int = 20,
         presetId: Long? = null,
         label: String = "${method.label} $relativePath",
-    ) {
-        scope.launch {
-            _state.update { it.copy(isRunningHttps = true, lastHttpsError = null) }
-            val secret = resolveSecret(server)
-            when (
-                val outcome = httpsEngine.executeRequest(
-                    server = server,
-                    secret = secret,
-                    method = method,
-                    relativePath = relativePath,
-                    headersJson = headersJson,
-                    bodyTemplate = bodyTemplate,
-                    timeoutSeconds = timeoutSeconds,
-                )
-            ) {
-                is RemoteConnectOutcome.Success -> {
-                    val res = outcome.value
-                    if (presetId != null) repository.markHttpsPresetRun(presetId)
-                    repository.updateConnectionStatus(server.id, if (res.isSuccess) "OK" else "FAILED", res.durationMs)
-                    repository.logActivity(
-                        server, "HTTPS_REQ", "${res.statusCode} ${res.statusMessage} • $label",
-                        res.url, if (res.isSuccess) "SUCCESS" else "FAILED", durationMs = res.durationMs,
-                    )
-                    _state.update {
-                        it.copy(isRunningHttps = false, lastHttpsResult = res, lastHttpsError = null)
-                    }
-                }
-                is RemoteConnectOutcome.Failure -> {
-                    repository.updateConnectionStatus(server.id, "FAILED", null)
-                    repository.logActivity(server, "HTTPS_REQ", outcome.message, relativePath, "FAILED")
-                    _state.update { it.copy(isRunningHttps = false, lastHttpsError = outcome.message) }
-                }
-                is RemoteConnectOutcome.HostKeyPrompt -> Unit
-            }
-        }
-    }
+    ) = executionDelegate.runHttpsRequest(
+        server, method, relativePath, headersJson, bodyTemplate, timeoutSeconds, presetId, label,
+    )
 
-    fun saveHttpsPreset(preset: HttpsPresetEntity) {
-        scope.launch {
-            repository.saveHttpsPreset(preset)
-            onNotify("Saved HTTPS preset \"${preset.label}\".")
-        }
-    }
+    fun saveHttpsPreset(preset: HttpsPresetEntity) = executionDelegate.saveHttpsPreset(preset)
 
-    fun deleteHttpsPreset(id: Long) {
-        scope.launch {
-            repository.deleteHttpsPreset(id)
-            onNotify("Deleted HTTPS preset.")
-        }
-    }
+    fun deleteHttpsPreset(id: Long) = executionDelegate.deleteHttpsPreset(id)
 
-    fun saveHttpsResponseToNotes(server: RemoteServerEntity) {
-        val result = _state.value.lastHttpsResult ?: return
-        scope.launch {
-            val isJson = result.body.trimStart().let { it.startsWith("{") || it.startsWith("[") }
-            val ext = if (isJson) "json" else "txt"
-            val safeServer = server.name.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifEmpty { "server" }
-            val fileName = "https_${safeServer}_${System.currentTimeMillis() % 100000}.$ext"
-            val content = result.body.ifBlank { "// HTTP ${result.statusCode} ${result.statusMessage} (${result.durationMs} ms)" }
-            val artifact = mobantRepository.createTextArtifact(
-                folderName = WorkspaceStorageEngine.FOLDER_NOTES,
-                fileName = fileName,
-                content = content,
-            )
-            onHandoffLogged("REMOTE_SERVERS", "FILES", "Saved HTTPS response", artifact.name)
-            onNotify("Saved ${artifact.name} to /notes")
-        }
-    }
+    fun saveHttpsResponseToNotes(server: RemoteServerEntity) =
+        executionDelegate.saveHttpsResponseToNotes(server)
 
     fun clearLogs() {
         scope.launch {
@@ -777,166 +455,11 @@ class RemoteServersController(
         useHttps: Boolean,
         remoteDirOrPath: String,
         useMultipartPost: Boolean = true,
-    ) {
-        val request = _state.value.sendToServerRequest ?: return
-        val localFile = runCatching {
-            mobantRepository.storageEngine.resolveFile(request.localRelativePath)
-        }.getOrNull()
-        if (localFile == null || !localFile.exists()) {
-            _state.update { it.copy(sendError = "Source file is no longer available in Workspace.") }
-            return
-        }
-
-        activeTransferJob?.cancel()
-        activeTransferJob = scope.launch {
-            _state.update {
-                it.copy(
-                    isSendingArtifact = true,
-                    sendError = null,
-                    transferProgress = RemoteTransferProgress(
-                        label = "Sending to ${server.name}",
-                        fileName = request.fileName,
-                        bytesTransferred = 0L,
-                        totalBytes = localFile.length(),
-                        isUpload = true,
-                    ),
-                )
-            }
-            val startMs = System.currentTimeMillis()
-            val secret = resolveSecret(server) ?: RemoteSecretPayload()
-            try {
-                if (useHttps) {
-                    val outcome = httpsEngine.uploadFile(
-                        server = server,
-                        secret = secret,
-                        file = localFile,
-                        mimeType = request.mimeType,
-                        relativePath = remoteDirOrPath.ifBlank { "/upload" },
-                        useMultipartPost = useMultipartPost,
-                        onProgress = { sent, total ->
-                            _state.update { current ->
-                                current.copy(
-                                    transferProgress = current.transferProgress?.copy(
-                                        bytesTransferred = sent,
-                                        totalBytes = total,
-                                    ),
-                                )
-                            }
-                        },
-                    )
-                    when (outcome) {
-                        is RemoteConnectOutcome.Success -> {
-                            val res = outcome.value
-                            if (res.isSuccess) {
-                                repository.logActivity(
-                                    server, "UPLOAD", "HTTPS ${res.statusCode}: ${request.fileName}",
-                                    res.url, "SUCCESS", bytesTransferred = localFile.length(),
-                                    durationMs = System.currentTimeMillis() - startMs,
-                                )
-                                onHandoffLogged(request.sourceMiniApp, "REMOTE_SERVERS", "HTTPS upload to ${server.name}", request.fileName)
-                                onNotify("Sent ${request.fileName} to ${server.name} (HTTP ${res.statusCode}).")
-                                _state.update { it.copy(sendToServerRequest = null, isSendingArtifact = false, transferProgress = null) }
-                            } else {
-                                _state.update {
-                                    it.copy(
-                                        isSendingArtifact = false,
-                                        transferProgress = null,
-                                        sendError = "Server returned HTTP ${res.statusCode} ${res.statusMessage}.",
-                                    )
-                                }
-                            }
-                        }
-                        is RemoteConnectOutcome.Failure -> {
-                            _state.update { it.copy(isSendingArtifact = false, transferProgress = null, sendError = outcome.message) }
-                        }
-                        is RemoteConnectOutcome.HostKeyPrompt -> Unit
-                    }
-                } else {
-                    val pinned = repository.getHostKey(server.host, server.sshPort)
-                    val targetDir = RemoteValidationAndSecurity.sanitizeRemotePath(remoteDirOrPath.ifBlank { server.baseRemotePath })
-                    when (
-                        val outcome = sshEngine.uploadFile(
-                            server = server,
-                            secret = secret,
-                            pinnedHostKey = pinned,
-                            localFile = localFile,
-                            remoteDir = targetDir,
-                            remoteFileName = request.fileName,
-                            onProgress = { sent, total ->
-                                _state.update { current ->
-                                    current.copy(
-                                        transferProgress = current.transferProgress?.copy(
-                                            bytesTransferred = sent,
-                                            totalBytes = total,
-                                        ),
-                                    )
-                                }
-                            },
-                        )
-                    ) {
-                        is RemoteConnectOutcome.Success -> {
-                            repository.updateConnectionStatus(server.id, "OK", outcome.latencyMs)
-                            repository.logActivity(
-                                server, "UPLOAD", "Sent ${request.fileName}",
-                                outcome.value, "SUCCESS", bytesTransferred = localFile.length(),
-                                durationMs = System.currentTimeMillis() - startMs,
-                            )
-                            onHandoffLogged(request.sourceMiniApp, "REMOTE_SERVERS", "SFTP send to ${server.name}", request.fileName)
-                            onNotify("Sent ${request.fileName} → ${server.name}:${outcome.value}")
-                            _state.update { it.copy(sendToServerRequest = null, isSendingArtifact = false, transferProgress = null) }
-                        }
-                        is RemoteConnectOutcome.HostKeyPrompt -> {
-                            pendingRetryAction = { executeSendToServer(server, false, targetDir, useMultipartPost) }
-                            _state.update {
-                                it.copy(
-                                    isSendingArtifact = false,
-                                    transferProgress = null,
-                                    pendingTofuPrompt = outcome.prompt,
-                                )
-                            }
-                        }
-                        is RemoteConnectOutcome.Failure -> {
-                            _state.update { it.copy(isSendingArtifact = false, transferProgress = null, sendError = outcome.message) }
-                        }
-                    }
-                }
-            } catch (_: CancellationException) {
-                _state.update { it.copy(isSendingArtifact = false, transferProgress = null, sendError = "Upload cancelled.") }
-            }
-        }
-    }
+    ) = transferDelegate.executeSendToServer(server, useHttps, remoteDirOrPath, useMultipartPost)
 
     private fun resolveSecret(server: RemoteServerEntity): RemoteSecretPayload? {
         if (server.secretKeyAlias.isBlank()) return null
         return repository.getSecret(server.secretKeyAlias)
-    }
-
-    private fun inferMimeType(fileName: String): String {
-        val ext = fileName.substringAfterLast('.', "").lowercase()
-        return when (ext) {
-            "md", "markdown" -> "text/markdown"
-            "log" -> "text/plain"
-            "json" -> "application/json"
-            "pdf" -> "application/pdf"
-            "png" -> "image/png"
-            "jpg", "jpeg" -> "image/jpeg"
-            "webp" -> "image/webp"
-            "zip" -> "application/zip"
-            else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
-        }
-    }
-
-    private fun inferArtifactKind(mimeType: String, fileName: String): ArtifactKind {
-        return when {
-            mimeType.startsWith("image/") -> ArtifactKind.PHOTO
-            mimeType.startsWith("video/") -> ArtifactKind.VIDEO
-            mimeType == "application/pdf" ||
-                mimeType.startsWith("text/") ||
-                mimeType == "application/json" ||
-                fileName.endsWith(".md", ignoreCase = true) ||
-                fileName.endsWith(".log", ignoreCase = true) -> ArtifactKind.DOCUMENT
-            else -> ArtifactKind.OTHER
-        }
     }
 
     private data class Tuple5<A, B, C, D, E>(val a: A, val b: B, val c: C, val d: D, val e: E)
