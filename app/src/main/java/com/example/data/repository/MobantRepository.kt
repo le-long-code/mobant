@@ -2,18 +2,11 @@ package com.example.data.repository
 
 import android.content.Context
 import android.net.Uri
-import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.booleanPreferencesKey
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.longPreferencesKey
-import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
-import com.example.BuildConfig
+import com.example.core.camera.CameraStreamSettings
+import com.example.core.camera.VideoQualityOption
 import com.example.core.miniapp.ArtifactKind
 import com.example.core.miniapp.MiniAppId
 import com.example.core.profile.ProfileFeatureKey
-import com.example.core.profile.ProfileFeatureResolver
 import com.example.core.profile.UserProfileLevel
 import com.example.core.profile.UserProfileState
 import com.example.data.local.HandoffEventEntity
@@ -25,17 +18,13 @@ import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.storage.SafEntry
 import com.example.data.storage.SafFolderManager
 import com.example.data.storage.WorkspaceStorageEngine
-import com.example.data.storage.ZipArchiveExtractor
 import com.example.data.storage.ZipArchiveSummary
 import com.example.data.storage.ZipExtractionResult
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
-
-private val Context.mobantPrefsDataStore: DataStore<Preferences> by preferencesDataStore(name = "mobant_prefs")
 
 class MobantRepository(private val context: Context) {
 
@@ -48,6 +37,12 @@ class MobantRepository(private val context: Context) {
 
     val storageEngine = WorkspaceStorageEngine(context)
     val safFolderManager = SafFolderManager(context)
+    private val prefsStore = MobantPreferencesStore(context)
+    private val archiveDelegate = MobantArchiveDelegate(
+        context = context,
+        artifactDao = artifactDao,
+        storageEngine = storageEngine,
+    )
 
     val artifacts: Flow<List<WorkspaceArtifactEntity>> = artifactDao.observeAll()
     val pinnedFolders: Flow<List<PinnedFolderEntity>> = pinnedFolderDao.observeAll()
@@ -57,69 +52,21 @@ class MobantRepository(private val context: Context) {
     }
     val pdfEditRecipes: Flow<List<PdfEditRecipeEntity>> = pdfEditRecipeDao.observeAll()
 
-    val activeTargetFolder: Flow<String> = context.mobantPrefsDataStore.data.map { prefs ->
-        prefs[KEY_ACTIVE_TARGET_FOLDER] ?: WorkspaceStorageEngine.FOLDER_CAPTURES
-    }
-
-    val darkThemePreference: Flow<Boolean?> = context.mobantPrefsDataStore.data.map { prefs ->
-        prefs[KEY_DARK_THEME_OVERRIDE]
-    }
-
-    val userProfileState: Flow<UserProfileState> = context.mobantPrefsDataStore.data.map { prefs ->
-        val base = UserProfileLevel.fromStored(prefs[KEY_PROFILE_BASE])
-        val overrides = ProfileFeatureResolver.decodeOverrides(prefs[KEY_PROFILE_OVERRIDES])
-        val sortByUsage = prefs[KEY_PROFILE_SORT_BY_USAGE] ?: false
-        val pinned = ProfileFeatureResolver.decodePinned(prefs[KEY_PROFILE_PINNED_APPS])
-        val counts = ProfileFeatureResolver.decodeLaunchCounts(prefs[KEY_PROFILE_LAUNCH_COUNTS])
-        UserProfileState(
-            baseProfile = base,
-            overrides = overrides,
-            features = ProfileFeatureResolver.resolve(base, overrides),
-            sortByUsage = sortByUsage,
-            pinnedMiniApps = pinned,
-            launchCounts = counts,
-        )
-    }
-
-    val githubRepoSlug: Flow<String> = context.mobantPrefsDataStore.data.map { prefs ->
-        prefs[KEY_GITHUB_REPO_SLUG]?.takeIf { it.isNotBlank() } ?: BuildConfig.DEFAULT_GITHUB_REPO
-    }
-
-    val autoCheckUpdates: Flow<Boolean> = context.mobantPrefsDataStore.data.map { prefs ->
-        prefs[KEY_AUTO_CHECK_UPDATES] ?: true
-    }
-
-    val lastUpdateCheckAtMs: Flow<Long?> = context.mobantPrefsDataStore.data.map { prefs ->
-        prefs[KEY_LAST_UPDATE_CHECK_MS]
-    }
-
-    val videoQualityPreference: Flow<com.example.core.camera.VideoQualityOption> =
-        context.mobantPrefsDataStore.data.map { prefs ->
-            com.example.core.camera.VideoQualityOption.fromStored(prefs[KEY_CAMERA_VIDEO_QUALITY])
-        }
-
-    val cameraStreamSettingsPreference: Flow<com.example.core.camera.CameraStreamSettings> =
-        context.mobantPrefsDataStore.data.map { prefs ->
-            com.example.core.camera.CameraStreamSettings(
-                resolution = prefs[KEY_STREAM_RESOLUTION]?.let { raw ->
-                    com.example.core.camera.StreamResolutionPreset.entries.firstOrNull { it.name == raw }
-                } ?: com.example.core.camera.StreamResolutionPreset.HD_720P,
-                aspectRatio = prefs[KEY_STREAM_ASPECT_RATIO]?.let { raw ->
-                    com.example.core.camera.StreamAspectRatio.entries.firstOrNull { it.name == raw }
-                } ?: com.example.core.camera.StreamAspectRatio.RATIO_16_9,
-                sensitivity = com.example.core.camera.FrameSensitivity.fromStored(prefs[KEY_STREAM_SENSITIVITY]),
-                outputFormat = com.example.core.camera.FrameOutputFormat.fromStored(prefs[KEY_STREAM_FORMAT]),
-                mirrorFrontCamera = prefs[KEY_STREAM_MIRROR_FRONT] ?: true,
-            )
-        }
+    val activeTargetFolder: Flow<String> = prefsStore.activeTargetFolder
+    val darkThemePreference: Flow<Boolean?> = prefsStore.darkThemePreference
+    val userProfileState: Flow<UserProfileState> = prefsStore.userProfileState
+    val githubRepoSlug: Flow<String> = prefsStore.githubRepoSlug
+    val autoCheckUpdates: Flow<Boolean> = prefsStore.autoCheckUpdates
+    val lastUpdateCheckAtMs: Flow<Long?> = prefsStore.lastUpdateCheckAtMs
+    val videoQualityPreference: Flow<VideoQualityOption> = prefsStore.videoQualityPreference
+    val cameraStreamSettingsPreference: Flow<CameraStreamSettings> = prefsStore.cameraStreamSettingsPreference
 
     suspend fun initializeWorkspaceIfNeeded(): List<String> = withContext(Dispatchers.IO) {
         val folders = storageEngine.ensureDefaultFolders()
-        val prefs = context.mobantPrefsDataStore.data.first()
-        val alreadySeeded = prefs[KEY_WORKSPACE_SEEDED] == true
+        val alreadySeeded = prefsStore.isWorkspaceSeeded()
         if (!alreadySeeded && artifactDao.count() == 0) {
             seedStarterArtifacts()
-            context.mobantPrefsDataStore.edit { it[KEY_WORKSPACE_SEEDED] = true }
+            prefsStore.markWorkspaceSeeded()
         }
         folders
     }
@@ -187,56 +134,21 @@ class MobantRepository(private val context: Context) {
 
     suspend fun setActiveTargetFolder(folderName: String) {
         val safe = storageEngine.createFolder(folderName)
-        context.mobantPrefsDataStore.edit { it[KEY_ACTIVE_TARGET_FOLDER] = safe }
+        prefsStore.setActiveTargetFolderValue(safe)
     }
 
-    suspend fun setDarkThemeOverride(dark: Boolean?) {
-        context.mobantPrefsDataStore.edit { prefs ->
-            if (dark == null) {
-                prefs.remove(KEY_DARK_THEME_OVERRIDE)
-            } else {
-                prefs[KEY_DARK_THEME_OVERRIDE] = dark
-            }
-        }
-    }
+    suspend fun setDarkThemeOverride(dark: Boolean?) = prefsStore.setDarkThemeOverride(dark)
 
-    suspend fun setGithubRepoSlug(slug: String) {
-        context.mobantPrefsDataStore.edit { prefs ->
-            if (slug.isBlank()) {
-                prefs.remove(KEY_GITHUB_REPO_SLUG)
-            } else {
-                prefs[KEY_GITHUB_REPO_SLUG] = slug.trim()
-            }
-        }
-    }
+    suspend fun setGithubRepoSlug(slug: String) = prefsStore.setGithubRepoSlug(slug)
 
-    suspend fun setAutoCheckUpdates(enabled: Boolean) {
-        context.mobantPrefsDataStore.edit { prefs ->
-            prefs[KEY_AUTO_CHECK_UPDATES] = enabled
-        }
-    }
+    suspend fun setAutoCheckUpdates(enabled: Boolean) = prefsStore.setAutoCheckUpdates(enabled)
 
-    suspend fun setLastUpdateCheckAtMs(epochMs: Long) {
-        context.mobantPrefsDataStore.edit { prefs ->
-            prefs[KEY_LAST_UPDATE_CHECK_MS] = epochMs
-        }
-    }
+    suspend fun setLastUpdateCheckAtMs(epochMs: Long) = prefsStore.setLastUpdateCheckAtMs(epochMs)
 
-    suspend fun setVideoQuality(option: com.example.core.camera.VideoQualityOption) {
-        context.mobantPrefsDataStore.edit { prefs ->
-            prefs[KEY_CAMERA_VIDEO_QUALITY] = option.name
-        }
-    }
+    suspend fun setVideoQuality(option: VideoQualityOption) = prefsStore.setVideoQuality(option)
 
-    suspend fun setCameraStreamSettings(settings: com.example.core.camera.CameraStreamSettings) {
-        context.mobantPrefsDataStore.edit { prefs ->
-            prefs[KEY_STREAM_RESOLUTION] = settings.resolution.name
-            prefs[KEY_STREAM_ASPECT_RATIO] = settings.aspectRatio.name
-            prefs[KEY_STREAM_SENSITIVITY] = settings.sensitivity.name
-            prefs[KEY_STREAM_FORMAT] = settings.outputFormat.name
-            prefs[KEY_STREAM_MIRROR_FRONT] = settings.mirrorFrontCamera
-        }
-    }
+    suspend fun setCameraStreamSettings(settings: CameraStreamSettings) =
+        prefsStore.setCameraStreamSettings(settings)
 
     suspend fun registerDownloadedApk(
         file: File,
@@ -533,40 +445,20 @@ class MobantRepository(private val context: Context) {
     }
 
     suspend fun inspectZipFromUri(zipUri: Uri, archiveFileName: String = "archive.zip"): ZipArchiveSummary? =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                context.contentResolver.openInputStream(zipUri)?.use { input ->
-                    ZipArchiveExtractor.inspectArchive(input, archiveFileName)
-                }
-            }.getOrNull()
-        }
+        archiveDelegate.inspectZipFromUri(zipUri = zipUri, archiveFileName = archiveFileName)
 
     suspend fun inspectWorkspaceZip(artifact: WorkspaceArtifactEntity, password: String? = null): ZipArchiveSummary? =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val file = storageEngine.resolveFile(artifact.relativePath)
-                if (!file.exists()) return@withContext null
-                ZipArchiveExtractor.inspectArchiveFile(file, artifact.name, password)
-            }.getOrNull()
-        }
+        archiveDelegate.inspectWorkspaceZip(artifact = artifact, password = password)
 
     suspend fun unzipWorkspaceArtifact(
         artifact: WorkspaceArtifactEntity,
         password: String? = null,
         onProgress: ((Int, String) -> Unit)? = null,
-    ): ZipExtractionResult = withContext(Dispatchers.IO) {
-        val archiveFile = storageEngine.resolveFile(artifact.relativePath)
-        val parentDir = File(storageEngine.rootDir, artifact.folderName).apply { if (!exists()) mkdirs() }
-        val result = ZipArchiveExtractor.extractFileToDirectory(
-            archiveFile = archiveFile,
-            parentDir = parentDir,
-            archiveFileName = artifact.name,
-            password = password,
-            onProgress = onProgress,
-        )
-        registerExtractedWorkspaceFiles(result, artifact.folderName, artifact.name, "FILES")
-        result
-    }
+    ): ZipExtractionResult = archiveDelegate.unzipWorkspaceArtifact(
+        artifact = artifact,
+        password = password,
+        onProgress = onProgress,
+    )
 
     suspend fun unzipUriToWorkspace(
         zipUri: Uri,
@@ -574,24 +466,13 @@ class MobantRepository(private val context: Context) {
         targetFolderName: String,
         password: String? = null,
         onProgress: ((Int, String) -> Unit)? = null,
-    ): ZipExtractionResult = withContext(Dispatchers.IO) {
-        val safeFolder = storageEngine.createFolder(targetFolderName)
-        val parentDir = File(storageEngine.rootDir, safeFolder)
-        val input = context.contentResolver.openInputStream(zipUri)
-            ?: throw java.io.IOException("Unable to open selected archive.")
-        val result = input.use { rawIn ->
-            ZipArchiveExtractor.extractStreamToDirectory(
-                inputStream = rawIn,
-                parentDir = parentDir,
-                archiveFileName = archiveFileName,
-                password = password,
-                cacheDir = context.cacheDir,
-                onProgress = onProgress,
-            )
-        }
-        registerExtractedWorkspaceFiles(result, safeFolder, archiveFileName, "SAF_UNZIP")
-        result
-    }
+    ): ZipExtractionResult = archiveDelegate.unzipUriToWorkspace(
+        zipUri = zipUri,
+        archiveFileName = archiveFileName,
+        targetFolderName = targetFolderName,
+        password = password,
+        onProgress = onProgress,
+    )
 
     suspend fun unzipUriToSafFolder(
         zipUri: Uri,
@@ -599,45 +480,13 @@ class MobantRepository(private val context: Context) {
         destinationTreeUri: Uri,
         password: String? = null,
         onProgress: ((Int, String) -> Unit)? = null,
-    ): ZipExtractionResult = withContext(Dispatchers.IO) {
-        ZipArchiveExtractor.extractUriToSafFolder(
-            context = context,
-            zipUri = zipUri,
-            archiveFileName = archiveFileName,
-            destinationTreeUri = destinationTreeUri,
-            password = password,
-            onProgress = onProgress,
-        )
-    }
-
-    private suspend fun registerExtractedWorkspaceFiles(
-        result: ZipExtractionResult,
-        folderName: String,
-        archiveName: String,
-        sourceMiniApp: String,
-    ) {
-        for (item in result.workspaceFiles) {
-            val kind = when {
-                item.mimeType.startsWith("image/") -> ArtifactKind.PHOTO
-                item.mimeType.startsWith("video/") -> ArtifactKind.VIDEO
-                item.mimeType.startsWith("text/") || item.mimeType == "application/json" -> ArtifactKind.DOCUMENT
-                else -> ArtifactKind.OTHER
-            }
-            artifactDao.insert(
-                WorkspaceArtifactEntity(
-                    name = item.displayName,
-                    folderName = folderName,
-                    relativePath = storageEngine.relativePathFor(item.file),
-                    kind = kind.name,
-                    mimeType = item.mimeType,
-                    sizeBytes = item.sizeBytes,
-                    sourceMiniApp = sourceMiniApp,
-                    metadataSummary = "Extracted from $archiveName (${result.extractedFolderName}/)",
-                    tags = "unzipped,${result.extractedFolderName}",
-                ),
-            )
-        }
-    }
+    ): ZipExtractionResult = archiveDelegate.unzipUriToSafFolder(
+        zipUri = zipUri,
+        archiveFileName = archiveFileName,
+        destinationTreeUri = destinationTreeUri,
+        password = password,
+        onProgress = onProgress,
+    )
 
     suspend fun recordHandoff(
         fromMiniApp: String,
@@ -655,98 +504,22 @@ class MobantRepository(private val context: Context) {
         )
     }
 
-    suspend fun setBaseProfile(level: UserProfileLevel, clearOverrides: Boolean = true) {
-        context.mobantPrefsDataStore.edit { prefs ->
-            prefs[KEY_PROFILE_BASE] = level.name
-            if (clearOverrides) {
-                prefs.remove(KEY_PROFILE_OVERRIDES)
-            }
-        }
-    }
+    suspend fun setBaseProfile(level: UserProfileLevel, clearOverrides: Boolean = true) =
+        prefsStore.setBaseProfile(level = level, clearOverrides = clearOverrides)
 
     suspend fun restoreProfileSnapshot(
         level: UserProfileLevel,
         overrides: Map<ProfileFeatureKey, Boolean>,
-    ) {
-        context.mobantPrefsDataStore.edit { prefs ->
-            prefs[KEY_PROFILE_BASE] = level.name
-            if (overrides.isEmpty()) {
-                prefs.remove(KEY_PROFILE_OVERRIDES)
-            } else {
-                prefs[KEY_PROFILE_OVERRIDES] = ProfileFeatureResolver.encodeOverrides(overrides)
-            }
-        }
-    }
+    ) = prefsStore.restoreProfileSnapshot(level = level, overrides = overrides)
 
-    suspend fun setProfileOverride(key: ProfileFeatureKey, value: Boolean) {
-        context.mobantPrefsDataStore.edit { prefs ->
-            val base = UserProfileLevel.fromStored(prefs[KEY_PROFILE_BASE])
-            val current = ProfileFeatureResolver.decodeOverrides(prefs[KEY_PROFILE_OVERRIDES]).toMutableMap()
-            if (value == key.defaultFor(base)) {
-                current.remove(key)
-            } else {
-                current[key] = value
-            }
-            if (current.isEmpty()) {
-                prefs.remove(KEY_PROFILE_OVERRIDES)
-            } else {
-                prefs[KEY_PROFILE_OVERRIDES] = ProfileFeatureResolver.encodeOverrides(current)
-            }
-        }
-    }
+    suspend fun setProfileOverride(key: ProfileFeatureKey, value: Boolean) =
+        prefsStore.setProfileOverride(key = key, value = value)
 
-    suspend fun resetProfileOverrides() {
-        context.mobantPrefsDataStore.edit { prefs ->
-            prefs.remove(KEY_PROFILE_OVERRIDES)
-        }
-    }
+    suspend fun resetProfileOverrides() = prefsStore.resetProfileOverrides()
 
-    suspend fun setSortMiniAppsByUsage(enabled: Boolean) {
-        context.mobantPrefsDataStore.edit { prefs ->
-            prefs[KEY_PROFILE_SORT_BY_USAGE] = enabled
-        }
-    }
+    suspend fun setSortMiniAppsByUsage(enabled: Boolean) = prefsStore.setSortMiniAppsByUsage(enabled)
 
-    suspend fun togglePinnedMiniApp(id: MiniAppId) {
-        context.mobantPrefsDataStore.edit { prefs ->
-            val current = ProfileFeatureResolver.decodePinned(prefs[KEY_PROFILE_PINNED_APPS]).toMutableSet()
-            if (!current.add(id)) {
-                current.remove(id)
-            }
-            if (current.isEmpty()) {
-                prefs.remove(KEY_PROFILE_PINNED_APPS)
-            } else {
-                prefs[KEY_PROFILE_PINNED_APPS] = ProfileFeatureResolver.encodePinned(current)
-            }
-        }
-    }
+    suspend fun togglePinnedMiniApp(id: MiniAppId) = prefsStore.togglePinnedMiniApp(id)
 
-    suspend fun incrementMiniAppLaunchCount(id: MiniAppId) {
-        if (id == MiniAppId.HUB || id == MiniAppId.PROFILE_SETTINGS) return
-        context.mobantPrefsDataStore.edit { prefs ->
-            val current = ProfileFeatureResolver.decodeLaunchCounts(prefs[KEY_PROFILE_LAUNCH_COUNTS]).toMutableMap()
-            current[id] = (current[id] ?: 0) + 1
-            prefs[KEY_PROFILE_LAUNCH_COUNTS] = ProfileFeatureResolver.encodeLaunchCounts(current)
-        }
-    }
-
-    companion object {
-        private val KEY_WORKSPACE_SEEDED = booleanPreferencesKey("workspace_seeded_v1")
-        private val KEY_ACTIVE_TARGET_FOLDER = stringPreferencesKey("active_target_folder")
-        private val KEY_DARK_THEME_OVERRIDE = booleanPreferencesKey("dark_theme_override")
-        private val KEY_GITHUB_REPO_SLUG = stringPreferencesKey("github_repo_slug")
-        private val KEY_AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
-        private val KEY_LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
-        private val KEY_CAMERA_VIDEO_QUALITY = stringPreferencesKey("camera_video_quality")
-        private val KEY_STREAM_RESOLUTION = stringPreferencesKey("stream_resolution")
-        private val KEY_STREAM_ASPECT_RATIO = stringPreferencesKey("stream_aspect_ratio")
-        private val KEY_STREAM_SENSITIVITY = stringPreferencesKey("stream_sensitivity")
-        private val KEY_STREAM_FORMAT = stringPreferencesKey("stream_format")
-        private val KEY_STREAM_MIRROR_FRONT = booleanPreferencesKey("stream_mirror_front")
-        private val KEY_PROFILE_BASE = stringPreferencesKey("profile_base_level")
-        private val KEY_PROFILE_OVERRIDES = stringPreferencesKey("profile_overrides_kv")
-        private val KEY_PROFILE_SORT_BY_USAGE = booleanPreferencesKey("profile_sort_by_usage")
-        private val KEY_PROFILE_PINNED_APPS = stringPreferencesKey("profile_pinned_apps")
-        private val KEY_PROFILE_LAUNCH_COUNTS = stringPreferencesKey("profile_launch_counts")
-    }
+    suspend fun incrementMiniAppLaunchCount(id: MiniAppId) = prefsStore.incrementMiniAppLaunchCount(id)
 }
