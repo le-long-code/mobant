@@ -32,8 +32,6 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -43,7 +41,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -211,145 +208,38 @@ fun RemoteFilesTab(
     }
 
     if (showNewFolderDialog) {
-        var folderName by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showNewFolderDialog = false },
-            title = { Text("Create Remote Folder") },
-            text = {
-                OutlinedTextField(
-                    value = folderName,
-                    onValueChange = { folderName = it },
-                    label = { Text("Folder name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("remote_mkdir_input"),
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (folderName.isNotBlank()) {
-                            onCreateFolder(folderName.trim())
-                            showNewFolderDialog = false
-                        }
-                    },
-                ) { Text("Create") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showNewFolderDialog = false }) { Text("Cancel") }
-            },
+        RemoteCreateFolderDialog(
+            onCreate = onCreateFolder,
+            onDismiss = { showNewFolderDialog = false },
         )
     }
 
     entryToRename?.let { target ->
-        var newName by remember(target) { mutableStateOf(target.name) }
-        AlertDialog(
-            onDismissRequest = { entryToRename = null },
-            title = { Text("Rename Remote Item") },
-            text = {
-                OutlinedTextField(
-                    value = newName,
-                    onValueChange = { newName = it },
-                    label = { Text("New name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (newName.isNotBlank() && newName != target.name) {
-                            onRenameEntry(target, newName.trim())
-                        }
-                        entryToRename = null
-                    },
-                ) { Text("Rename") }
-            },
-            dismissButton = {
-                TextButton(onClick = { entryToRename = null }) { Text("Cancel") }
-            },
+        RemoteRenameEntryDialog(
+            target = target,
+            onRename = onRenameEntry,
+            onDismiss = { entryToRename = null },
         )
     }
 
     entryToDelete?.let { target ->
-        AlertDialog(
-            onDismissRequest = { entryToDelete = null },
-            title = { Text("Delete ${target.name}?") },
-            text = {
-                Text(
-                    if (target.isDirectory) {
-                        "This removes the empty directory ${target.fullPath} on ${server.name}."
-                    } else {
-                        "This permanently deletes ${target.fullPath} on ${server.name}."
-                    },
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onDeleteEntry(target)
-                        entryToDelete = null
-                    },
-                ) { Text("Delete") }
-            },
-            dismissButton = {
-                TextButton(onClick = { entryToDelete = null }) { Text("Cancel") }
-            },
+        RemoteDeleteEntryDialog(
+            serverName = server.name,
+            target = target,
+            onDelete = onDeleteEntry,
+            onDismiss = { entryToDelete = null },
         )
     }
 
     if (showLocalUploadPicker) {
-        val localItems = workspaceArtifacts.filter { it.folderName == state.localTargetFolder }
-        AlertDialog(
-            onDismissRequest = { showLocalUploadPicker = false },
-            title = { Text("Upload to ${state.currentRemotePath}") },
-            text = {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        workspaceFolders.forEach { folder ->
-                            FilterChip(
-                                selected = folder == state.localTargetFolder,
-                                onClick = { onSelectLocalFolder(folder) },
-                                label = { Text("/$folder") },
-                            )
-                        }
-                    }
-                    if (localItems.isEmpty()) {
-                        Text("No files in /${state.localTargetFolder}.", style = MaterialTheme.typography.bodySmall)
-                    } else {
-                        LazyColumn(modifier = Modifier.height(260.dp)) {
-                            items(localItems, key = { it.id }) { artifact ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            onUploadArtifact(artifact)
-                                            showLocalUploadPicker = false
-                                        }
-                                        .padding(vertical = 10.dp, horizontal = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(20.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(artifact.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(
-                                            artifact.kind,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showLocalUploadPicker = false }) { Text("Close") }
-            },
+        RemoteLocalUploadPickerDialog(
+            currentRemotePath = state.currentRemotePath,
+            localTargetFolder = state.localTargetFolder,
+            workspaceFolders = workspaceFolders,
+            workspaceArtifacts = workspaceArtifacts,
+            onSelectLocalFolder = onSelectLocalFolder,
+            onUploadArtifact = onUploadArtifact,
+            onDismiss = { showLocalUploadPicker = false },
         )
     }
 }
