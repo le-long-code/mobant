@@ -2,21 +2,14 @@ package com.example.data.remote
 
 import com.example.data.local.RemoteServerEntity
 import com.example.data.local.TrustedHostKeyEntity
-import com.jcraft.jsch.ChannelExec
 import com.jcraft.jsch.ChannelSftp
-import com.jcraft.jsch.HostKey
-import com.jcraft.jsch.HostKeyRepository
 import com.jcraft.jsch.JSch
 import com.jcraft.jsch.JSchException
 import com.jcraft.jsch.Session
 import com.jcraft.jsch.SftpException
-import com.jcraft.jsch.SftpProgressMonitor
-import com.jcraft.jsch.UserInfo
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
-import org.bouncycastle.util.encoders.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -69,57 +62,12 @@ class SshSftpEngine {
             }
 
             val hostPortKey = RemoteValidationAndSecurity.hostPortKey(server.host, server.sshPort)
-            jsch.hostKeyRepository = object : HostKeyRepository {
-                override fun check(host: String, key: ByteArray): Int {
-                    val fingerprint = RemoteValidationAndSecurity.formatSha256Fingerprint(key)
-                    val algorithm = runCatching { HostKey(host, key).type }.getOrDefault("ssh-key")
-                    val status = RemoteValidationAndSecurity.evaluateTofuStatus(pinnedHostKey, fingerprint)
-                    return when (status) {
-                        TofuStatus.MATCH -> HostKeyRepository.OK
-                        TofuStatus.NEW_HOST -> {
-                            capturedPrompt = TofuPromptState(
-                                serverId = server.id,
-                                serverName = server.name,
-                                status = TofuStatus.NEW_HOST,
-                                incoming = RemoteHostKeyInfo(
-                                    hostPortKey = hostPortKey,
-                                    host = server.host,
-                                    port = server.sshPort,
-                                    algorithm = algorithm,
-                                    fingerprintSha256 = fingerprint,
-                                    publicKeyBase64 = Base64.toBase64String(key),
-                                ),
-                            )
-                            HostKeyRepository.NOT_INCLUDED
-                        }
-                        TofuStatus.MISMATCH -> {
-                            capturedPrompt = TofuPromptState(
-                                serverId = server.id,
-                                serverName = server.name,
-                                status = TofuStatus.MISMATCH,
-                                incoming = RemoteHostKeyInfo(
-                                    hostPortKey = hostPortKey,
-                                    host = server.host,
-                                    port = server.sshPort,
-                                    algorithm = algorithm,
-                                    fingerprintSha256 = fingerprint,
-                                    publicKeyBase64 = Base64.toBase64String(key),
-                                ),
-                                pinnedFingerprint = pinnedHostKey?.fingerprintSha256,
-                                pinnedAlgorithm = pinnedHostKey?.algorithm,
-                            )
-                            HostKeyRepository.CHANGED
-                        }
-                    }
-                }
-
-                override fun add(hostkey: HostKey?, ui: UserInfo?) = Unit
-                override fun remove(host: String?, type: String?) = Unit
-                override fun remove(host: String?, type: String?, key: ByteArray?) = Unit
-                override fun getKnownHostsRepositoryID(): String = "mobant_room_tofu"
-                override fun getHostKey(): Array<HostKey> = emptyArray()
-                override fun getHostKey(host: String?, type: String?): Array<HostKey> = emptyArray()
-            }
+            jsch.hostKeyRepository = createTofuHostKeyRepository(
+                server = server,
+                pinnedHostKey = pinnedHostKey,
+                hostPortKey = hostPortKey,
+                onPrompt = { capturedPrompt = it },
+            )
 
             session = jsch.getSession(server.username.trim(), server.host.trim(), server.sshPort).apply {
                 setConfig("StrictHostKeyChecking", "yes")
@@ -139,31 +87,7 @@ class SshSftpEngine {
         } catch (e: TofuHostKeyException) {
             RemoteConnectOutcome.HostKeyPrompt(e.prompt)
         } catch (e: JSchException) {
-            capturedPrompt?.let { return@withContext RemoteConnectOutcome.HostKeyPrompt(it) }
-            val msg = e.message.orEmpty()
-            val isAuth = msg.contains("Auth fail", ignoreCase = true) ||
-                msg.contains("Auth cancel", ignoreCase = true) ||
-                msg.contains("invalid privatekey", ignoreCase = true)
-            val sanitized = RemoteValidationAndSecurity.redactSecretsInText(
-                msg.ifBlank { "SSH connection failed." },
-                listOf(secret.password, secret.keyPassphrase, secret.bearerToken),
-            )
-            RemoteConnectOutcome.Failure(
-                message = when {
-                    msg.contains("Auth fail", ignoreCase = true) ->
-                        "Authentication failed for ${server.username}@${server.host}. Check your key or password."
-                    msg.contains("invalid privatekey", ignoreCase = true) ->
-                        "Could not read SSH private key. Verify format and passphrase."
-                    msg.contains("UnknownHostException", ignoreCase = true) ->
-                        "Host not found: ${server.host}"
-                    msg.contains("ECONNREFUSED", ignoreCase = true) || msg.contains("Connection refused", ignoreCase = true) ->
-                        "Connection refused on ${server.host}:${server.sshPort}."
-                    msg.contains("timed out", ignoreCase = true) ->
-                        "Connection timed out reaching ${server.host}:${server.sshPort}."
-                    else -> sanitized
-                },
-                isAuthError = isAuth,
-            )
+            mapJSchException(e, server, secret, capturedPrompt)
         } catch (e: SftpException) {
             RemoteConnectOutcome.Failure(
                 message = "SFTP error (${e.id}): ${e.message ?: "Operation failed."}",
@@ -186,8 +110,7 @@ class SshSftpEngine {
         pinnedHostKey: TrustedHostKeyEntity?,
     ): RemoteConnectOutcome<String> {
         return withSession(server, secret, pinnedHostKey) { session ->
-            val banner = session.serverVersion ?: "SSH connected"
-            banner
+            session.serverVersion ?: "SSH connected"
         }
     }
 
@@ -309,27 +232,7 @@ class SshSftpEngine {
             try {
                 channel.connect(12_000)
                 localFile.inputStream().use { input ->
-                    val monitor = object : SftpProgressMonitor {
-                        var transferred = 0L
-                        override fun init(op: Int, src: String?, dest: String?, max: Long) {
-                            onProgress(0L, totalBytes)
-                        }
-
-                        override fun count(count: Long): Boolean {
-                            transferred += count
-                            onProgress(transferred, totalBytes)
-                            return try {
-                                coroutineCtx.ensureActive()
-                                true
-                            } catch (_: CancellationException) {
-                                false
-                            }
-                        }
-
-                        override fun end() {
-                            onProgress(totalBytes, totalBytes)
-                        }
-                    }
+                    val monitor = CancellableSftpProgressMonitor(coroutineCtx, totalBytes, onProgress)
                     channel.put(input, targetPath, monitor, ChannelSftp.OVERWRITE)
                 }
                 coroutineCtx.ensureActive()
@@ -360,27 +263,7 @@ class SshSftpEngine {
                 channel.connect(12_000)
                 val input = inputStreamProvider() ?: throw IllegalStateException("Could not open source file stream.")
                 input.use { stream ->
-                    val monitor = object : SftpProgressMonitor {
-                        var transferred = 0L
-                        override fun init(op: Int, src: String?, dest: String?, max: Long) {
-                            onProgress(0L, totalBytes)
-                        }
-
-                        override fun count(count: Long): Boolean {
-                            transferred += count
-                            onProgress(transferred, totalBytes)
-                            return try {
-                                coroutineCtx.ensureActive()
-                                true
-                            } catch (_: CancellationException) {
-                                false
-                            }
-                        }
-
-                        override fun end() {
-                            onProgress(totalBytes, totalBytes)
-                        }
-                    }
+                    val monitor = CancellableSftpProgressMonitor(coroutineCtx, totalBytes, onProgress)
                     channel.put(stream, targetPath, monitor, ChannelSftp.OVERWRITE)
                 }
                 coroutineCtx.ensureActive()
@@ -410,30 +293,15 @@ class SshSftpEngine {
                 val total = if (expectedSizeBytes > 0L) expectedSizeBytes else {
                     runCatching { channel.lstat(safePath).size }.getOrDefault(0L)
                 }
-                var transferred = 0L
-                val monitor = object : SftpProgressMonitor {
-                    override fun init(op: Int, src: String?, dest: String?, max: Long) {
-                        onProgress(0L, total)
-                    }
-
-                    override fun count(count: Long): Boolean {
-                        transferred += count
-                        onProgress(transferred, total)
-                        return try {
-                            coroutineCtx.ensureActive()
-                            true
-                        } catch (_: CancellationException) {
-                            false
-                        }
-                    }
-
-                    override fun end() {
-                        onProgress(transferred, maxOf(total, transferred))
-                    }
-                }
+                val monitor = CancellableSftpProgressMonitor(
+                    coroutineCtx = coroutineCtx,
+                    totalBytes = total,
+                    onProgress = onProgress,
+                    endUsesTransferred = true,
+                )
                 channel.get(safePath, outputStream, monitor)
                 coroutineCtx.ensureActive()
-                transferred
+                monitor.transferred
             } finally {
                 runCatching { channel.disconnect() }
             }
@@ -457,94 +325,19 @@ class SshSftpEngine {
         } else {
             command
         }
-
         val coroutineCtx = currentCoroutineContext()
 
         return withSession(server, secret, pinnedHostKey) { session ->
-            val channel = session.openChannel("exec") as ChannelExec
-            try {
-                channel.setCommand(effectiveCommand)
-                channel.inputStream = null
-                val stdoutStream = channel.inputStream
-                val stderrStream = channel.errStream
-                val stdoutBuf = ByteArrayOutputStream()
-                val stderrBuf = ByteArrayOutputStream()
-                var truncated = false
-
-                channel.connect(12_000)
-
-                val tmp = ByteArray(4096)
-                val deadlineMs = System.currentTimeMillis() + (timeoutSeconds.coerceIn(5, 180) * 1000L)
-
-                while (true) {
-                    coroutineCtx.ensureActive()
-
-                    while (stdoutStream.available() > 0) {
-                        val read = stdoutStream.read(tmp)
-                        if (read <= 0) break
-                        if (stdoutBuf.size() < maxOutputBytes) {
-                            val allowed = minOf(read, maxOutputBytes - stdoutBuf.size())
-                            stdoutBuf.write(tmp, 0, allowed)
-                            if (allowed < read) truncated = true
-                        } else {
-                            truncated = true
-                        }
-                    }
-
-                    while (stderrStream.available() > 0) {
-                        val read = stderrStream.read(tmp)
-                        if (read <= 0) break
-                        if (stderrBuf.size() < maxOutputBytes / 2) {
-                            val allowed = minOf(read, (maxOutputBytes / 2) - stderrBuf.size())
-                            stderrBuf.write(tmp, 0, allowed)
-                            if (allowed < read) truncated = true
-                        } else {
-                            truncated = true
-                        }
-                    }
-
-                    if (channel.isClosed) {
-                        if (stdoutStream.available() > 0 || stderrStream.available() > 0) continue
-                        break
-                    }
-
-                    if (System.currentTimeMillis() > deadlineMs) {
-                        truncated = true
-                        runCatching { channel.disconnect() }
-                        return@withSession SshExecutionResult(
-                            command = command,
-                            exitStatus = -1,
-                            stdout = RemoteValidationAndSecurity.redactSecretsInText(
-                                stdoutBuf.toString(Charsets.UTF_8.name()),
-                                listOf(secret.password, secret.keyPassphrase, secret.bearerToken),
-                            ),
-                            stderr = "Command timed out after ${timeoutSeconds}s.",
-                            durationMs = System.currentTimeMillis() - startMs,
-                            truncated = true,
-                        )
-                    }
-
-                    Thread.sleep(60L)
-                }
-
-                val secretsToMask = listOf(secret.password, secret.keyPassphrase, secret.bearerToken)
-                SshExecutionResult(
-                    command = command,
-                    exitStatus = channel.exitStatus,
-                    stdout = RemoteValidationAndSecurity.redactSecretsInText(
-                        stdoutBuf.toString(Charsets.UTF_8.name()),
-                        secretsToMask,
-                    ),
-                    stderr = RemoteValidationAndSecurity.redactSecretsInText(
-                        stderrBuf.toString(Charsets.UTF_8.name()),
-                        secretsToMask,
-                    ),
-                    durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L),
-                    truncated = truncated,
-                )
-            } finally {
-                runCatching { channel.disconnect() }
-            }
+            executeSshChannelCommand(
+                session = session,
+                command = command,
+                effectiveCommand = effectiveCommand,
+                timeoutSeconds = timeoutSeconds,
+                maxOutputBytes = maxOutputBytes,
+                secret = secret,
+                coroutineCtx = coroutineCtx,
+                startMs = startMs,
+            )
         }
     }
 

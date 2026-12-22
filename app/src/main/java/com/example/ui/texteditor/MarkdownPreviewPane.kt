@@ -21,7 +21,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.ClickableText
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckBox
@@ -44,17 +43,13 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.text.MarkdownBlock
-import com.example.data.text.MarkdownInline
 import com.example.data.text.TextDocumentFormat
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.PlusJakartaSansFontFamily
@@ -454,99 +449,3 @@ private fun MarkdownBlockView(
         }
     }
 }
-
-@Composable
-private fun RichInlineText(
-    spans: List<MarkdownInline>,
-    paper: EditorialPaperColors,
-    baseStyle: TextStyle,
-    onLinkClick: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val annotated = remember(spans, paper) {
-        buildAnnotatedString {
-            appendInlineSpans(spans, paper)
-        }
-    }
-    val hasLinks = remember(annotated) {
-        annotated.getStringAnnotations(tag = LINK_ANNOTATION_TAG, start = 0, end = annotated.length).isNotEmpty()
-    }
-    if (hasLinks) {
-        @Suppress("DEPRECATION")
-        ClickableText(
-            text = annotated,
-            style = baseStyle,
-            modifier = modifier,
-            onClick = { offset ->
-                annotated.getStringAnnotations(tag = LINK_ANNOTATION_TAG, start = offset, end = offset)
-                    .firstOrNull()
-                    ?.let { onLinkClick(it.item) }
-            },
-        )
-    } else {
-        Text(text = annotated, style = baseStyle, modifier = modifier)
-    }
-}
-
-private fun AnnotatedString.Builder.appendInlineSpans(
-    spans: List<MarkdownInline>,
-    paper: EditorialPaperColors,
-) {
-    for (span in spans) {
-        when (span) {
-            is MarkdownInline.Plain -> append(span.text)
-            is MarkdownInline.Bold -> {
-                val start = length
-                appendInlineSpans(span.children, paper)
-                addStyle(SpanStyle(fontWeight = FontWeight.Bold), start, length)
-            }
-            is MarkdownInline.Italic -> {
-                val start = length
-                appendInlineSpans(span.children, paper)
-                addStyle(SpanStyle(fontStyle = FontStyle.Italic), start, length)
-            }
-            is MarkdownInline.BoldItalic -> {
-                val start = length
-                appendInlineSpans(span.children, paper)
-                addStyle(SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic), start, length)
-            }
-            is MarkdownInline.Strikethrough -> {
-                val start = length
-                appendInlineSpans(span.children, paper)
-                addStyle(SpanStyle(textDecoration = TextDecoration.LineThrough, color = paper.inkMuted), start, length)
-            }
-            is MarkdownInline.Code -> {
-                val start = length
-                append(" ${span.text} ")
-                addStyle(
-                    SpanStyle(
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 0.9.emOrDefault(),
-                        background = paper.codeBackground,
-                        color = paper.accent,
-                    ),
-                    start,
-                    length,
-                )
-            }
-            is MarkdownInline.Link -> {
-                val start = length
-                append(span.label)
-                addStyle(
-                    SpanStyle(
-                        color = paper.accent,
-                        textDecoration = TextDecoration.Underline,
-                        fontWeight = FontWeight.Medium,
-                    ),
-                    start,
-                    length,
-                )
-                addStringAnnotation(tag = LINK_ANNOTATION_TAG, annotation = span.url, start = start, end = length)
-            }
-        }
-    }
-}
-
-private fun Double.emOrDefault() = (this * 14f).sp
-
-private const val LINK_ANNOTATION_TAG = "md_link"
