@@ -1,28 +1,16 @@
 package com.example.ui.tutorials
 
-import android.app.Activity
 import android.app.Application
-import android.app.StatusBarManager
-import android.content.ClipboardManager
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.drawable.Icon
-import android.media.projection.MediaProjectionConfig
-import android.media.projection.MediaProjectionManager
 import android.net.Uri
-import android.os.Build
-import com.example.R
 import com.example.capture.CaptureConsentMode
 import com.example.capture.OcrExtractionResult
 import com.example.capture.RedactionStyle
 import com.example.capture.SmartCaptureConfig
 import com.example.capture.TitleCardStyle
 import com.example.capture.TutorialCaptureController
-import com.example.capture.TutorialCaptureService
-import com.example.capture.TutorialCaptureTileService
-import com.example.capture.formatVideoTimestamp
 import com.example.core.camera.FrameOutputFormat
 import com.example.core.miniapp.HandoffAction
 import com.example.core.miniapp.HandoffRouter
@@ -72,7 +60,24 @@ class TutorialsController(
 
     private val _selectedTutorialId = MutableStateFlow<Long?>(null)
     private val _selectedTutorialStepId = MutableStateFlow<Long?>(null)
-    private val _isImportingTutorialMedia = MutableStateFlow(false)
+
+    private val mediaImportDelegate = TutorialMediaImportDelegate(
+        scope = scope,
+        repository = repository,
+        tutorialRepository = tutorialRepository,
+        onSelectedStepIdChanged = { _selectedTutorialStepId.value = it },
+        emitMessage = emitMessage,
+    )
+
+    private val liveCaptureDelegate = TutorialLiveCaptureDelegate(
+        application = application,
+        scope = scope,
+        repository = repository,
+        tutorialRepository = tutorialRepository,
+        onNavigateToTutorials = onNavigateToTutorials,
+        onSelectedProjectIdChanged = { _selectedTutorialId.value = it },
+        emitMessage = emitMessage,
+    )
 
     private val exportDelegate = TutorialExportBenchmarkDelegate(
         scope = scope,
@@ -112,7 +117,7 @@ class TutorialsController(
         tutorialRepository.steps,
         _selectedTutorialId,
         _selectedTutorialStepId,
-        _isImportingTutorialMedia,
+        mediaImportDelegate.isImporting,
     ) { projects, allSteps, selectedProjId, selectedStepId, isImporting ->
         val selectedProject = projects.firstOrNull { it.id == selectedProjId } ?: projects.firstOrNull()
         val projectSteps = if (selectedProject != null) {
@@ -243,60 +248,23 @@ class TutorialsController(
         }
     }
 
-    fun importTutorialScreenshots(tutorialId: Long, uris: List<Uri>) {
-        if (uris.isEmpty()) return
-        scope.launch {
-            _isImportingTutorialMedia.value = true
-            val added = tutorialRepository.importScreenshots(tutorialId, uris)
-            _isImportingTutorialMedia.value = false
-            if (added.isNotEmpty()) {
-                _selectedTutorialStepId.value = added.first().id
-                emitMessage(UiMessage.Snackbar("Added ${added.size} screenshot step(s)"))
-            } else {
-                emitMessage(UiMessage.Snackbar("Could not import selected screenshots"))
-            }
-        }
-    }
+    fun importTutorialScreenshots(tutorialId: Long, uris: List<Uri>) =
+        mediaImportDelegate.importTutorialScreenshots(tutorialId, uris)
 
-    fun addWorkspaceArtifactToTutorial(tutorialId: Long, artifact: WorkspaceArtifactEntity) {
-        scope.launch {
-            val added = tutorialRepository.addWorkspacePhotoStep(tutorialId, artifact)
-            if (added != null) {
-                _selectedTutorialStepId.value = added.id
-                repository.recordHandoff(
-                    fromMiniApp = "File Manager",
-                    toMiniApp = "Tutorials",
-                    actionLabel = "Attach step screenshot",
-                    artifactName = artifact.name,
-                )
-                emitMessage(UiMessage.Snackbar("Added ${artifact.name} as Step ${added.orderIndex + 1}"))
-            } else {
-                emitMessage(UiMessage.Snackbar("Select a photo artifact to add as a step"))
-            }
-        }
-    }
+    fun addWorkspaceArtifactToTutorial(tutorialId: Long, artifact: WorkspaceArtifactEntity) =
+        mediaImportDelegate.addWorkspaceArtifactToTutorial(tutorialId, artifact)
 
     suspend fun saveCameraStreamFrameStep(
         tutorialId: Long,
         bitmap: Bitmap,
         note: String,
         outputFormat: FrameOutputFormat = FrameOutputFormat.PNG,
-    ): TutorialStepEntity? {
-        val added = tutorialRepository.addCapturedFrameStep(
-            tutorialId = tutorialId,
-            bitmap = bitmap,
-            captureNote = note,
-            sourceMiniApp = "CAMERA_STREAM",
-            sourceTag = "camera_video_frame",
-            metadataLabel = "CameraX live stream frame (${outputFormat.extension.uppercase()})",
-            filePrefix = "cam",
-            outputFormat = outputFormat,
-        )
-        if (added != null) {
-            _selectedTutorialStepId.value = added.id
-        }
-        return added
-    }
+    ): TutorialStepEntity? = mediaImportDelegate.saveCameraStreamFrameStep(
+        tutorialId = tutorialId,
+        bitmap = bitmap,
+        note = note,
+        outputFormat = outputFormat,
+    )
 
     suspend fun saveVideoFrameStep(
         tutorialId: Long,
@@ -304,109 +272,22 @@ class TutorialsController(
         timestampMs: Long,
         videoName: String,
         outputFormat: FrameOutputFormat = FrameOutputFormat.PNG,
-    ): TutorialStepEntity? {
-        val timestampLabel = formatVideoTimestamp(timestampMs)
-        val added = tutorialRepository.addCapturedFrameStep(
-            tutorialId = tutorialId,
-            bitmap = bitmap,
-            captureNote = "Extracted from $videoName at $timestampLabel",
-            sourceMiniApp = "VIDEO_FRAME",
-            sourceTag = "video_frame",
-            metadataLabel = "Video frame ($timestampLabel, ${outputFormat.extension.uppercase()})",
-            filePrefix = "vframe",
-            outputFormat = outputFormat,
-        )
-        if (added != null) {
-            _selectedTutorialStepId.value = added.id
-        }
-        return added
-    }
+    ): TutorialStepEntity? = mediaImportDelegate.saveVideoFrameStep(
+        tutorialId = tutorialId,
+        bitmap = bitmap,
+        timestampMs = timestampMs,
+        videoName = videoName,
+        outputFormat = outputFormat,
+    )
 
-    fun recordInputSourceHandoff(sourceLabel: String, actionLabel: String, artifactName: String) {
-        scope.launch {
-            repository.recordHandoff(
-                fromMiniApp = sourceLabel,
-                toMiniApp = "Tutorials",
-                actionLabel = actionLabel,
-                artifactName = artifactName,
-            )
-        }
-    }
+    fun recordInputSourceHandoff(sourceLabel: String, actionLabel: String, artifactName: String) =
+        mediaImportDelegate.recordInputSourceHandoff(sourceLabel, actionLabel, artifactName)
 
-    fun importTutorialSafImages(tutorialId: Long, uris: List<Uri>) {
-        if (uris.isEmpty()) return
-        scope.launch {
-            _isImportingTutorialMedia.value = true
-            val added = tutorialRepository.importScreenshots(
-                tutorialId = tutorialId,
-                uris = uris,
-                sourceMiniApp = "SAF_IMPORT",
-                sourceTag = "saf_document",
-                sourceSummaryLabel = "SAF document import",
-            )
-            _isImportingTutorialMedia.value = false
-            if (added.isNotEmpty()) {
-                _selectedTutorialStepId.value = added.first().id
-                repository.recordHandoff(
-                    fromMiniApp = "SAF Files",
-                    toMiniApp = "Tutorials",
-                    actionLabel = "Import ${added.size} image(s)",
-                    artifactName = "${added.size} file(s)",
-                )
-                emitMessage(UiMessage.Snackbar("Imported ${added.size} step(s) from Documents"))
-            } else {
-                emitMessage(UiMessage.Snackbar("No supported images found in selection"))
-            }
-        }
-    }
+    fun importTutorialSafImages(tutorialId: Long, uris: List<Uri>) =
+        mediaImportDelegate.importTutorialSafImages(tutorialId, uris)
 
-    fun pasteClipboardImageIntoTutorial(context: Context, tutorialId: Long) {
-        val clipboard = context.getSystemService(ClipboardManager::class.java)
-        val clip = clipboard?.primaryClip
-        if (clip == null || clip.itemCount == 0) {
-            emitMessage(UiMessage.Snackbar("Clipboard is empty. Copy an image first."))
-            return
-        }
-        val imageUris = mutableListOf<Uri>()
-        val resolver = context.contentResolver
-        for (i in 0 until clip.itemCount) {
-            val uri = clip.getItemAt(i).uri ?: continue
-            val mime = resolver.getType(uri).orEmpty()
-            if (mime.startsWith("image/") || uri.toString().lowercase().let {
-                    it.endsWith(".png") || it.endsWith(".jpg") || it.endsWith(".jpeg") || it.endsWith(".webp")
-                }
-            ) {
-                imageUris.add(uri)
-            }
-        }
-        if (imageUris.isEmpty()) {
-            emitMessage(UiMessage.Snackbar("No image found on clipboard. Copy a screenshot or image."))
-            return
-        }
-        scope.launch {
-            _isImportingTutorialMedia.value = true
-            val added = tutorialRepository.importScreenshots(
-                tutorialId = tutorialId,
-                uris = imageUris,
-                sourceMiniApp = "CLIPBOARD",
-                sourceTag = "clipboard_image",
-                sourceSummaryLabel = "Clipboard pasted image",
-            )
-            _isImportingTutorialMedia.value = false
-            if (added.isNotEmpty()) {
-                _selectedTutorialStepId.value = added.first().id
-                repository.recordHandoff(
-                    fromMiniApp = "Clipboard",
-                    toMiniApp = "Tutorials",
-                    actionLabel = "Paste ${added.size} image(s)",
-                    artifactName = "${added.size} clipboard item(s)",
-                )
-                emitMessage(UiMessage.Snackbar("Pasted ${added.size} image step(s) from clipboard"))
-            } else {
-                emitMessage(UiMessage.Snackbar("Unable to read image from clipboard"))
-            }
-        }
-    }
+    fun pasteClipboardImageIntoTutorial(context: Context, tutorialId: Long) =
+        mediaImportDelegate.pasteClipboardImageIntoTutorial(context, tutorialId)
 
     fun addTitleCardToTutorial(
         tutorialId: Long,
@@ -414,31 +295,13 @@ class TutorialsController(
         body: String,
         badgeLabel: String,
         style: TitleCardStyle,
-    ) {
-        scope.launch {
-            _isImportingTutorialMedia.value = true
-            val added = tutorialRepository.addTitleCardStep(
-                tutorialId = tutorialId,
-                headline = headline,
-                body = body,
-                badgeLabel = badgeLabel,
-                style = style,
-            )
-            _isImportingTutorialMedia.value = false
-            if (added != null) {
-                _selectedTutorialStepId.value = added.id
-                repository.recordHandoff(
-                    fromMiniApp = "Title Card",
-                    toMiniApp = "Tutorials",
-                    actionLabel = "Create section card",
-                    artifactName = added.stepTitle,
-                )
-                emitMessage(UiMessage.Snackbar("Added card: ${added.stepTitle}"))
-            } else {
-                emitMessage(UiMessage.Snackbar("Could not render section card"))
-            }
-        }
-    }
+    ) = mediaImportDelegate.addTitleCardToTutorial(
+        tutorialId = tutorialId,
+        headline = headline,
+        body = body,
+        badgeLabel = badgeLabel,
+        style = style,
+    )
 
     fun emitTutorialSnackbar(text: String) {
         emitMessage(UiMessage.Snackbar(text))
@@ -516,117 +379,21 @@ class TutorialsController(
         }
     }
 
-    fun handleIncomingIntent(intent: Intent?) {
-        intent ?: return
-        val startFromTile = intent.action == TutorialCaptureTileService.ACTION_TILE_LAUNCH_CAPTURE ||
-            intent.getBooleanExtra(TutorialCaptureTileService.EXTRA_START_LIVE_CAPTURE, false)
-        val openFromNotification = intent.action == TutorialCaptureService.ACTION_OPEN_TUTORIALS_FROM_NOTIFICATION ||
-            intent.getBooleanExtra(TutorialCaptureService.EXTRA_OPEN_TUTORIALS, false)
-
-        if (startFromTile) {
-            onNavigateToTutorials()
-            TutorialCaptureController.requestStartFromTile()
-            intent.removeExtra(TutorialCaptureTileService.EXTRA_START_LIVE_CAPTURE)
-        } else if (openFromNotification) {
-            onNavigateToTutorials()
-            intent.removeExtra(TutorialCaptureService.EXTRA_OPEN_TUTORIALS)
-        }
-    }
-
-    fun setCaptureConsentMode(mode: CaptureConsentMode) {
-        TutorialCaptureController.setConsentMode(mode)
-    }
-
-    fun setSmartCaptureConfig(config: SmartCaptureConfig) {
-        TutorialCaptureController.sendUpdateSmartConfig(application, config)
-    }
-
-    fun createScreenCaptureConsentIntent(context: Context, mode: CaptureConsentMode): Intent {
-        val manager = context.getSystemService(MediaProjectionManager::class.java)
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val config = when (mode) {
-                CaptureConsentMode.USER_CHOICE -> MediaProjectionConfig.createConfigForUserChoice()
-                CaptureConsentMode.FULL_SCREEN_ONLY -> MediaProjectionConfig.createConfigForDefaultDisplay()
-            }
-            manager.createScreenCaptureIntent(config)
-        } else {
-            manager.createScreenCaptureIntent()
-        }
-    }
-
+    fun handleIncomingIntent(intent: Intent?) = liveCaptureDelegate.handleIncomingIntent(intent)
+    fun setCaptureConsentMode(mode: CaptureConsentMode) = liveCaptureDelegate.setCaptureConsentMode(mode)
+    fun setSmartCaptureConfig(config: SmartCaptureConfig) = liveCaptureDelegate.setSmartCaptureConfig(config)
+    fun createScreenCaptureConsentIntent(context: Context, mode: CaptureConsentMode): Intent =
+        liveCaptureDelegate.createScreenCaptureConsentIntent(context, mode)
     fun startLiveCaptureWithResult(
         resultCode: Int,
         data: Intent?,
         preferredTutorialId: Long?,
         consentMode: CaptureConsentMode,
-    ) {
-        if (resultCode != Activity.RESULT_OK || data == null) {
-            emitMessage(UiMessage.Snackbar("Screen capture permission cancelled"))
-            return
-        }
-        scope.launch {
-            val pendingIntervalMs = TutorialCaptureController.state.value.intervalMs
-            val project = tutorialRepository.getOrCreateLiveCaptureProject(
-                preferredTutorialId = preferredTutorialId,
-                defaultIntervalMs = pendingIntervalMs,
-            )
-            _selectedTutorialId.value = project.id
-            repository.recordHandoff(
-                fromMiniApp = "Tutorials",
-                toMiniApp = "Screen Capture",
-                actionLabel = "Live capture (${consentMode.label})",
-                artifactName = project.title,
-            )
-            TutorialCaptureController.startCaptureService(
-                context = application,
-                resultCode = resultCode,
-                resultData = data,
-                tutorialId = project.id,
-                tutorialTitle = project.title,
-                consentMode = consentMode,
-                intervalMs = project.captureIntervalMs,
-            )
-            emitMessage(UiMessage.Snackbar("Live screen capture active for ${project.title}"))
-        }
-    }
-
-    fun snapLiveCaptureNow() {
-        TutorialCaptureController.sendSnapNow(application)
-    }
-
-    fun togglePauseLiveCapture() {
-        TutorialCaptureController.sendTogglePause(application)
-    }
-
-    fun stopLiveCapture() {
-        TutorialCaptureController.sendStop(application)
-    }
-
-    fun requestAddQuickSettingsTile(context: Context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val statusBarManager = context.getSystemService(StatusBarManager::class.java)
-            statusBarManager.requestAddTileService(
-                ComponentName(context, TutorialCaptureTileService::class.java),
-                context.getString(R.string.qs_tile_tutorial_capture),
-                Icon.createWithResource(context, R.drawable.ic_qs_tutorial_capture),
-                context.mainExecutor,
-            ) { resultCode ->
-                val msg = when (resultCode) {
-                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ->
-                        "Added 'Tutorial Capture' to Quick Settings"
-                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED ->
-                        "'Tutorial Capture' is already in Quick Settings"
-                    else ->
-                        "You can add 'Tutorial Capture' via Quick Settings Edit"
-                }
-                emitMessage(UiMessage.Snackbar(msg))
-            }
-        } else {
-            emitMessage(
-                UiMessage.Snackbar("Swipe down Quick Settings and tap Edit to add 'Tutorial Capture'"),
-            )
-        }
-    }
+    ) = liveCaptureDelegate.startLiveCaptureWithResult(resultCode, data, preferredTutorialId, consentMode)
+    fun snapLiveCaptureNow() = liveCaptureDelegate.snapLiveCaptureNow()
+    fun togglePauseLiveCapture() = liveCaptureDelegate.togglePauseLiveCapture()
+    fun stopLiveCapture() = liveCaptureDelegate.stopLiveCapture()
+    fun requestAddQuickSettingsTile(context: Context) = liveCaptureDelegate.requestAddQuickSettingsTile(context)
 
     // Export, slideshow, and patch benchmark delegations
     fun openSlideshow() = exportDelegate.openSlideshow()
