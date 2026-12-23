@@ -26,7 +26,6 @@ import com.example.ui.viewmodel.UiMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -50,24 +49,20 @@ class ImageEditorController(
     val stateFlow: StateFlow<ImageEditorUiState> = _stateFlow.asStateFlow()
     override val uiState: StateFlow<ImageEditorUiState> get() = stateFlow
 
-    private val _previewBitmap = MutableStateFlow<Bitmap?>(null)
-    val previewBitmap: StateFlow<Bitmap?> = _previewBitmap.asStateFlow()
+    private val renderDelegate: ImageEditorRenderDelegate = ImageEditorRenderDelegate(
+        scope = scope,
+        stateFlow = _stateFlow,
+    )
 
-    private val _preCropBitmap = MutableStateFlow<Bitmap?>(null)
-    val preCropBitmap: StateFlow<Bitmap?> = _preCropBitmap.asStateFlow()
+    val previewBitmap: StateFlow<Bitmap?> get() = renderDelegate.previewBitmap
+    val preCropBitmap: StateFlow<Bitmap?> get() = renderDelegate.preCropBitmap
+    val originalBitmap: StateFlow<Bitmap?> get() = renderDelegate.originalBitmap
+    val filterThumbnails: StateFlow<Map<ImageFilterPreset, Bitmap>> get() = renderDelegate.filterThumbnails
 
-    private val _originalBitmap = MutableStateFlow<Bitmap?>(null)
-    val originalBitmap: StateFlow<Bitmap?> = _originalBitmap.asStateFlow()
-
-    private val _filterThumbnails = MutableStateFlow<Map<ImageFilterPreset, Bitmap>>(emptyMap())
-    val filterThumbnails: StateFlow<Map<ImageFilterPreset, Bitmap>> = _filterThumbnails.asStateFlow()
-
-    private var basePreviewBitmap: Bitmap? = null
     private var loadSourceJob: Job? = null
-    private var renderJob: Job? = null
     private var nextOverlayId = System.currentTimeMillis()
 
-    private val exportDelegate = ImageEditorExportDelegate(
+    private val exportDelegate: ImageEditorExportDelegate = ImageEditorExportDelegate(
         application = application,
         repository = repository,
         scope = scope,
@@ -80,13 +75,8 @@ class ImageEditorController(
 
     fun openSource(source: ImageEditorSource, fromMiniApp: String, restoreSavedRecipe: Boolean = true) {
         exportDelegate.cancelAutoSave()
-        renderJob?.cancel()
         loadSourceJob?.cancel()
-        basePreviewBitmap = null
-        _originalBitmap.value = null
-        _previewBitmap.value = null
-        _preCropBitmap.value = null
-        _filterThumbnails.value = emptyMap()
+        renderDelegate.clear()
         loadSourceJob = scope.launch {
             _stateFlow.update {
                 it.copy(
@@ -147,8 +137,7 @@ class ImageEditorController(
                 ?.let { name -> ExportResizePreset.entries.firstOrNull { it.name == name } }
                 ?: ExportResizePreset.ORIGINAL
 
-            basePreviewBitmap = loaded
-            _originalBitmap.value = loaded
+            renderDelegate.setBaseBitmap(loaded)
             _stateFlow.update {
                 it.copy(
                     originalWidth = if (origDims.first > 0) origDims.first else loaded.width,
@@ -165,8 +154,8 @@ class ImageEditorController(
                     recipeSavedAtEpochMs = savedEntity?.updatedAtEpochMs,
                 )
             }
-            generateFilterThumbnails(loaded)
-            scheduleRender(debounceMs = 0L)
+            renderDelegate.generateFilterThumbnails(loaded)
+            renderDelegate.scheduleRender(debounceMs = 0L)
 
             if (savedEntity != null && !restoredRecipe.isPristine) {
                 emitMessage(UiMessage.Snackbar("Restored saved edits for ${source.displayName}"))
@@ -186,14 +175,14 @@ class ImageEditorController(
     fun selectTab(tab: EditorToolTab) {
         _stateFlow.update { it.copy(activeTab = tab) }
         if (tab == EditorToolTab.CROP) {
-            scheduleRender(debounceMs = 0L)
+            renderDelegate.scheduleRender(debounceMs = 0L)
         }
     }
 
     fun toggleHistogram() {
         _stateFlow.update { it.copy(showHistogram = !it.showHistogram) }
         if (_stateFlow.value.showHistogram && _stateFlow.value.histogram == null) {
-            scheduleRender(debounceMs = 0L)
+            renderDelegate.scheduleRender(debounceMs = 0L)
         }
     }
 
@@ -244,7 +233,7 @@ class ImageEditorController(
     }
 
     fun applyAutoEnhance() {
-        val base = basePreviewBitmap ?: return
+        val base = renderDelegate.basePreviewBitmap ?: return
         scope.launch {
             val suggested = withContext(Dispatchers.Default) {
                 ImageProcessingEngine.autoEnhanceAdjustments(base)
@@ -316,7 +305,7 @@ class ImageEditorController(
     }
 
     fun selectCropAspectRatio(ratio: CropAspectRatio) {
-        val pre = _preCropBitmap.value ?: basePreviewBitmap ?: return
+        val pre = preCropBitmap.value ?: renderDelegate.basePreviewBitmap ?: return
         val imageAspect = pre.width.toFloat() / pre.height.coerceAtLeast(1).toFloat()
         updateRecipe(pushUndo = true) { recipe ->
             val newRect = if (ratio.ratio == null) {
@@ -394,7 +383,7 @@ class ImageEditorController(
                 redoStack = (state.redoStack + state.recipe).takeLast(MAX_UNDO_STEPS),
             )
         }
-        scheduleRender(debounceMs = 0L)
+        renderDelegate.scheduleRender(debounceMs = 0L)
         exportDelegate.scheduleAutoSaveRecipe()
     }
 
@@ -408,7 +397,7 @@ class ImageEditorController(
                 undoStack = (state.undoStack + state.recipe).takeLast(MAX_UNDO_STEPS),
             )
         }
-        scheduleRender(debounceMs = 0L)
+        renderDelegate.scheduleRender(debounceMs = 0L)
         exportDelegate.scheduleAutoSaveRecipe()
     }
 
@@ -437,7 +426,7 @@ class ImageEditorController(
     fun shareEditedImage() =
         exportDelegate.shareEditedImage()
 
-    fun getOriginalPreviewBitmap(): Bitmap? = basePreviewBitmap
+    fun getOriginalPreviewBitmap(): Bitmap? = renderDelegate.basePreviewBitmap
 
     fun saveTempBitmapAndOpen(bitmap: Bitmap, label: String, fromMiniApp: String) =
         exportDelegate.saveTempBitmapAndOpen(bitmap, label, fromMiniApp)
@@ -452,66 +441,8 @@ class ImageEditorController(
                 redoStack = if (pushUndo) emptyList() else state.redoStack,
             )
         }
-        scheduleRender(debounceMs = if (pushUndo) 0L else 45L)
+        renderDelegate.scheduleRender(debounceMs = if (pushUndo) 0L else 45L)
         exportDelegate.scheduleAutoSaveRecipe()
-    }
-
-    private fun scheduleRender(debounceMs: Long) {
-        val base = basePreviewBitmap ?: return
-        renderJob?.cancel()
-        renderJob = scope.launch {
-            if (debounceMs > 0L) delay(debounceMs)
-            val snapshot = _stateFlow.value
-            val recipe = snapshot.recipe
-            _stateFlow.update { it.copy(isProcessingPreview = true) }
-
-            val rendered = withContext(Dispatchers.Default) {
-                val preCrop = ImageProcessingEngine.renderPreCropPreview(base, recipe)
-                val finalPreview = ImageProcessingEngine.renderFullPipeline(base, recipe, includeOverlays = true)
-                val histogram = if (snapshot.showHistogram) {
-                    ImageProcessingEngine.computeHistogram(finalPreview)
-                } else {
-                    snapshot.histogram
-                }
-                Triple(preCrop, finalPreview, histogram)
-            }
-
-            _preCropBitmap.value = rendered.first
-            _previewBitmap.value = rendered.second
-
-            val scaleToOrig = if (base.width > 0) snapshot.originalWidth.toFloat() / base.width.toFloat() else 1f
-            val estOutW = (rendered.second.width * scaleToOrig).toInt().coerceAtLeast(1)
-            val estOutH = (rendered.second.height * scaleToOrig).toInt().coerceAtLeast(1)
-
-            _stateFlow.update {
-                it.copy(
-                    outputWidth = estOutW,
-                    outputHeight = estOutH,
-                    histogram = rendered.third,
-                    isProcessingPreview = false,
-                )
-            }
-        }
-    }
-
-    private fun generateFilterThumbnails(base: Bitmap) {
-        scope.launch(Dispatchers.Default) {
-            val tiny = ImageProcessingEngine.scaleDownIfNeeded(base, 140)
-            val map = LinkedHashMap<ImageFilterPreset, Bitmap>()
-            for (preset in ImageFilterPreset.entries) {
-                map[preset] = if (preset == ImageFilterPreset.ORIGINAL) {
-                    tiny
-                } else {
-                    ImageProcessingEngine.applyColorAndEffects(
-                        source = tiny,
-                        adjustments = ImageAdjustments(),
-                        preset = preset,
-                        presetIntensity = 1f,
-                    )
-                }
-            }
-            _filterThumbnails.value = map
-        }
     }
 
     private fun inferFormat(name: String): ImageExportFormat {
