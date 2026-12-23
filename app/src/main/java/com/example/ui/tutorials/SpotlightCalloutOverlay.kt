@@ -18,6 +18,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -53,22 +54,39 @@ private enum class DragInteractionMode {
     DRAW_NEW,
 }
 
+enum class OverlayVisualStyle {
+    SPOTLIGHT,
+    SAFE_ZONE,
+}
+
 @Composable
 fun SpotlightCalloutOverlay(
     focusRect: NormalizedFocusRect?,
     dimmedBackdrop: Boolean,
     interactive: Boolean,
+    visualStyle: OverlayVisualStyle = OverlayVisualStyle.SPOTLIGHT,
     onFocusPreviewChange: (NormalizedFocusRect?) -> Unit = {},
     onFocusCommit: (NormalizedFocusRect?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val accentColor = MaterialTheme.colorScheme.primary
-    val handleFillColor = MaterialTheme.colorScheme.secondary
+    val accentColor = if (visualStyle == OverlayVisualStyle.SAFE_ZONE) {
+        MaterialTheme.colorScheme.secondary
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
+    val safeZoneFillColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.24f)
+    val handleFillColor = if (visualStyle == OverlayVisualStyle.SAFE_ZONE) {
+        MaterialTheme.colorScheme.secondary
+    } else {
+        MaterialTheme.colorScheme.secondary
+    }
     val density = LocalDensity.current
     val handleHitRadiusPx = with(density) { 28.dp.toPx() }
     val handleVisualRadiusPx = with(density) { 7.dp.toPx() }
     val strokeWidthPx = with(density) { 2.5.dp.toPx() }
     val cornerRadiusPx = with(density) { 8.dp.toPx() }
+    val dashOnPx = with(density) { 8.dp.toPx() }
+    val dashOffPx = with(density) { 5.dp.toPx() }
 
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     val latestFocus by rememberUpdatedState(focusRect)
@@ -241,7 +259,7 @@ fun SpotlightCalloutOverlay(
             val boxWidth = (right - left).coerceAtLeast(1f)
             val boxHeight = (bottom - top).coerceAtLeast(1f)
 
-            if (dimmedBackdrop) {
+            if (visualStyle == OverlayVisualStyle.SPOTLIGHT && dimmedBackdrop) {
                 val scrimColor = Color.Black.copy(alpha = 0.58f)
                 if (top > 0f) {
                     drawRect(color = scrimColor, topLeft = Offset.Zero, size = Size(w, top))
@@ -257,21 +275,41 @@ fun SpotlightCalloutOverlay(
                 }
             }
 
-            // Outer glow + crisp spotlight border
-            drawRoundRect(
-                color = accentColor.copy(alpha = 0.35f),
-                topLeft = Offset(left, top),
-                size = Size(boxWidth, boxHeight),
-                cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
-                style = Stroke(width = strokeWidthPx * 2.2f),
-            )
-            drawRoundRect(
-                color = accentColor,
-                topLeft = Offset(left, top),
-                size = Size(boxWidth, boxHeight),
-                cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
-                style = Stroke(width = strokeWidthPx),
-            )
+            if (visualStyle == OverlayVisualStyle.SAFE_ZONE) {
+                // Soft translucent amber fill + dashed border so safe zone stands out from spotlight
+                drawRoundRect(
+                    color = safeZoneFillColor,
+                    topLeft = Offset(left, top),
+                    size = Size(boxWidth, boxHeight),
+                    cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+                )
+                drawRoundRect(
+                    color = accentColor.copy(alpha = if (interactive) 0.95f else 0.7f),
+                    topLeft = Offset(left, top),
+                    size = Size(boxWidth, boxHeight),
+                    cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+                    style = Stroke(
+                        width = strokeWidthPx,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(dashOnPx, dashOffPx)),
+                    ),
+                )
+            } else {
+                // Outer glow + crisp spotlight border
+                drawRoundRect(
+                    color = accentColor.copy(alpha = if (interactive) 0.35f else 0.22f),
+                    topLeft = Offset(left, top),
+                    size = Size(boxWidth, boxHeight),
+                    cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+                    style = Stroke(width = strokeWidthPx * 2.2f),
+                )
+                drawRoundRect(
+                    color = accentColor.copy(alpha = if (interactive) 1f else 0.72f),
+                    topLeft = Offset(left, top),
+                    size = Size(boxWidth, boxHeight),
+                    cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+                    style = Stroke(width = strokeWidthPx),
+                )
+            }
 
             if (interactive) {
                 val handles = listOf(

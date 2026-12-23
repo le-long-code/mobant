@@ -3,19 +3,34 @@ package com.example.ui.tutorials
 import com.example.capture.OcrAndRedactionEngine
 import com.example.capture.OcrExtractionResult
 import com.example.capture.RedactionStyle
+import com.example.capture.SafeZoneBatchSummary
+import com.example.capture.SafeZoneSolveOutcome
+import com.example.capture.SafeZoneStatus
+import com.example.capture.TextFreeSafeZoneSolver
 import com.example.capture.TutorialCaptureController
 import com.example.capture.TutorialSlideTriage
 import com.example.capture.TutorialTriageReport
 import com.example.data.local.TutorialStepEntity
 import com.example.data.repository.TutorialRepository
 import com.example.ui.viewmodel.UiMessage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+internal data class SmartSafeZoneMeta(
+    val isDetecting: Boolean,
+    val progressDone: Int,
+    val progressTotal: Int,
+    val progressText: String,
+    val lastSummary: SafeZoneBatchSummary?,
+)
 
 internal data class SmartOcrUndoMeta(
     val isIndexingOcr: Boolean,
@@ -33,6 +48,7 @@ internal data class SmartTriageMeta(
     val ocrProgressText: String,
     val lastExcludedIds: List<Long>,
     val isRedactingStep: Boolean,
+    val safeZone: SmartSafeZoneMeta,
 )
 
 /**
@@ -55,6 +71,28 @@ internal class TutorialTriageOcrDelegate(
     private val _ocrProgressText = MutableStateFlow("")
     private val _lastExcludedStepIdsForUndo = MutableStateFlow<List<Long>>(emptyList())
     private val _isRedactingStep = MutableStateFlow(false)
+    private val _isDetectingSafeZones = MutableStateFlow(false)
+    private val _safeZoneProgressDone = MutableStateFlow(0)
+    private val _safeZoneProgressTotal = MutableStateFlow(0)
+    private val _safeZoneProgressText = MutableStateFlow("")
+    private val _lastSafeZoneSummary = MutableStateFlow<SafeZoneBatchSummary?>(null)
+    private var safeZoneBatchJob: Job? = null
+
+    private val safeZoneStateFlow: Flow<SmartSafeZoneMeta> = combine(
+        _isDetectingSafeZones,
+        _safeZoneProgressDone,
+        _safeZoneProgressTotal,
+        _safeZoneProgressText,
+        _lastSafeZoneSummary,
+    ) { isDetecting, done, total, text, summary ->
+        SmartSafeZoneMeta(
+            isDetecting = isDetecting,
+            progressDone = done,
+            progressTotal = total,
+            progressText = text,
+            lastSummary = summary,
+        )
+    }
 
     val stateFlow: Flow<SmartTriageMeta> = combine(
         _searchQuery,
@@ -62,14 +100,18 @@ internal class TutorialTriageOcrDelegate(
         _triageProgressText,
         _triageReport,
         combine(
-            _isIndexingOcr,
-            _ocrProgressText,
-            _lastExcludedStepIdsForUndo,
-            _isRedactingStep,
-        ) { isIndexing, ocrText, undoIds, isRedacting ->
-            SmartOcrUndoMeta(isIndexing, ocrText, undoIds, isRedacting)
-        },
-    ) { searchQuery, isRunningTriage, triageText, report, ocrUndo ->
+            combine(
+                _isIndexingOcr,
+                _ocrProgressText,
+                _lastExcludedStepIdsForUndo,
+                _isRedactingStep,
+            ) { isIndexing, ocrText, undoIds, isRedacting ->
+                SmartOcrUndoMeta(isIndexing, ocrText, undoIds, isRedacting)
+            },
+            safeZoneStateFlow,
+        ) { ocrUndo, sz -> ocrUndo to sz },
+    ) { searchQuery, isRunningTriage, triageText, report, ocrAndSafeZone ->
+        val (ocrUndo, sz) = ocrAndSafeZone
         SmartTriageMeta(
             searchQuery = searchQuery,
             isRunningTriage = isRunningTriage,
@@ -79,6 +121,7 @@ internal class TutorialTriageOcrDelegate(
             ocrProgressText = ocrUndo.ocrProgressText,
             lastExcludedIds = ocrUndo.lastExcludedIds,
             isRedactingStep = ocrUndo.isRedactingStep,
+            safeZone = sz,
         )
     }
 
@@ -340,6 +383,210 @@ internal class TutorialTriageOcrDelegate(
                 if (!fullBmp.isRecycled) fullBmp.recycle()
                 _isRedactingStep.value = false
             }
+        }
+    }
+
+    fun clearSafeZoneSummary() {
+        _lastSafeZoneSummary.value = null
+    }
+
+    fun cancelSafeZoneBatch() {
+        safeZoneBatchJob?.cancel()
+    }
+
+    /**
+     * Batch processes qualifying slides using word-level offline OCR and [TextFreeSafeZoneSolver].
+     * Default mode ([overwriteExisting] = false) processes included slides that do not yet have
+     * a saved safe-zone rectangle. When [overwriteExisting] is true, all included slides are
+     * re-analyzed (skipping manual zones unless [overwriteManual] is true).
+     */
+    fun detectSafeZonesForProject(
+        tutorialId: Long,
+        overwriteExisting: Boolean = false,
+        overwriteManual: Boolean = false,
+    ) {
+        if (_isDetectingSafeZones.value) return
+        val projectSteps = allStepsProvider()
+            .filter { it.tutorialId == tutorialId }
+            .sortedBy { it.orderIndex }
+        if (projectSteps.isEmpty()) {
+            emitMessage(UiMessage.Snackbar("Add slides before detecting safe zones"))
+            return
+        }
+        val targets = projectSteps.filter { step ->
+            if (!step.isIncluded) return@filter false
+            val hasSavedRect = NormalizedFocusRect.fromStepSafeZone(step) != null
+            val isManual = step.safeZoneStatus == SafeZoneStatus.MANUAL
+            when {
+                !overwriteExisting -> !hasSavedRect
+                overwriteManual -> true
+                else -> !isManual
+            }
+        }
+        val skippedCount = (projectSteps.size - targets.size).coerceAtLeast(0)
+        if (targets.isEmpty()) {
+            emitMessage(UiMessage.Snackbar("All included slides already have safe zones"))
+            return
+        }
+
+        val ignoreSystemBars = TutorialCaptureController.state.value.smartConfig.ignoreSystemBars
+        safeZoneBatchJob = scope.launch {
+            _isDetectingSafeZones.value = true
+            _safeZoneProgressDone.value = 0
+            _safeZoneProgressTotal.value = targets.size
+            _safeZoneProgressText.value = "Analyzing safe zones 0/${targets.size}…"
+            _lastSafeZoneSummary.value = null
+
+            var processed = 0
+            var saved = 0
+            var crowded = 0
+            var failed = 0
+            var wasCancelled = false
+
+            try {
+                for (step in targets) {
+                    coroutineContext.ensureActive()
+                    _safeZoneProgressText.value = "Analyzing safe zones ${processed + 1}/${targets.size}…"
+                    val file = tutorialRepository.storageEngine.resolveFile(step.imageRelativePath)
+                    val ocr = OcrAndRedactionEngine.recognizeFromFile(file)
+                    coroutineContext.ensureActive()
+
+                    if (!ocr.succeeded) {
+                        failed++
+                    } else {
+                        // Reuse the same single offline OCR pass to index text if not indexed yet
+                        if (step.ocrStatus != "DONE" && step.ocrStatus != "EMPTY") {
+                            val ocrStatus = if (ocr.fullText.isBlank()) "EMPTY" else "DONE"
+                            tutorialRepository.updateStepOcr(step.id, ocr.fullText, ocrStatus)
+                        }
+                        val wordRects = ocr.words.map { it.rect }
+                        when (
+                            val outcome = withContext(Dispatchers.Default) {
+                                TextFreeSafeZoneSolver.solve(
+                                    wordRects = wordRects,
+                                    imageAspectRatio = ocr.imageAspectRatio,
+                                    ignoreSystemBars = ignoreSystemBars,
+                                )
+                            }
+                        ) {
+                            is SafeZoneSolveOutcome.Found -> {
+                                tutorialRepository.updateStepSafeZone(
+                                    tutorialId = tutorialId,
+                                    stepId = step.id,
+                                    safeZone = outcome.rect,
+                                    status = SafeZoneStatus.AUTO,
+                                    touchParentProject = false,
+                                )
+                                saved++
+                            }
+                            is SafeZoneSolveOutcome.Crowded -> {
+                                tutorialRepository.updateStepSafeZone(
+                                    tutorialId = tutorialId,
+                                    stepId = step.id,
+                                    safeZone = null,
+                                    status = SafeZoneStatus.CROWDED,
+                                    touchParentProject = false,
+                                )
+                                crowded++
+                            }
+                        }
+                    }
+                    processed++
+                    _safeZoneProgressDone.value = processed
+                }
+            } catch (_: CancellationException) {
+                wasCancelled = true
+            } finally {
+                _isDetectingSafeZones.value = false
+                _safeZoneProgressText.value = ""
+                safeZoneBatchJob = null
+                val summary = SafeZoneBatchSummary(
+                    processedCount = processed,
+                    savedCount = saved,
+                    crowdedCount = crowded,
+                    skippedCount = skippedCount,
+                    failedCount = failed,
+                    cancelled = wasCancelled,
+                )
+                _lastSafeZoneSummary.value = summary
+                val prefix = if (wasCancelled) "Cancelled after $processed/${targets.size}" else "Safe zones done"
+                val detail = buildString {
+                    append("$prefix: $saved saved")
+                    if (crowded > 0) append(" • $crowded crowded")
+                    if (failed > 0) append(" • $failed failed")
+                    if (skippedCount > 0) append(" • $skippedCount skipped")
+                }
+                emitMessage(UiMessage.Snackbar(detail))
+            }
+        }
+    }
+
+    fun detectSafeZoneForStep(step: TutorialStepEntity) {
+        if (_isDetectingSafeZones.value) return
+        val ignoreSystemBars = TutorialCaptureController.state.value.smartConfig.ignoreSystemBars
+        scope.launch {
+            _isDetectingSafeZones.value = true
+            _safeZoneProgressDone.value = 0
+            _safeZoneProgressTotal.value = 1
+            _safeZoneProgressText.value = "Detecting safe zone on Step ${step.orderIndex + 1}…"
+            try {
+                val file = tutorialRepository.storageEngine.resolveFile(step.imageRelativePath)
+                val ocr = OcrAndRedactionEngine.recognizeFromFile(file)
+                if (!ocr.succeeded) {
+                    emitMessage(UiMessage.Snackbar(ocr.errorMessage ?: "Offline OCR unavailable"))
+                    return@launch
+                }
+                if (step.ocrStatus != "DONE" && step.ocrStatus != "EMPTY") {
+                    val ocrStatus = if (ocr.fullText.isBlank()) "EMPTY" else "DONE"
+                    tutorialRepository.updateStepOcr(step.id, ocr.fullText, ocrStatus)
+                }
+                val outcome = withContext(Dispatchers.Default) {
+                    TextFreeSafeZoneSolver.solve(
+                        wordRects = ocr.words.map { it.rect },
+                        imageAspectRatio = ocr.imageAspectRatio,
+                        ignoreSystemBars = ignoreSystemBars,
+                    )
+                }
+                when (outcome) {
+                    is SafeZoneSolveOutcome.Found -> {
+                        tutorialRepository.updateStepSafeZone(
+                            tutorialId = step.tutorialId,
+                            stepId = step.id,
+                            safeZone = outcome.rect,
+                            status = SafeZoneStatus.AUTO,
+                        )
+                        val pct = (outcome.areaFraction * 100).toInt()
+                        val padNote = if (outcome.usedTightPadding) " (tight fit)" else ""
+                        emitMessage(UiMessage.Snackbar("Safe zone saved: ${pct}% open area$padNote"))
+                    }
+                    is SafeZoneSolveOutcome.Crowded -> {
+                        tutorialRepository.updateStepSafeZone(
+                            tutorialId = step.tutorialId,
+                            stepId = step.id,
+                            safeZone = null,
+                            status = SafeZoneStatus.CROWDED,
+                        )
+                        emitMessage(UiMessage.Snackbar("Screen too crowded for automatic safe zone — place one manually"))
+                    }
+                }
+            } finally {
+                _isDetectingSafeZones.value = false
+                _safeZoneProgressText.value = ""
+            }
+        }
+    }
+
+    fun updateStepSafeZoneManual(
+        step: TutorialStepEntity,
+        safeZone: NormalizedFocusRect?,
+    ) {
+        scope.launch {
+            tutorialRepository.updateStepSafeZone(
+                tutorialId = step.tutorialId,
+                stepId = step.id,
+                safeZone = safeZone,
+                status = if (safeZone != null) SafeZoneStatus.MANUAL else SafeZoneStatus.NONE,
+            )
         }
     }
 }

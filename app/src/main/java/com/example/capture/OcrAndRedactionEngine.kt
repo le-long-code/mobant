@@ -60,6 +60,8 @@ data class OcrExtractionResult(
     val suggestedHeadline: String?,
     val succeeded: Boolean,
     val errorMessage: String? = null,
+    val words: List<OcrTextRegion> = emptyList(),
+    val imageAspectRatio: Float = 9f / 16f,
 )
 
 data class RedactionResult(
@@ -167,6 +169,7 @@ object OcrAndRedactionEngine {
             }
 
             val lineRegions = mutableListOf<OcrTextRegion>()
+            val wordRegions = mutableListOf<OcrTextRegion>()
             for (block in visionText.textBlocks) {
                 for (line in block.lines) {
                     val box = line.boundingBox ?: continue
@@ -183,6 +186,22 @@ object OcrAndRedactionEngine {
                             ),
                         ),
                     )
+                    for (element in line.elements) {
+                        val elBox = element.boundingBox ?: continue
+                        val elText = element.text.trim()
+                        if (elText.isEmpty()) continue
+                        wordRegions.add(
+                            OcrTextRegion(
+                                text = elText,
+                                rect = NormalizedRect(
+                                    left = (elBox.left / w).coerceIn(0f, 1f),
+                                    top = (elBox.top / h).coerceIn(0f, 1f),
+                                    right = (elBox.right / w).coerceIn(0f, 1f),
+                                    bottom = (elBox.bottom / h).coerceIn(0f, 1f),
+                                ),
+                            ),
+                        )
+                    }
                 }
             }
             val fullText = visionText.text.trim()
@@ -193,6 +212,8 @@ object OcrAndRedactionEngine {
                 sensitiveMatches = sensitive,
                 suggestedHeadline = suggestHeadlineFromOcr(fullText),
                 succeeded = true,
+                words = if (wordRegions.isNotEmpty()) wordRegions else lineRegions,
+                imageAspectRatio = (w / h).coerceIn(0.25f, 4.0f),
             )
         } catch (t: Throwable) {
             OcrExtractionResult(

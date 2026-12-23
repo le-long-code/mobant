@@ -31,7 +31,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.capture.SafeZoneStatus
 import com.example.data.local.TutorialStepEntity
+import com.example.ui.theme.StatusSuccess
+import com.example.ui.theme.StatusWarning
 import java.io.File
 
 @Composable
@@ -136,6 +139,33 @@ internal fun TutorialStepFilmstripRow(
                                 text = "OCR",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
+                    if (NormalizedFocusRect.fromStepSafeZone(step) != null) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = StatusSuccess.copy(alpha = 0.18f),
+                            modifier = Modifier.testTag("tutorial_step_safe_badge_${step.id}"),
+                        ) {
+                            Text(
+                                text = "SAFE",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StatusSuccess,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                            )
+                        }
+                    } else if (step.safeZoneStatus == SafeZoneStatus.CROWDED) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = StatusWarning.copy(alpha = 0.2f),
+                            modifier = Modifier.testTag("tutorial_step_crowded_badge_${step.id}"),
+                        ) {
+                            Text(
+                                text = "FULL",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StatusWarning,
                                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
                             )
                         }

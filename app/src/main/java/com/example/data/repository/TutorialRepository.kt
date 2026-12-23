@@ -455,6 +455,20 @@ class TutorialRepository(
         ocrStatus: String,
     ) = stepOpsDelegate.updateStepOcr(stepId, ocrText, ocrStatus)
 
+    suspend fun updateStepSafeZone(
+        tutorialId: Long,
+        stepId: Long,
+        safeZone: com.example.ui.tutorials.NormalizedFocusRect?,
+        status: String,
+        touchParentProject: Boolean = true,
+    ) = stepOpsDelegate.updateStepSafeZone(
+        tutorialId = tutorialId,
+        stepId = stepId,
+        safeZone = safeZone,
+        status = status,
+        touchParentProject = touchParentProject,
+    )
+
     suspend fun applyAutoFocusSuggestions(
         tutorialId: Long,
         suggestions: Map<Long, com.example.ui.tutorials.NormalizedFocusRect>,

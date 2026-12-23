@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.FilterAlt
@@ -50,6 +51,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.capture.SafeZoneBatchSummary
+import com.example.capture.SafeZoneStatus
 import com.example.capture.TutorialTriageReport
 import com.example.data.local.TutorialStepEntity
 import java.io.File
@@ -64,9 +67,16 @@ fun TutorialTriageDialog(
     triageProgressText: String,
     isIndexingOcr: Boolean,
     ocrProgressText: String,
+    isDetectingSafeZones: Boolean = false,
+    safeZoneProgressDone: Int = 0,
+    safeZoneProgressTotal: Int = 0,
+    safeZoneProgressText: String = "",
+    lastSafeZoneSummary: SafeZoneBatchSummary? = null,
     resolveFile: (String) -> File,
     onRunTriage: () -> Unit,
     onIndexOcr: () -> Unit,
+    onDetectSafeZones: (overwriteAll: Boolean, overwriteManual: Boolean) -> Unit = { _, _ -> },
+    onCancelSafeZones: () -> Unit = {},
     onExcludeSelected: (List<Long>) -> Unit,
     onRestoreAllExcluded: () -> Unit,
     onPurgeExcluded: () -> Unit,
@@ -76,6 +86,14 @@ fun TutorialTriageDialog(
     val stepsById = remember(steps) { steps.associateBy { it.id } }
     val excludedCount = remember(steps) { steps.count { !it.isIncluded } }
     val unindexedOcrCount = remember(steps) { steps.count { it.ocrStatus != "DONE" && it.ocrStatus != "EMPTY" } }
+    val includedMissingSafeZoneCount = remember(steps) {
+        steps.count { it.isIncluded && NormalizedFocusRect.fromStepSafeZone(it) == null }
+    }
+    val includedCount = remember(steps) { steps.count { it.isIncluded } }
+    val manualSafeZoneCount = remember(steps) {
+        steps.count { it.isIncluded && it.safeZoneStatus == SafeZoneStatus.MANUAL }
+    }
+    val isBusy = isRunningTriage || isIndexingOcr || isDetectingSafeZones
 
     var selectedFlaggedIds by remember(report) {
         mutableStateOf(
@@ -87,9 +105,10 @@ fun TutorialTriageDialog(
         )
     }
     var confirmPurge by remember { mutableStateOf(false) }
+    var confirmOverwriteSafeZones by remember { mutableStateOf(false) }
 
     Dialog(
-        onDismissRequest = { if (!isRunningTriage && !isIndexingOcr) onDismiss() },
+        onDismissRequest = { if (!isBusy) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(
@@ -133,7 +152,7 @@ fun TutorialTriageDialog(
                     }
                     IconButton(
                         onClick = onDismiss,
-                        enabled = !isRunningTriage && !isIndexingOcr,
+                        enabled = !isBusy,
                         modifier = Modifier.testTag("triage_close_button"),
                     ) {
                         Icon(Icons.Filled.Close, contentDescription = "Close triage")
@@ -142,14 +161,14 @@ fun TutorialTriageDialog(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                // Action Row: Analyze + Bulk OCR Index + Restore/Purge
+                // Action Row: Analyze + Bulk OCR Index + Safe Zones + Restore/Purge
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     FilledTonalButton(
                         onClick = onRunTriage,
-                        enabled = !isRunningTriage && !isIndexingOcr && steps.isNotEmpty(),
+                        enabled = !isBusy && steps.isNotEmpty(),
                         modifier = Modifier.testTag("triage_rescan_button"),
                     ) {
                         Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -159,7 +178,7 @@ fun TutorialTriageDialog(
 
                     OutlinedButton(
                         onClick = onIndexOcr,
-                        enabled = !isRunningTriage && !isIndexingOcr && unindexedOcrCount > 0,
+                        enabled = !isBusy && unindexedOcrCount > 0,
                         modifier = Modifier.testTag("triage_index_ocr_button"),
                     ) {
                         Icon(Icons.Filled.DocumentScanner, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -169,10 +188,42 @@ fun TutorialTriageDialog(
                         )
                     }
 
+                    FilledTonalButton(
+                        onClick = { onDetectSafeZones(false, false) },
+                        enabled = !isBusy && includedMissingSafeZoneCount > 0,
+                        modifier = Modifier.testTag("triage_detect_safe_zones_button"),
+                    ) {
+                        Icon(Icons.Filled.CropFree, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (includedMissingSafeZoneCount > 0) {
+                                "Safe Zones ($includedMissingSafeZoneCount)"
+                            } else {
+                                "Safe Zones Done"
+                            },
+                        )
+                    }
+
+                    if (includedCount > 0 && includedMissingSafeZoneCount < includedCount) {
+                        OutlinedButton(
+                            onClick = {
+                                if (manualSafeZoneCount > 0) {
+                                    confirmOverwriteSafeZones = true
+                                } else {
+                                    onDetectSafeZones(true, false)
+                                }
+                            },
+                            enabled = !isBusy,
+                            modifier = Modifier.testTag("triage_rerun_safe_zones_button"),
+                        ) {
+                            Text("Re-run All ($includedCount)")
+                        }
+                    }
+
                     if (excludedCount > 0) {
                         OutlinedButton(
                             onClick = onRestoreAllExcluded,
-                            enabled = !isRunningTriage && !isIndexingOcr,
+                            enabled = !isBusy,
                             modifier = Modifier.testTag("triage_restore_all_button"),
                         ) {
                             Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -181,7 +232,7 @@ fun TutorialTriageDialog(
                         }
                         OutlinedButton(
                             onClick = { confirmPurge = true },
-                            enabled = !isRunningTriage && !isIndexingOcr,
+                            enabled = !isBusy,
                             colors = ButtonDefaults.outlinedButtonColors(
                                 contentColor = MaterialTheme.colorScheme.error,
                             ),
@@ -194,14 +245,76 @@ fun TutorialTriageDialog(
                     }
                 }
 
-                if (isRunningTriage || isIndexingOcr) {
+                if (isBusy) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        Text(
-                            text = if (isRunningTriage) triageProgressText else ocrProgressText,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        if (isDetectingSafeZones && safeZoneProgressTotal > 0) {
+                            LinearProgressIndicator(
+                                progress = {
+                                    (safeZoneProgressDone.toFloat() / safeZoneProgressTotal.toFloat()).coerceIn(0f, 1f)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = when {
+                                    isDetectingSafeZones -> safeZoneProgressText
+                                    isRunningTriage -> triageProgressText
+                                    else -> ocrProgressText
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (isDetectingSafeZones) {
+                                TextButton(
+                                    onClick = onCancelSafeZones,
+                                    modifier = Modifier.testTag("triage_cancel_safe_zones_button"),
+                                ) {
+                                    Text("Cancel")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (lastSafeZoneSummary != null && !isDetectingSafeZones) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("triage_safe_zone_summary_banner"),
+                    ) {
+                        FlowRow(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            TriageSummaryPill(
+                                label = if (lastSafeZoneSummary.cancelled) {
+                                    "Cancelled: ${lastSafeZoneSummary.processedCount}"
+                                } else {
+                                    "Safe Saved: ${lastSafeZoneSummary.savedCount}"
+                                },
+                                highlighted = lastSafeZoneSummary.savedCount > 0,
+                            )
+                            if (lastSafeZoneSummary.crowdedCount > 0) {
+                                TriageSummaryPill("Crowded: ${lastSafeZoneSummary.crowdedCount}", highlighted = true)
+                            }
+                            if (lastSafeZoneSummary.skippedCount > 0) {
+                                TriageSummaryPill("Skipped: ${lastSafeZoneSummary.skippedCount}", highlighted = false)
+                            }
+                            if (lastSafeZoneSummary.failedCount > 0) {
+                                TriageSummaryPill("Failed: ${lastSafeZoneSummary.failedCount}", highlighted = true)
+                            }
+                        }
                     }
                 }
 
@@ -350,13 +463,13 @@ fun TutorialTriageDialog(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(onClick = onDismiss, enabled = !isRunningTriage && !isIndexingOcr) {
+                    TextButton(onClick = onDismiss, enabled = !isBusy) {
                         Text("Close")
                     }
                     Spacer(Modifier.width(8.dp))
                     Button(
                         onClick = { onExcludeSelected(selectedFlaggedIds.toList()) },
-                        enabled = !isRunningTriage && !isIndexingOcr && selectedFlaggedIds.isNotEmpty(),
+                        enabled = !isBusy && selectedFlaggedIds.isNotEmpty(),
                         modifier = Modifier.testTag("triage_exclude_selected_button"),
                     ) {
                         Icon(Icons.Filled.VisibilityOff, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -366,6 +479,45 @@ fun TutorialTriageDialog(
                 }
             }
         }
+    }
+
+    if (confirmOverwriteSafeZones) {
+        AlertDialog(
+            onDismissRequest = { confirmOverwriteSafeZones = false },
+            title = { Text("Re-run safe zone detection?") },
+            text = {
+                Text(
+                    "$manualSafeZoneCount slide(s) have manual safe zones. Choose whether to keep your manual edits or overwrite all included slides.",
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmOverwriteSafeZones = false
+                        onDetectSafeZones(true, false)
+                    },
+                    modifier = Modifier.testTag("triage_safe_zones_keep_manual_button"),
+                ) {
+                    Text("Keep Manual")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            confirmOverwriteSafeZones = false
+                            onDetectSafeZones(true, true)
+                        },
+                        modifier = Modifier.testTag("triage_safe_zones_overwrite_all_button"),
+                    ) {
+                        Text("Overwrite All")
+                    }
+                    TextButton(onClick = { confirmOverwriteSafeZones = false }) {
+                        Text("Cancel")
+                    }
+                }
+            },
+        )
     }
 
     if (confirmPurge) {

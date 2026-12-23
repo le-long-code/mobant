@@ -461,6 +461,16 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
     fun scanOcrForStep(step: TutorialStepEntity, onFinished: ((OcrExtractionResult) -> Unit)? = null) =
         tutorialsController.scanOcrForStep(step, onFinished)
     fun indexOcrForProject(tutorialId: Long) = tutorialsController.indexOcrForProject(tutorialId)
+    fun detectSafeZonesForProject(
+        tutorialId: Long,
+        overwriteExisting: Boolean = false,
+        overwriteManual: Boolean = false,
+    ) = tutorialsController.detectSafeZonesForProject(tutorialId, overwriteExisting, overwriteManual)
+    fun cancelSafeZoneBatch() = tutorialsController.cancelSafeZoneBatch()
+    fun clearSafeZoneSummary() = tutorialsController.clearSafeZoneSummary()
+    fun detectSafeZoneForStep(step: TutorialStepEntity) = tutorialsController.detectSafeZoneForStep(step)
+    fun updateTutorialStepSafeZone(step: TutorialStepEntity, safeZone: NormalizedFocusRect?) =
+        tutorialsController.updateTutorialStepSafeZone(step, safeZone)
     fun redactSensitiveTextOnStep(step: TutorialStepEntity, style: RedactionStyle = RedactionStyle.PIXELATE) =
         tutorialsController.redactSensitiveTextOnStep(step, style)
     fun createScreenCaptureConsentIntent(context: Context, mode: CaptureConsentMode): Intent =

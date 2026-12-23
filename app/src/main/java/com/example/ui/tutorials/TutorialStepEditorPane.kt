@@ -22,13 +22,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,9 +55,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.capture.RedactionStyle
+import com.example.capture.TextFreeSafeZoneSolver
 import com.example.data.local.TutorialStepEntity
 import com.example.ui.viewmodel.MobantViewModel
 
@@ -83,13 +88,19 @@ fun TutorialStepEditorPane(
     var focusRectDraft by remember(step.id, step.focusX, step.focusY, step.focusWidth, step.focusHeight) {
         mutableStateOf(NormalizedFocusRect.fromStep(step))
     }
+    var safeZoneDraft by remember(step.id, step.safeZoneX, step.safeZoneY, step.safeZoneWidth, step.safeZoneHeight) {
+        mutableStateOf(NormalizedFocusRect.fromStepSafeZone(step))
+    }
+    var activeOverlayLayer by remember(step.id) { mutableStateOf(OverlayVisualStyle.SPOTLIGHT) }
     var dimmedBackdropPreview by remember(step.id) { mutableStateOf(true) }
+    val tutorialUiState by viewModel.tutorialsController.uiState.collectAsStateWithLifecycle()
 
     LaunchedEffect(step.id) {
         titleDraft = step.stepTitle
         instructionDraft = step.actionInstruction
         includedDraft = step.isIncluded
         focusRectDraft = NormalizedFocusRect.fromStep(step)
+        safeZoneDraft = NormalizedFocusRect.fromStepSafeZone(step)
     }
 
     val context = LocalContext.current
@@ -252,8 +263,9 @@ fun TutorialStepEditorPane(
                     )
                     SpotlightCalloutOverlay(
                         focusRect = focusRectDraft,
-                        dimmedBackdrop = dimmedBackdropPreview,
-                        interactive = true,
+                        dimmedBackdrop = dimmedBackdropPreview && activeOverlayLayer == OverlayVisualStyle.SPOTLIGHT,
+                        interactive = activeOverlayLayer == OverlayVisualStyle.SPOTLIGHT,
+                        visualStyle = OverlayVisualStyle.SPOTLIGHT,
                         onFocusPreviewChange = { updated -> focusRectDraft = updated },
                         onFocusCommit = { committed ->
                             focusRectDraft = committed
@@ -261,26 +273,80 @@ fun TutorialStepEditorPane(
                         },
                         modifier = Modifier.fillMaxSize(),
                     )
+                    SpotlightCalloutOverlay(
+                        focusRect = safeZoneDraft,
+                        dimmedBackdrop = false,
+                        interactive = activeOverlayLayer == OverlayVisualStyle.SAFE_ZONE,
+                        visualStyle = OverlayVisualStyle.SAFE_ZONE,
+                        onFocusPreviewChange = { updated -> safeZoneDraft = updated },
+                        onFocusCommit = { committed ->
+                            safeZoneDraft = committed
+                            viewModel.updateTutorialStepSafeZone(step, committed)
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
             }
 
-            // Spotlight Controls Row
-            SpotlightControlsPanel(
-                focusRect = focusRectDraft,
-                dimmedBackdropPreview = dimmedBackdropPreview,
-                canAutoFocus = step.orderIndex > 0,
-                onAddSpotlight = {
-                    val defaultRect = NormalizedFocusRect.defaultCenter()
-                    focusRectDraft = defaultRect
-                    viewModel.updateTutorialStepFocus(step, defaultRect)
-                },
-                onAutoFocus = { viewModel.computeAutoFocusForStep(step) },
-                onToggleDimmedBackdrop = { dimmedBackdropPreview = !dimmedBackdropPreview },
-                onClearFocus = {
-                    focusRectDraft = null
-                    viewModel.updateTutorialStepFocus(step, null)
-                },
-            )
+            // Overlay Layer Switcher (keeps Spotlight & Safe Zone gestures non-conflicting)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilterChip(
+                    selected = activeOverlayLayer == OverlayVisualStyle.SPOTLIGHT,
+                    onClick = { activeOverlayLayer = OverlayVisualStyle.SPOTLIGHT },
+                    label = { Text("Spotlight") },
+                    leadingIcon = {
+                        Icon(Icons.Filled.CenterFocusStrong, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    modifier = Modifier.testTag("tutorial_layer_spotlight_chip"),
+                )
+                FilterChip(
+                    selected = activeOverlayLayer == OverlayVisualStyle.SAFE_ZONE,
+                    onClick = { activeOverlayLayer = OverlayVisualStyle.SAFE_ZONE },
+                    label = { Text("Safe Zone") },
+                    leadingIcon = {
+                        Icon(Icons.Filled.CropFree, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    modifier = Modifier.testTag("tutorial_layer_safe_zone_chip"),
+                )
+            }
+
+            if (activeOverlayLayer == OverlayVisualStyle.SPOTLIGHT) {
+                SpotlightControlsPanel(
+                    focusRect = focusRectDraft,
+                    dimmedBackdropPreview = dimmedBackdropPreview,
+                    canAutoFocus = step.orderIndex > 0,
+                    onAddSpotlight = {
+                        val defaultRect = NormalizedFocusRect.defaultCenter()
+                        focusRectDraft = defaultRect
+                        viewModel.updateTutorialStepFocus(step, defaultRect)
+                    },
+                    onAutoFocus = { viewModel.computeAutoFocusForStep(step) },
+                    onToggleDimmedBackdrop = { dimmedBackdropPreview = !dimmedBackdropPreview },
+                    onClearFocus = {
+                        focusRectDraft = null
+                        viewModel.updateTutorialStepFocus(step, null)
+                    },
+                )
+            } else {
+                SafeZoneControlsPanel(
+                    safeZoneRect = safeZoneDraft,
+                    safeZoneStatus = step.safeZoneStatus,
+                    isDetecting = tutorialUiState.isDetectingSafeZones,
+                    onDetectSafeZone = { viewModel.detectSafeZoneForStep(step) },
+                    onAddCenterFallback = {
+                        val fallback = TextFreeSafeZoneSolver.clampedSafeZoneCenter()
+                        safeZoneDraft = fallback
+                        viewModel.updateTutorialStepSafeZone(step, fallback)
+                    },
+                    onClearSafeZone = {
+                        safeZoneDraft = null
+                        viewModel.updateTutorialStepSafeZone(step, null)
+                    },
+                )
+            }
 
             OutlinedTextField(
                 value = titleDraft,

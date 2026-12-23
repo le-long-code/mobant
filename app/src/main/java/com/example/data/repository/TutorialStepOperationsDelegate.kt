@@ -85,6 +85,26 @@ internal class TutorialStepOperationsDelegate(
         tutorialDao.updateStepOcr(stepId = stepId, ocrText = ocrText, ocrStatus = ocrStatus)
     }
 
+    suspend fun updateStepSafeZone(
+        tutorialId: Long,
+        stepId: Long,
+        safeZone: NormalizedFocusRect?,
+        status: String,
+        touchParentProject: Boolean = true,
+    ) = withContext(Dispatchers.IO) {
+        tutorialDao.updateStepSafeZone(
+            stepId = stepId,
+            safeZoneX = safeZone?.x,
+            safeZoneY = safeZone?.y,
+            safeZoneWidth = safeZone?.width,
+            safeZoneHeight = safeZone?.height,
+            safeZoneStatus = status,
+        )
+        if (touchParentProject) {
+            touchProject(tutorialId)
+        }
+    }
+
     suspend fun applyAutoFocusSuggestions(
         tutorialId: Long,
         suggestions: Map<Long, NormalizedFocusRect>,
@@ -139,6 +159,11 @@ internal class TutorialStepOperationsDelegate(
             imageRelativePath = saved.relativePath,
             ocrText = "",
             ocrStatus = "",
+            safeZoneX = null,
+            safeZoneY = null,
+            safeZoneWidth = null,
+            safeZoneHeight = null,
+            safeZoneStatus = "",
         )
         tutorialDao.updateStep(updated)
         tutorialDao.updateProject(project.copy(updatedAtEpochMs = System.currentTimeMillis()))

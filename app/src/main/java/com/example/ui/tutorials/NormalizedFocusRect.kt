@@ -95,6 +95,15 @@ data class NormalizedFocusRect(
             return NormalizedFocusRect(fx, fy, fw, fh).clamped()
         }
 
+        fun fromStepSafeZone(step: TutorialStepEntity): NormalizedFocusRect? {
+            val sx = step.safeZoneX ?: return null
+            val sy = step.safeZoneY ?: return null
+            val sw = step.safeZoneWidth ?: return null
+            val sh = step.safeZoneHeight ?: return null
+            if (sw <= 0f || sh <= 0f) return null
+            return NormalizedFocusRect(sx, sy, sw, sh).clamped()
+        }
+
         fun centeredAt(nx: Float, ny: Float): NormalizedFocusRect {
             val w = DEFAULT_WIDTH
             val h = DEFAULT_HEIGHT

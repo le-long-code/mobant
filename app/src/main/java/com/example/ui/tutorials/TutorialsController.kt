@@ -160,6 +160,11 @@ class TutorialsController(
             triageReport = smartMeta.triageReport,
             isIndexingOcr = smartMeta.isIndexingOcr,
             ocrProgressText = smartMeta.ocrProgressText,
+            isDetectingSafeZones = smartMeta.safeZone.isDetecting,
+            safeZoneProgressDone = smartMeta.safeZone.progressDone,
+            safeZoneProgressTotal = smartMeta.safeZone.progressTotal,
+            safeZoneProgressText = smartMeta.safeZone.progressText,
+            lastSafeZoneSummary = smartMeta.safeZone.lastSummary,
             lastExcludedStepIdsForUndo = smartMeta.lastExcludedIds,
             isRedactingStep = smartMeta.isRedactingStep,
             repoEntries = repoMeta.entries,
@@ -424,6 +429,16 @@ class TutorialsController(
     fun scanOcrForStep(step: TutorialStepEntity, onFinished: ((OcrExtractionResult) -> Unit)? = null) =
         triageOcrDelegate.scanOcrForStep(step, onFinished)
     fun indexOcrForProject(tutorialId: Long) = triageOcrDelegate.indexOcrForProject(tutorialId)
+    fun detectSafeZonesForProject(
+        tutorialId: Long,
+        overwriteExisting: Boolean = false,
+        overwriteManual: Boolean = false,
+    ) = triageOcrDelegate.detectSafeZonesForProject(tutorialId, overwriteExisting, overwriteManual)
+    fun cancelSafeZoneBatch() = triageOcrDelegate.cancelSafeZoneBatch()
+    fun clearSafeZoneSummary() = triageOcrDelegate.clearSafeZoneSummary()
+    fun detectSafeZoneForStep(step: TutorialStepEntity) = triageOcrDelegate.detectSafeZoneForStep(step)
+    fun updateTutorialStepSafeZone(step: TutorialStepEntity, safeZone: NormalizedFocusRect?) =
+        triageOcrDelegate.updateStepSafeZoneManual(step, safeZone)
     fun redactSensitiveTextOnStep(step: TutorialStepEntity, style: RedactionStyle = RedactionStyle.PIXELATE) =
         triageOcrDelegate.redactSensitiveTextOnStep(step, style)
 

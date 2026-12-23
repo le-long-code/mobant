@@ -281,9 +281,22 @@ internal fun TutorialsDialogsHost(
             triageProgressText = tutorialState.triageProgressText,
             isIndexingOcr = tutorialState.isIndexingOcr,
             ocrProgressText = tutorialState.ocrProgressText,
+            isDetectingSafeZones = tutorialState.isDetectingSafeZones,
+            safeZoneProgressDone = tutorialState.safeZoneProgressDone,
+            safeZoneProgressTotal = tutorialState.safeZoneProgressTotal,
+            safeZoneProgressText = tutorialState.safeZoneProgressText,
+            lastSafeZoneSummary = tutorialState.lastSafeZoneSummary,
             resolveFile = viewModel.tutorialRepository.storageEngine::resolveFile,
             onRunTriage = { viewModel.runTutorialTriage(selectedProject.id) },
             onIndexOcr = { viewModel.indexOcrForProject(selectedProject.id) },
+            onDetectSafeZones = { overwriteAll, overwriteManual ->
+                viewModel.detectSafeZonesForProject(
+                    tutorialId = selectedProject.id,
+                    overwriteExisting = overwriteAll,
+                    overwriteManual = overwriteManual,
+                )
+            },
+            onCancelSafeZones = viewModel::cancelSafeZoneBatch,
             onExcludeSelected = { ids -> viewModel.excludeTutorialSteps(selectedProject.id, ids) },
             onRestoreAllExcluded = { viewModel.restoreAllExcludedSteps(selectedProject.id) },
             onPurgeExcluded = { viewModel.purgeExcludedSteps(selectedProject.id) },
@@ -291,6 +304,7 @@ internal fun TutorialsDialogsHost(
             onDismiss = {
                 onDismissTriageDialog()
                 viewModel.clearTutorialTriageReport()
+                viewModel.clearSafeZoneSummary()
             },
         )
     }

@@ -107,6 +107,26 @@ interface TutorialDao {
 
     @Query("UPDATE tutorial_steps SET ocrText = :ocrText, ocrStatus = :ocrStatus WHERE id = :stepId")
     suspend fun updateStepOcr(stepId: Long, ocrText: String, ocrStatus: String)
+
+    @Query(
+        """
+        UPDATE tutorial_steps
+        SET safeZoneX = :safeZoneX,
+            safeZoneY = :safeZoneY,
+            safeZoneWidth = :safeZoneWidth,
+            safeZoneHeight = :safeZoneHeight,
+            safeZoneStatus = :safeZoneStatus
+        WHERE id = :stepId
+        """,
+    )
+    suspend fun updateStepSafeZone(
+        stepId: Long,
+        safeZoneX: Float?,
+        safeZoneY: Float?,
+        safeZoneWidth: Float?,
+        safeZoneHeight: Float?,
+        safeZoneStatus: String,
+    )
 }
 
 @Dao

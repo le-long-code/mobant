@@ -1,6 +1,7 @@
 package com.example.ui.viewmodel
 
 import com.example.capture.LiveCaptureState
+import com.example.capture.SafeZoneBatchSummary
 import com.example.capture.TutorialTriageReport
 import com.example.data.export.PdfImportInspection
 import com.example.data.export.PdfRepoEntry
@@ -33,6 +34,11 @@ data class TutorialUiState(
     val triageReport: TutorialTriageReport? = null,
     val isIndexingOcr: Boolean = false,
     val ocrProgressText: String = "",
+    val isDetectingSafeZones: Boolean = false,
+    val safeZoneProgressDone: Int = 0,
+    val safeZoneProgressTotal: Int = 0,
+    val safeZoneProgressText: String = "",
+    val lastSafeZoneSummary: SafeZoneBatchSummary? = null,
     val lastExcludedStepIdsForUndo: List<Long> = emptyList(),
     val isRedactingStep: Boolean = false,
     val repoEntries: List<PdfRepoEntry> = emptyList(),
