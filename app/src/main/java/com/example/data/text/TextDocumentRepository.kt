@@ -5,7 +5,6 @@ import android.net.Uri
 import com.example.core.miniapp.ArtifactKind
 import com.example.data.storage.ContentUriUtils
 import com.example.data.local.MobantDatabase
-import com.example.data.local.TextDocumentEntity
 import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.repository.MobantRepository
 import kotlinx.coroutines.Dispatchers
@@ -56,45 +55,14 @@ class TextDocumentRepository(
             .filter { TextDocumentCodec.isMarkdownOrTextFile(it.mimeType, it.name) }
             .forEach { artifact ->
                 val key = TextDocumentCodec.workspaceSourceKey(artifact.relativePath)
-                val record = recordsByKey[key]
-                result[key] = TextLibraryItem(
-                    sourceKey = key,
-                    sourceType = TextDocumentSourceType.WORKSPACE,
-                    uriOrPath = artifact.relativePath,
-                    displayName = artifact.name,
-                    folderLabel = "/${artifact.folderName}",
-                    format = TextDocumentFormat.fromStored(
-                        record?.format ?: TextDocumentCodec.detectFormat(artifact.name, artifact.mimeType).name,
-                    ),
-                    sizeBytes = artifact.sizeBytes,
-                    isPinned = record?.isPinned ?: false,
-                    isReadOnly = false,
-                    hasDraft = !record?.draftText.isNullOrEmpty(),
-                    lastOpenedAtEpochMs = record?.lastOpenedAtEpochMs ?: artifact.updatedAtEpochMs,
-                    updatedAtEpochMs = maxOf(artifact.updatedAtEpochMs, record?.updatedAtEpochMs ?: 0L),
-                    workspaceArtifactId = artifact.id,
-                )
+                result[key] = buildWorkspaceLibraryItem(artifact, key, recordsByKey[key])
             }
 
         // Include remembered SAF device documents
         savedRecords
             .filter { it.sourceType == TextDocumentSourceType.SAF.name }
             .forEach { record ->
-                result[record.sourceKey] = TextLibraryItem(
-                    sourceKey = record.sourceKey,
-                    sourceType = TextDocumentSourceType.SAF,
-                    uriOrPath = record.uriOrPath,
-                    displayName = record.displayName,
-                    folderLabel = "Device (SAF)",
-                    format = TextDocumentFormat.fromStored(record.format),
-                    sizeBytes = record.sizeBytes,
-                    isPinned = record.isPinned,
-                    isReadOnly = record.isReadOnly,
-                    hasDraft = !record.draftText.isNullOrEmpty(),
-                    lastOpenedAtEpochMs = record.lastOpenedAtEpochMs,
-                    updatedAtEpochMs = record.updatedAtEpochMs,
-                    workspaceArtifactId = null,
-                )
+                result[record.sourceKey] = record.toSafLibraryItem()
             }
 
         result.values.sortedWith(
@@ -132,37 +100,33 @@ class TextDocumentRepository(
             val validDraft = existing?.draftText?.takeIf { it != decoded.text && !readResult.wasTruncated }
 
             textDao.upsert(
-                TextDocumentEntity(
+                buildLoadedTextDocumentRecord(
                     sourceKey = key,
-                    sourceType = TextDocumentSourceType.WORKSPACE.name,
+                    sourceType = TextDocumentSourceType.WORKSPACE,
                     uriOrPath = relativePath,
                     displayName = file.name,
-                    format = format.name,
-                    isPinned = existing?.isPinned ?: false,
-                    contentHash = hash,
-                    sizeBytes = readResult.totalSizeBytes,
-                    lineEnding = decoded.lineEnding.name,
-                    hasBom = decoded.hasBom,
-                    lastCursorIndex = (existing?.lastCursorIndex ?: 0).coerceIn(0, decoded.text.length),
+                    format = format,
+                    existing = existing,
+                    hash = hash,
+                    totalSizeBytes = readResult.totalSizeBytes,
+                    decoded = decoded,
                     isReadOnly = readResult.wasTruncated,
-                    lastOpenedAtEpochMs = now,
-                    draftText = validDraft,
-                    updatedAtEpochMs = now,
+                    validDraft = validDraft,
+                    now = now,
                 ),
             )
 
             LoadDocumentOutcome.Success(
-                document = ActiveTextDocument(
+                document = buildActiveTextDocument(
                     sourceKey = key,
                     sourceType = TextDocumentSourceType.WORKSPACE,
                     uriOrPath = relativePath,
                     displayName = file.name,
                     folderLabel = folderLabel,
                     format = format,
-                    sizeBytes = readResult.totalSizeBytes,
-                    lineEnding = decoded.lineEnding,
-                    hasBom = decoded.hasBom,
-                    contentHash = hash,
+                    totalSizeBytes = readResult.totalSizeBytes,
+                    decoded = decoded,
+                    hash = hash,
                     isPinned = existing?.isPinned ?: false,
                     isReadOnly = readResult.wasTruncated,
                     wasTruncated = readResult.wasTruncated,
@@ -200,37 +164,33 @@ class TextDocumentRepository(
             val validDraft = existing?.draftText?.takeIf { it != decoded.text && !readResult.wasTruncated }
 
             textDao.upsert(
-                TextDocumentEntity(
+                buildLoadedTextDocumentRecord(
                     sourceKey = key,
-                    sourceType = TextDocumentSourceType.SAF.name,
+                    sourceType = TextDocumentSourceType.SAF,
                     uriOrPath = uriString,
                     displayName = displayName,
-                    format = format.name,
-                    isPinned = existing?.isPinned ?: false,
-                    contentHash = hash,
-                    sizeBytes = readResult.totalSizeBytes,
-                    lineEnding = decoded.lineEnding.name,
-                    hasBom = decoded.hasBom,
-                    lastCursorIndex = (existing?.lastCursorIndex ?: 0).coerceIn(0, decoded.text.length),
+                    format = format,
+                    existing = existing,
+                    hash = hash,
+                    totalSizeBytes = readResult.totalSizeBytes,
+                    decoded = decoded,
                     isReadOnly = isReadOnly,
-                    lastOpenedAtEpochMs = now,
-                    draftText = validDraft,
-                    updatedAtEpochMs = now,
+                    validDraft = validDraft,
+                    now = now,
                 ),
             )
 
             LoadDocumentOutcome.Success(
-                document = ActiveTextDocument(
+                document = buildActiveTextDocument(
                     sourceKey = key,
                     sourceType = TextDocumentSourceType.SAF,
                     uriOrPath = uriString,
                     displayName = displayName,
                     folderLabel = "Device (SAF)",
                     format = format,
-                    sizeBytes = readResult.totalSizeBytes,
-                    lineEnding = decoded.lineEnding,
-                    hasBom = decoded.hasBom,
-                    contentHash = hash,
+                    totalSizeBytes = readResult.totalSizeBytes,
+                    decoded = decoded,
+                    hash = hash,
                     isPinned = existing?.isPinned ?: false,
                     isReadOnly = isReadOnly,
                     wasTruncated = readResult.wasTruncated,
@@ -290,22 +250,13 @@ class TextDocumentRepository(
                 }
 
                 textDao.upsert(
-                    TextDocumentEntity(
-                        sourceKey = document.sourceKey,
-                        sourceType = TextDocumentSourceType.WORKSPACE.name,
-                        uriOrPath = document.uriOrPath,
-                        displayName = document.displayName,
-                        format = document.format.name,
-                        isPinned = document.isPinned,
-                        contentHash = newHash,
-                        sizeBytes = savedFile.length(),
-                        lineEnding = document.lineEnding.name,
-                        hasBom = document.hasBom,
-                        lastCursorIndex = cursorIndex.coerceIn(0, text.length),
-                        isReadOnly = false,
-                        lastOpenedAtEpochMs = now,
-                        draftText = null,
-                        updatedAtEpochMs = now,
+                    buildSavedTextDocumentEntity(
+                        document = document,
+                        newHash = newHash,
+                        savedSizeBytes = savedFile.length(),
+                        cursorIndex = cursorIndex,
+                        textLength = text.length,
+                        now = now,
                     ),
                 )
 
@@ -340,22 +291,13 @@ class TextDocumentRepository(
 
                 val newSize = encodedBytes.size.toLong()
                 textDao.upsert(
-                    TextDocumentEntity(
-                        sourceKey = document.sourceKey,
-                        sourceType = TextDocumentSourceType.SAF.name,
-                        uriOrPath = document.uriOrPath,
-                        displayName = document.displayName,
-                        format = document.format.name,
-                        isPinned = document.isPinned,
-                        contentHash = newHash,
-                        sizeBytes = newSize,
-                        lineEnding = document.lineEnding.name,
-                        hasBom = document.hasBom,
-                        lastCursorIndex = cursorIndex.coerceIn(0, text.length),
-                        isReadOnly = false,
-                        lastOpenedAtEpochMs = now,
-                        draftText = null,
-                        updatedAtEpochMs = now,
+                    buildSavedTextDocumentEntity(
+                        document = document,
+                        newHash = newHash,
+                        savedSizeBytes = newSize,
+                        cursorIndex = cursorIndex,
+                        textLength = text.length,
+                        now = now,
                     ),
                 )
 

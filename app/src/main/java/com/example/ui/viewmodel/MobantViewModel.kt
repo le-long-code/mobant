@@ -35,7 +35,6 @@ import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.repository.MobantRepository
 import com.example.data.repository.TutorialRepository
 import com.example.data.storage.SafEntry
-import com.example.data.storage.WorkspaceStorageEngine
 import com.example.ui.editor.BatchImageOperationsController
 import com.example.ui.editor.ImageEditorController
 import com.example.ui.files.ArchiveOperationsController
@@ -74,139 +73,32 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
     private val _messages = MutableSharedFlow<UiMessage>(extraBufferCapacity = 8)
     val messages: SharedFlow<UiMessage> = _messages.asSharedFlow()
 
-    private val workspaceDelegate: MobantWorkspaceDelegate = MobantWorkspaceDelegate(
-        scope = viewModelScope,
-        repository = repository,
-        emitMessage = { _messages.tryEmit(it) },
-        isTextReadable = ::isTextReadable,
-    )
-
-    private val cameraCaptureDelegate: MobantCameraCaptureDelegate = MobantCameraCaptureDelegate(
-        scope = viewModelScope,
-        repository = repository,
-        activeTargetFolderProvider = { uiState.value.activeTargetFolder },
-        onOpenArtifactInFiles = { artifact, from -> handoffCoordinator.handoffOpenArtifactInFiles(artifact, from) },
-        emitMessage = { _messages.tryEmit(it) },
-    )
-
-    private val updaterController = UpdaterController(
+    private val graph: MobantViewModelGraph = MobantViewModelGraph(
         application = application,
-        repository = repository,
         scope = viewModelScope,
-        emitMessage = { _messages.tryEmit(it) },
-    )
-
-    val imageEditorController = ImageEditorController(
-        application = application,
         repository = repository,
         tutorialRepository = tutorialRepository,
-        scope = viewModelScope,
-        emitMessage = { _messages.tryEmit(it) },
-    )
-
-    val pdfEditorController: PdfEditorController = PdfEditorController(
-        application = application,
-        repository = repository,
-        scope = viewModelScope,
-        emitMessage = { _messages.tryEmit(it) },
-        onSendBitmapToImageEditor = { bitmap, label, fromMiniApp ->
-            handoffCoordinator.handoffEditBitmapInEditor(bitmap = bitmap, label = label, fromMiniApp = fromMiniApp)
-        },
-    )
-
-    val textEditorController = TextEditorController(
-        application = application,
-        mobantRepository = repository,
-        scope = viewModelScope,
-        emitMessage = { _messages.tryEmit(it) },
-    )
-
-    val handoffRouter = HandoffRouter(
         navigateTo = { target -> _currentMiniApp.value = target },
-        logHandoff = { from, to, action, artifactName ->
-            viewModelScope.launch {
-                repository.recordHandoff(
-                    fromMiniApp = from,
-                    toMiniApp = to,
-                    actionLabel = action,
-                    artifactName = artifactName,
-                )
-            }
-        },
-    )
-
-    val remoteServersController = RemoteServersController(
-        context = application.applicationContext,
-        scope = viewModelScope,
-        mobantRepository = repository,
-        onNotify = { msg -> _messages.tryEmit(UiMessage.Snackbar(msg)) },
-        onHandoffLogged = { from, to, action, artifactName ->
-            repository.recordHandoff(
-                fromMiniApp = from,
-                toMiniApp = to,
-                actionLabel = action,
-                artifactName = artifactName,
-            )
-        },
-    )
-
-    val safFilesController = SafFilesController(
-        scope = viewModelScope,
-        repository = repository,
-        activeTargetFolderProvider = { uiState.value.activeTargetFolder },
-        onSourceModeChanged = { mode -> workspaceDelegate.setFileSourceMode(mode) },
         emitMessage = { _messages.tryEmit(it) },
-        isTextReadable = ::isTextReadable,
-    )
-
-    val tutorialsController: TutorialsController = TutorialsController(
-        application = application,
-        scope = viewModelScope,
-        repository = repository,
-        tutorialRepository = tutorialRepository,
-        handoffRouter = handoffRouter,
+        activeTargetFolderProvider = { uiState.value.activeTargetFolder },
         artifactsProvider = { uiState.value.artifacts },
         pinnedFoldersProvider = { uiState.value.pinnedFolders },
-        onNavigateToTutorials = { _currentMiniApp.value = MiniAppId.TUTORIALS },
-        onHandoffOpenArtifactInFiles = { artifact, from ->
-            handoffCoordinator.handoffOpenArtifactInFiles(artifact, from)
-        },
-        emitMessage = { _messages.tryEmit(it) },
-    )
-
-    val archiveController = ArchiveOperationsController(
-        scope = viewModelScope,
-        repository = repository,
-        emitMessage = { _messages.tryEmit(it) },
-        onSafDirectoryChanged = { destUri -> safFilesController.refreshCurrentDirectoryIfMatches(destUri) },
-        onWorkspaceFolderExtracted = { folder -> workspaceDelegate.onWorkspaceFolderExtracted(folder) },
-        defaultTargetFolderProvider = {
-            workspaceDelegate.selectedFolderFilter.value ?: WorkspaceStorageEngine.FOLDER_IMPORTS
-        },
-    )
-
-    val batchImageController = BatchImageOperationsController(
-        application = application,
-        scope = viewModelScope,
-        repository = repository,
-        currentRecipeProvider = { imageEditorController.stateFlow.value.recipe },
-        emitMessage = { _messages.tryEmit(it) },
-    )
-
-    private val handoffCoordinator: MobantHandoffCoordinator = MobantHandoffCoordinator(
-        scope = viewModelScope,
-        repository = repository,
-        tutorialRepository = tutorialRepository,
-        handoffRouter = handoffRouter,
-        workspaceDelegate = workspaceDelegate,
-        imageEditorController = imageEditorController,
-        pdfEditorController = pdfEditorController,
-        textEditorController = textEditorController,
-        tutorialsController = tutorialsController,
-        remoteServersController = remoteServersController,
-        artifactsProvider = { uiState.value.artifacts },
         isTextReadable = ::isTextReadable,
     )
+
+    private val workspaceDelegate: MobantWorkspaceDelegate get() = graph.workspaceDelegate
+    private val cameraCaptureDelegate: MobantCameraCaptureDelegate get() = graph.cameraCaptureDelegate
+    private val updaterController: UpdaterController get() = graph.updaterController
+    val imageEditorController: ImageEditorController get() = graph.imageEditorController
+    val pdfEditorController: PdfEditorController get() = graph.pdfEditorController
+    val textEditorController: TextEditorController get() = graph.textEditorController
+    val handoffRouter: HandoffRouter get() = graph.handoffRouter
+    val remoteServersController: RemoteServersController get() = graph.remoteServersController
+    val safFilesController: SafFilesController get() = graph.safFilesController
+    val tutorialsController: TutorialsController get() = graph.tutorialsController
+    val archiveController: ArchiveOperationsController get() = graph.archiveController
+    val batchImageController: BatchImageOperationsController get() = graph.batchImageController
+    private val handoffCoordinator: MobantHandoffCoordinator get() = graph.handoffCoordinator
 
     val videoQualityPreference: StateFlow<VideoQualityOption> =
         repository.videoQualityPreference.stateIn(
@@ -598,21 +490,7 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
     fun exportProjectById(projectId: Long) = tutorialsController.exportProjectById(projectId)
 
     companion object {
-        fun isTextReadable(mimeType: String, name: String): Boolean {
-            val lower = name.lowercase()
-            return mimeType.startsWith("text/") ||
-                mimeType == "application/json" ||
-                lower.endsWith(".json") ||
-                lower.endsWith(".md") ||
-                lower.endsWith(".markdown") ||
-                lower.endsWith(".txt") ||
-                lower.endsWith(".text") ||
-                lower.endsWith(".log") ||
-                lower.endsWith(".kt") ||
-                lower.endsWith(".xml") ||
-                lower.endsWith(".yaml") ||
-                lower.endsWith(".yml") ||
-                lower.endsWith(".csv")
-        }
+        fun isTextReadable(mimeType: String, name: String): Boolean =
+            isMobantTextReadable(mimeType, name)
     }
 }

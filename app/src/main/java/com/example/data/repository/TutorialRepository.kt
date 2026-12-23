@@ -61,6 +61,11 @@ class TutorialRepository(
         handoffEventDao = handoffEventDao,
         storageEngine = storageEngine,
     )
+    private val stepOpsDelegate = TutorialStepOperationsDelegate(
+        tutorialDao = tutorialDao,
+        artifactDao = artifactDao,
+        storageEngine = storageEngine,
+    )
 
     val projects: Flow<List<TutorialProjectEntity>> = tutorialDao.observeAllProjects()
     val steps: Flow<List<TutorialStepEntity>> = tutorialDao.observeAllSteps()
@@ -428,134 +433,36 @@ class TutorialRepository(
         tutorialId: Long,
         stepId: Long,
         delta: Int,
-    ): List<TutorialStepEntity> = withContext(Dispatchers.IO) {
-        val steps = tutorialDao.getStepsForProjectSync(tutorialId).toMutableList()
-        val currentIdx = steps.indexOfFirst { it.id == stepId }
-        if (currentIdx < 0) return@withContext steps
-        val targetIdx = (currentIdx + delta).coerceIn(0, steps.lastIndex)
-        if (currentIdx == targetIdx) return@withContext steps
+    ): List<TutorialStepEntity> = stepOpsDelegate.moveStep(tutorialId, stepId, delta)
 
-        val moved = steps.removeAt(currentIdx)
-        steps.add(targetIdx, moved)
-        val reindexed = steps.mapIndexed { idx, item -> item.copy(orderIndex = idx) }
-        tutorialDao.updateSteps(reindexed)
-        tutorialDao.getProjectById(tutorialId)?.let { project ->
-            tutorialDao.updateProject(project.copy(updatedAtEpochMs = System.currentTimeMillis()))
-        }
-        reindexed
-    }
-
-    suspend fun deleteStep(step: TutorialStepEntity): List<TutorialStepEntity> = withContext(Dispatchers.IO) {
-        tutorialDao.deleteStepById(step.id)
-        val remaining = tutorialDao.getStepsForProjectSync(step.tutorialId)
-            .mapIndexed { idx, item -> item.copy(orderIndex = idx) }
-        if (remaining.isNotEmpty()) {
-            tutorialDao.updateSteps(remaining)
-        }
-        tutorialDao.getProjectById(step.tutorialId)?.let { project ->
-            tutorialDao.updateProject(project.copy(updatedAtEpochMs = System.currentTimeMillis()))
-        }
-        remaining
-    }
+    suspend fun deleteStep(step: TutorialStepEntity): List<TutorialStepEntity> =
+        stepOpsDelegate.deleteStep(step)
 
     suspend fun setStepsIncluded(
         tutorialId: Long,
         stepIds: List<Long>,
         isIncluded: Boolean,
-    ): Int = withContext(Dispatchers.IO) {
-        if (stepIds.isEmpty()) return@withContext 0
-        tutorialDao.updateStepsIncluded(stepIds, isIncluded)
-        tutorialDao.getProjectById(tutorialId)?.let { project ->
-            tutorialDao.updateProject(project.copy(updatedAtEpochMs = System.currentTimeMillis()))
-        }
-        stepIds.size
-    }
+    ): Int = stepOpsDelegate.setStepsIncluded(tutorialId, stepIds, isIncluded)
 
     suspend fun deleteStepsByIds(
         tutorialId: Long,
         stepIds: List<Long>,
-    ): List<TutorialStepEntity> = withContext(Dispatchers.IO) {
-        if (stepIds.isNotEmpty()) {
-            tutorialDao.deleteStepsByIds(stepIds)
-        }
-        val remaining = tutorialDao.getStepsForProjectSync(tutorialId)
-            .mapIndexed { idx, item -> item.copy(orderIndex = idx) }
-        if (remaining.isNotEmpty()) {
-            tutorialDao.updateSteps(remaining)
-        }
-        tutorialDao.getProjectById(tutorialId)?.let { project ->
-            tutorialDao.updateProject(project.copy(updatedAtEpochMs = System.currentTimeMillis()))
-        }
-        remaining
-    }
+    ): List<TutorialStepEntity> = stepOpsDelegate.deleteStepsByIds(tutorialId, stepIds)
 
     suspend fun updateStepOcr(
         stepId: Long,
         ocrText: String,
         ocrStatus: String,
-    ) = withContext(Dispatchers.IO) {
-        tutorialDao.updateStepOcr(stepId = stepId, ocrText = ocrText, ocrStatus = ocrStatus)
-    }
+    ) = stepOpsDelegate.updateStepOcr(stepId, ocrText, ocrStatus)
 
     suspend fun applyAutoFocusSuggestions(
         tutorialId: Long,
         suggestions: Map<Long, com.example.ui.tutorials.NormalizedFocusRect>,
-    ): Int = withContext(Dispatchers.IO) {
-        if (suggestions.isEmpty()) return@withContext 0
-        val currentSteps = tutorialDao.getStepsForProjectSync(tutorialId)
-        val updated = currentSteps.mapNotNull { step ->
-            val rect = suggestions[step.id] ?: return@mapNotNull null
-            step.copy(
-                focusX = rect.x,
-                focusY = rect.y,
-                focusWidth = rect.width,
-                focusHeight = rect.height,
-            )
-        }
-        if (updated.isNotEmpty()) {
-            tutorialDao.updateSteps(updated)
-            tutorialDao.getProjectById(tutorialId)?.let { project ->
-                tutorialDao.updateProject(project.copy(updatedAtEpochMs = System.currentTimeMillis()))
-            }
-        }
-        updated.size
-    }
+    ): Int = stepOpsDelegate.applyAutoFocusSuggestions(tutorialId, suggestions)
 
     suspend fun replaceStepWithRedactedBitmap(
         step: TutorialStepEntity,
         redactedBitmap: Bitmap,
         redactedCount: Int,
-    ): TutorialStepEntity? = withContext(Dispatchers.IO) {
-        val project = tutorialDao.getProjectById(step.tutorialId) ?: return@withContext null
-        val saved = storageEngine.saveBitmapToTutorialSession(
-            bitmap = redactedBitmap,
-            sessionSlug = project.sessionFolder,
-            desiredName = "redacted_${step.id}_${System.currentTimeMillis()}.png",
-            compressFormat = Bitmap.CompressFormat.PNG,
-            quality = 100,
-            mimeType = "image/png",
-        ) ?: return@withContext null
-        val artifactId = artifactDao.insert(
-            WorkspaceArtifactEntity(
-                name = saved.displayName,
-                folderName = WorkspaceStorageEngine.FOLDER_TUTORIALS,
-                relativePath = saved.relativePath,
-                kind = ArtifactKind.PHOTO.name,
-                mimeType = saved.mimeType,
-                sizeBytes = saved.sizeBytes,
-                sourceMiniApp = "REDACTION",
-                metadataSummary = "Redacted $redactedCount sensitive item(s) from ${step.stepTitle}",
-                tags = "tutorial,redacted",
-            ),
-        )
-        val updated = step.copy(
-            artifactId = artifactId,
-            imageRelativePath = saved.relativePath,
-            ocrText = "",
-            ocrStatus = "",
-        )
-        tutorialDao.updateStep(updated)
-        tutorialDao.updateProject(project.copy(updatedAtEpochMs = System.currentTimeMillis()))
-        updated
-    }
+    ): TutorialStepEntity? = stepOpsDelegate.replaceStepWithRedactedBitmap(step, redactedBitmap, redactedCount)
 }

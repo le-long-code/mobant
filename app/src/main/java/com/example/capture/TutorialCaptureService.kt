@@ -6,7 +6,6 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
@@ -185,25 +184,14 @@ class TutorialCaptureService : Service() {
         )
 
         TutorialCaptureController.updateState(applicationContext) {
-            val intervalText = formatCaptureInterval(currentSampleIntervalMs)
-            LiveCaptureState(
-                status = LiveCaptureStatus.CAPTURING,
+            TutorialCaptureSessionHelper.buildInitialCaptureState(
                 tutorialId = activeTutorialId,
                 tutorialTitle = activeTutorialTitle,
                 consentMode = activeConsentMode,
                 intervalMs = currentSampleIntervalMs,
                 smartConfig = smartConfig,
-                capturedCount = 0,
-                skippedDuplicateCount = 0,
-                skippedRevisitCount = 0,
-                skippedBlankCount = 0,
-                skippedUnstableCount = 0,
-                captureWidth = initWidth,
-                captureHeight = initHeight,
-                isContentVisible = true,
-                lastFrameSummary = "Capturing every $intervalText with smart duplicate filtering",
-                lastSampleEpochMs = System.currentTimeMillis(),
-                autoPausedReason = null,
+                width = initWidth,
+                height = initHeight,
             )
         }
         serviceScope.launch {
@@ -213,66 +201,50 @@ class TutorialCaptureService : Service() {
         startSamplingLoop()
     }
 
-    private fun createImageReader(width: Int, height: Int): ImageReader {
-        val safeW = width.coerceAtLeast(1)
-        val safeH = height.coerceAtLeast(1)
-        return ImageReader.newInstance(safeW, safeH, PixelFormat.RGBA_8888, 2).apply {
-            setOnImageAvailableListener(
-                { reader ->
-                    val image = runCatching { reader.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
-                    image.use { img ->
-                        val now = System.currentTimeMillis()
-                        val needImmediate = immediateSnapPending.get()
-                        val hasCached = synchronized(frameLock) { latestFrameBitmap != null }
-                        val cacheThrottleMs = (currentSampleIntervalMs / 2L).coerceIn(50L, FRAME_CACHE_THROTTLE_MS)
-                        if (!hasCached || needImmediate || now - lastFrameCopyTimeMs >= cacheThrottleMs) {
-                            val bitmap = TutorialCaptureFrameHelper.imageToBitmap(img) ?: return@use
-                            synchronized(frameLock) {
-                                latestFrameBitmap?.let { old ->
-                                    if (!old.isRecycled) old.recycle()
-                                }
-                                latestFrameBitmap = bitmap
-                                lastFrameCopyTimeMs = now
-                            }
-                            if (immediateSnapPending.compareAndSet(true, false)) {
-                                serviceScope.launch {
-                                    captureLatestFrame(forceCapture = true, triggerLabel = "Manual Snap Now")
-                                }
-                            }
-                        }
+    private fun createImageReader(width: Int, height: Int): ImageReader =
+        TutorialCaptureSessionHelper.buildImageReader(
+            width = width,
+            height = height,
+            imageHandler = imageHandler,
+            shouldCopyFrame = { now ->
+                val needImmediate = immediateSnapPending.get()
+                val hasCached = synchronized(frameLock) { latestFrameBitmap != null }
+                val cacheThrottleMs = (currentSampleIntervalMs / 2L).coerceIn(50L, FRAME_CACHE_THROTTLE_MS)
+                !hasCached || needImmediate || now - lastFrameCopyTimeMs >= cacheThrottleMs
+            },
+            onFrameReady = { bitmap, now ->
+                synchronized(frameLock) {
+                    latestFrameBitmap?.let { old ->
+                        if (!old.isRecycled) old.recycle()
                     }
-                },
-                imageHandler,
-            )
-        }
-    }
+                    latestFrameBitmap = bitmap
+                    lastFrameCopyTimeMs = now
+                }
+                immediateSnapPending.compareAndSet(true, false)
+            },
+            onImmediateSnapReady = {
+                serviceScope.launch {
+                    captureLatestFrame(forceCapture = true, triggerLabel = "Manual Snap Now")
+                }
+            },
+        )
 
     private fun handleContentResize(newWidth: Int, newHeight: Int) {
-        if (newWidth <= 0 || newHeight <= 0) return
+        if (newWidth <= 0 || newHeight <= 0 || isCleanedUp.get()) return
         if (newWidth == currentWidth && newHeight == currentHeight) return
-        if (isCleanedUp.get()) return
-
-        synchronized(surfaceLock) {
-            val display = virtualDisplay ?: return
-            val oldReader = imageReader
-            val newReader = createImageReader(newWidth, newHeight)
-            imageReader = newReader
-            display.resize(newWidth, newHeight, currentDensityDpi)
-            display.surface = newReader.surface
-            oldReader?.setOnImageAvailableListener(null, null)
-            oldReader?.close()
-
-            currentWidth = newWidth
-            currentHeight = newHeight
-        }
-
-        TutorialCaptureController.updateState(applicationContext) { state ->
-            state.copy(
-                captureWidth = newWidth,
-                captureHeight = newHeight,
-                lastFrameSummary = "Viewport resized to ${newWidth}x${newHeight}",
-            )
-        }
+        val newReader = TutorialCaptureSessionHelper.resizeCaptureSurface(
+            appContext = applicationContext,
+            surfaceLock = surfaceLock,
+            virtualDisplay = virtualDisplay,
+            oldReader = imageReader,
+            densityDpi = currentDensityDpi,
+            newWidth = newWidth,
+            newHeight = newHeight,
+            createReader = ::createImageReader,
+        ) ?: return
+        imageReader = newReader
+        currentWidth = newWidth
+        currentHeight = newHeight
     }
 
     private fun startSamplingLoop(performInitialCapture: Boolean = true) {
@@ -337,53 +309,28 @@ class TutorialCaptureService : Service() {
     }
 
     private fun handleTogglePause() {
-        val current = TutorialCaptureController.state.value
-        if (!current.isActive) return
-        val nextStatus = if (current.status == LiveCaptureStatus.CAPTURING) {
-            LiveCaptureStatus.PAUSED
-        } else {
-            LiveCaptureStatus.CAPTURING
-        }
-        if (nextStatus == LiveCaptureStatus.CAPTURING) {
-            frameFilter.markResumed(System.currentTimeMillis())
-        }
-        TutorialCaptureController.updateState(applicationContext) { state ->
-            state.copy(
-                status = nextStatus,
-                autoPausedReason = if (nextStatus == LiveCaptureStatus.CAPTURING) null else state.autoPausedReason,
-                lastFrameSummary = if (nextStatus == LiveCaptureStatus.PAUSED) {
-                    "Capture paused"
-                } else {
-                    "Capture resumed (${formatCaptureInterval(currentSampleIntervalMs)} sampling)"
-                },
-            )
-        }
-        serviceScope.launch {
-            if (activeTutorialId > 0L) {
-                tutorialRepository.setProjectStatus(
-                    activeTutorialId,
-                    if (nextStatus == LiveCaptureStatus.PAUSED) "PAUSED" else "CAPTURING",
-                )
-            }
-        }
-        updateNotification()
+        TutorialCaptureSessionHelper.applyPauseToggle(
+            appContext = applicationContext,
+            frameFilter = frameFilter,
+            sampleIntervalMs = currentSampleIntervalMs,
+            onStatusPersist = ::persistActiveProjectStatus,
+            onNotificationUpdate = ::updateNotification,
+        )
     }
 
     private fun autoPauseWithReason(reason: String) {
-        TutorialCaptureController.updateState(applicationContext) { state ->
-            state.copy(
-                status = LiveCaptureStatus.PAUSED,
-                autoPausedReason = reason,
-                lastFrameSummary = reason,
-                lastSampleEpochMs = System.currentTimeMillis(),
-            )
-        }
-        serviceScope.launch {
-            if (activeTutorialId > 0L) {
-                tutorialRepository.setProjectStatus(activeTutorialId, "PAUSED")
-            }
-        }
-        updateNotification()
+        TutorialCaptureSessionHelper.applyAutoPause(
+            appContext = applicationContext,
+            reason = reason,
+            onStatusPersist = ::persistActiveProjectStatus,
+            onNotificationUpdate = ::updateNotification,
+        )
+    }
+
+    private fun persistActiveProjectStatus(status: String) {
+        if (activeTutorialId <= 0L) return
+        val id = activeTutorialId
+        serviceScope.launch { tutorialRepository.setProjectStatus(id, status) }
     }
 
     private suspend fun captureLatestFrame(forceCapture: Boolean, triggerLabel: String): Boolean {
@@ -397,64 +344,18 @@ class TutorialCaptureService : Service() {
             }
 
             try {
-                val cfg = smartConfig
-                val nowMs = System.currentTimeMillis()
-                val decision = frameFilter.evaluate(
-                    bitmap = snapshotCopy,
-                    cfg = cfg,
+                TutorialCaptureSessionHelper.evaluateAndSaveFrame(
+                    appContext = applicationContext,
+                    tutorialRepository = tutorialRepository,
+                    tutorialId = activeTutorialId,
+                    frameFilter = frameFilter,
+                    snapshotCopy = snapshotCopy,
+                    cfg = smartConfig,
                     forceCapture = forceCapture,
                     triggerLabel = triggerLabel,
+                    onAutoPause = ::autoPauseWithReason,
+                    onNotificationUpdate = ::updateNotification,
                 )
-
-                val accepted = when (decision) {
-                    is FrameFilterDecision.Accept -> decision
-                    else -> {
-                        TutorialCaptureController.updateState(applicationContext) { state ->
-                            TutorialCaptureIntentHelper.applySkipDecision(state, decision, nowMs)
-                        }
-                        checkIdleAutoPause(cfg, nowMs)
-                        updateNotification()
-                        return@withLock true
-                    }
-                }
-
-                val autoRegion = accepted.autoRegion
-                val note = if (forceCapture) {
-                    "Manual Snap Now (${snapshotCopy.width}x${snapshotCopy.height})"
-                } else {
-                    "Auto-captured screen state (${snapshotCopy.width}x${snapshotCopy.height})"
-                }
-                val savedStep = tutorialRepository.addCapturedFrameStep(
-                    tutorialId = activeTutorialId,
-                    bitmap = snapshotCopy,
-                    captureNote = note,
-                    focusX = autoRegion?.x,
-                    focusY = autoRegion?.y,
-                    focusWidth = autoRegion?.width,
-                    focusHeight = autoRegion?.height,
-                )
-
-                if (savedStep != null) {
-                    frameFilter.recordAccepted(accepted.signature, nowMs)
-                    var newCapturedCount = 0
-                    TutorialCaptureController.updateState(applicationContext) { state ->
-                        newCapturedCount = state.capturedCount + 1
-                        val focusTag = if (autoRegion != null) " • spotlight" else ""
-                        state.copy(
-                            capturedCount = newCapturedCount,
-                            lastCapturedStepId = savedStep.id,
-                            lastFrameSummary = "Saved ${savedStep.stepTitle} ($triggerLabel$focusTag)",
-                            lastSampleEpochMs = nowMs,
-                        )
-                    }
-                    if (!forceCapture && cfg.maxSessionSteps > 0 && newCapturedCount >= cfg.maxSessionSteps) {
-                        autoPauseWithReason("Auto-paused at ${cfg.maxSessionSteps}-step session cap")
-                    } else {
-                        updateNotification()
-                    }
-                    return@withLock true
-                }
-                false
             } finally {
                 if (!snapshotCopy.isRecycled) {
                     snapshotCopy.recycle()
@@ -463,41 +364,33 @@ class TutorialCaptureService : Service() {
         }
     }
 
-    private fun checkIdleAutoPause(cfg: SmartCaptureConfig, nowMs: Long) {
-        frameFilter.idleAutoPauseMessage(cfg, nowMs)?.let(::autoPauseWithReason)
-    }
-
     private fun cleanupAndStop(fromSystemCallback: Boolean) {
         if (!isCleanedUp.compareAndSet(false, true)) return
 
         samplingJob?.cancel()
         samplingJob = null
 
-        synchronized(surfaceLock) {
-            virtualDisplay?.release()
-            virtualDisplay = null
-
-            imageReader?.setOnImageAvailableListener(null, null)
-            imageReader?.close()
-            imageReader = null
-        }
-
+        val display = virtualDisplay
+        virtualDisplay = null
+        val reader = imageReader
+        imageReader = null
         val projection = mediaProjection
         mediaProjection = null
         val callback = projectionCallback
         projectionCallback = null
-        if (projection != null) {
-            if (callback != null) {
-                runCatching { projection.unregisterCallback(callback) }
-            }
-            if (!fromSystemCallback) {
-                runCatching { projection.stop() }
-            }
-        }
-
-        imageThread?.quitSafely()
+        val thread = imageThread
         imageThread = null
         imageHandler = null
+
+        TutorialCaptureSessionHelper.releaseProjectionAndSurface(
+            surfaceLock = surfaceLock,
+            virtualDisplay = display,
+            imageReader = reader,
+            projection = projection,
+            callback = callback,
+            fromSystemCallback = fromSystemCallback,
+            imageThread = thread,
+        )
 
         synchronized(frameLock) {
             latestFrameBitmap?.let { if (!it.isRecycled) it.recycle() }
