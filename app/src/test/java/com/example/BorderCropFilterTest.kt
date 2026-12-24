@@ -118,7 +118,12 @@ class BorderCropFilterTest {
     fun mixedBlackAndWhiteStripedRow_isNotCropped() {
         val w = 80
         val h = 80
-        val pixels = IntArray(w * h) { contentBlue }
+        val pixels = IntArray(w * h) { idx ->
+            val x = idx % w
+            val y = idx / w
+            // Textured interior/edges so only the top zebra border is tested.
+            if ((x / 8 + y / 8) % 2 == 0) contentBlue else contentGreen
+        }
         // Alternating black/white zebra border at top (50% black, 50% white).
         for (y in 0 until 8) {
             for (x in 0 until w) {
@@ -171,5 +176,82 @@ class BorderCropFilterTest {
         // Entirely inside trimmed top border
         val trimmedOut = NormalizedFocusRect(0.2f, 0.0f, 0.3f, 0.08f)
         assertNull(BorderCropFilter.remapNormalizedRect(trimmedOut, bounds, 1000, 500))
+    }
+
+    @Test
+    fun tintedGrayAndNearlyConstantHueBorders_areTrimmed() {
+        val w = 120
+        val h = 100
+        // Subtle charcoal/slate border with slight gradient inside neutral/RGB tolerance
+        val pixels = IntArray(w * h) { idx ->
+            val x = idx % w
+            val y = idx / w
+            val shade = 34 + ((x + y) % 12)
+            rgb(shade, shade + 4, shade + 10)
+        }
+        fillRect(pixels, w, left = 14, top = 12, right = 106, bottom = 88, color = rgb(245, 210, 40))
+
+        val grayBounds = BorderCropFilter.findContentBounds(pixels, w, h)
+        assertNotNull(grayBounds)
+        assertEquals(14, grayBounds!!.left)
+        assertEquals(12, grayBounds.top)
+        assertEquals(106, grayBounds.right)
+        assertEquals(88, grayBounds.bottom)
+
+        // Nearly-constant blue hue border with gentle shading (two blues within ~8 degrees hue & ~0.16 value)
+        val bluePixels = IntArray(w * h) { idx ->
+            val x = idx % w
+            if (x < w / 2) rgb(36, 98, 178) else rgb(54, 128, 206)
+        }
+        fillRect(bluePixels, w, left = 16, top = 14, right = 104, bottom = 86, color = rgb(220, 70, 50))
+
+        val hueBounds = BorderCropFilter.findContentBounds(bluePixels, w, h)
+        assertNotNull(hueBounds)
+        assertEquals(16, hueBounds!!.left)
+        assertEquals(14, hueBounds.top)
+        assertEquals(104, hueBounds.right)
+        assertEquals(86, hueBounds.bottom)
+    }
+
+    @Test
+    fun redHueWraparoundAndNestedColoredBorders_areRecursivelyTrimmed() {
+        val w = 120
+        val h = 100
+        // Outer border mixes red near 356° (210, 36, 48) and 6° (210, 52, 36)
+        val pixels = IntArray(w * h) { idx ->
+            if ((idx % w) % 2 == 0) rgb(210, 36, 48) else rgb(210, 52, 36)
+        }
+        // Inner dark-slate frame
+        fillRect(pixels, w, left = 8, top = 8, right = 112, bottom = 92, color = rgb(40, 48, 58))
+        // Actual content
+        fillRect(pixels, w, left = 20, top = 16, right = 100, bottom = 84, color = contentGreen)
+
+        val bounds = BorderCropFilter.findContentBounds(pixels, w, h)
+        assertNotNull(bounds)
+        assertEquals(20, bounds!!.left)
+        assertEquals(16, bounds.top)
+        assertEquals(100, bounds.right)
+        assertEquals(84, bounds.bottom)
+        assertTrue("Expected recursive peel passes >= 1", bounds.recursionPasses >= 1)
+    }
+
+    @Test
+    fun solidColoredSlideAndMixedColorStripes_areNotCropped() {
+        val w = 64
+        val h = 64
+        val solidTeal = IntArray(w * h) { rgb(30, 140, 150) }
+        assertNull(BorderCropFilter.findContentBounds(solidTeal, w, h))
+
+        val striped = IntArray(w * h) { idx ->
+            val x = idx % w
+            val y = idx / w
+            if ((x / 8 + y / 8) % 2 == 0) contentGreen else contentBlue
+        }
+        for (y in 0 until 10) {
+            for (x in 0 until w) {
+                striped[y * w + x] = if (x % 2 == 0) rgb(220, 40, 40) else rgb(40, 80, 220)
+            }
+        }
+        assertNull(BorderCropFilter.findContentBounds(striped, w, h))
     }
 }

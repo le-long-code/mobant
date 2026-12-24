@@ -1,6 +1,7 @@
 package com.example.capture
 
 import android.graphics.Bitmap
+import kotlin.math.abs
 import kotlin.math.ceil
 
 /**
@@ -24,13 +25,19 @@ data class ContentBounds(
  * Tuning parameters for [BorderCropFilter].
  */
 data class BorderCropConfig(
-    /** Pixels with luminance <= this (and low channel values) count as near-black border. */
-    val blackLumaThreshold: Int = 18,
-    /** Pixels with luminance >= this (and high channel values) count as near-white border. */
-    val whiteLumaThreshold: Int = 237,
-    /** Minimum fraction of a row/column that must be near-black or near-white to trim it. */
-    val uniformRatio: Float = 0.985f,
-    /** Maximum recursive peel passes (handles alternating white/black nested borders). */
+    /** Per-channel RGB tolerance for near-identical pixels (handles JPEG noise and neutral grays). */
+    val rgbTolerance: Int = 22,
+    /** Pixels with RGB chroma (`max - min`) <= this are treated as neutral (white, black, gray). */
+    val neutralChromaThreshold: Int = 28,
+    /** Maximum circular hue difference (degrees, `0..180`) for chromatic nearly-constant-hue borders. */
+    val maxHueDiffDegrees: Float = 14f,
+    /** Maximum HSV saturation difference (`0..1`) relative to the edge's dominant reference color. */
+    val maxSatDiff: Float = 0.28f,
+    /** Maximum HSV value/brightness difference (`0..1`) relative to the edge's dominant reference color. */
+    val maxValDiff: Float = 0.26f,
+    /** Minimum fraction of a row/column that must match the dominant hue/tone to trim it. */
+    val uniformRatio: Float = 0.96f,
+    /** Maximum recursive peel passes (handles nested borders of different colors or hues). */
     val maxRecursionDepth: Int = 12,
     /** Safety floor: never crop below this dimension in pixels. */
     val minRemainingPx: Int = 16,
@@ -39,12 +46,14 @@ data class BorderCropConfig(
 )
 
 /**
- * Recursively detects and trims uniform white or black outer borders from screenshots
- * and captured frames (including nested white-around-black or black-around-white frames).
+ * Recursively detects and trims uniform or nearly-constant-hue outer borders from
+ * screenshots and captured frames (white, black, gray, tinted surfaces, and colored frames,
+ * including nested borders of different colors).
  */
 object BorderCropFilter {
 
     private const val TRANSPARENT_ALPHA_THRESHOLD = 16
+    private const val MAX_EDGE_SAMPLES = 32
 
     /**
      * Pure-Kotlin border detector operating on ARGB packed pixels.
@@ -64,6 +73,7 @@ object BorderCropFilter {
 
         val initialArea = (width.toLong() * height.toLong()).coerceAtLeast(1L)
         val minArea = (initialArea * config.minRetainedAreaFraction.coerceIn(0.01f, 0.95f)).toLong()
+        val sampleBuf = IntArray(MAX_EDGE_SAMPLES)
 
         val result = peelRecursively(
             pixels = pixels,
@@ -75,6 +85,7 @@ object BorderCropFilter {
             pass = 0,
             minDim = minDim,
             minArea = minArea,
+            sampleBuf = sampleBuf,
             config = config,
         ) ?: return null
 
@@ -85,7 +96,7 @@ object BorderCropFilter {
     }
 
     /**
-     * Crops uniform white/black borders from [source] recursively.
+     * Crops uniform or nearly-constant-hue borders from [source] recursively.
      * Returns a newly allocated cropped [Bitmap] when borders are trimmed, or `null` if no
      * borders were removed (caller retains ownership of [source] in both cases).
      */
@@ -150,9 +161,15 @@ object BorderCropFilter {
         pass: Int,
         minDim: Int,
         minArea: Long,
+        sampleBuf: IntArray,
         config: BorderCropConfig,
     ): ContentBounds? {
         if (pass >= config.maxRecursionDepth.coerceAtLeast(1)) {
+            return ContentBounds(left, top, right, bottom, recursionPasses = pass)
+        }
+
+        // Stop before peeling into a solid/constant-hue core (e.g., uniform card or blank slide).
+        if (isUniformRegion(pixels, stride, left, top, right, bottom, config)) {
             return ContentBounds(left, top, right, bottom, recursionPasses = pass)
         }
 
@@ -161,46 +178,75 @@ object BorderCropFilter {
         var nextRight = right
         var nextBottom = bottom
 
-        // Trim contiguous uniform black or white rows from the top edge.
-        while (nextBottom - nextTop > minDim &&
-            isUniformBorderRow(pixels, stride, nextTop, nextLeft, nextRight, config)
-        ) {
-            nextTop++
+        // Trim contiguous rows matching the top edge's dominant hue/tone.
+        val topRef = if (nextBottom - nextTop > minDim) {
+            pickRowReference(pixels, stride, nextTop, nextLeft, nextRight, sampleBuf, config)
+        } else {
+            null
+        }
+        if (topRef != null) {
+            while (nextBottom - nextTop > minDim &&
+                rowMatchesRef(pixels, stride, nextTop, nextLeft, nextRight, topRef, config)
+            ) {
+                nextTop++
+            }
         }
 
-        // Trim contiguous uniform black or white rows from the bottom edge.
-        while (nextBottom - nextTop > minDim &&
-            isUniformBorderRow(pixels, stride, nextBottom - 1, nextLeft, nextRight, config)
-        ) {
-            nextBottom--
+        // Trim contiguous rows matching the bottom edge's dominant hue/tone.
+        val bottomRef = if (nextBottom - nextTop > minDim) {
+            pickRowReference(pixels, stride, nextBottom - 1, nextLeft, nextRight, sampleBuf, config)
+        } else {
+            null
+        }
+        if (bottomRef != null) {
+            while (nextBottom - nextTop > minDim &&
+                rowMatchesRef(pixels, stride, nextBottom - 1, nextLeft, nextRight, bottomRef, config)
+            ) {
+                nextBottom--
+            }
         }
 
         if (nextBottom - nextTop <= minDim &&
-            (nextTop until nextBottom).all { row ->
-                isUniformBorderRow(pixels, stride, row, nextLeft, nextRight, config)
-            }
+            isUniformRegion(pixels, stride, nextLeft, nextTop, nextRight, nextBottom, config)
         ) {
             return null
         }
 
-        // Trim contiguous uniform black or white columns from the left edge.
-        while (nextRight - nextLeft > minDim &&
-            isUniformBorderCol(pixels, stride, nextLeft, nextTop, nextBottom, config)
-        ) {
-            nextLeft++
+        // If top/bottom trimming already revealed a uniform core, stop before collapsing it horizontally.
+        if (isUniformRegion(pixels, stride, nextLeft, nextTop, nextRight, nextBottom, config)) {
+            return ContentBounds(nextLeft, nextTop, nextRight, nextBottom, recursionPasses = pass + 1)
         }
 
-        // Trim contiguous uniform black or white columns from the right edge.
-        while (nextRight - nextLeft > minDim &&
-            isUniformBorderCol(pixels, stride, nextRight - 1, nextTop, nextBottom, config)
-        ) {
-            nextRight--
+        // Trim contiguous columns matching the left edge's dominant hue/tone.
+        val leftRef = if (nextRight - nextLeft > minDim) {
+            pickColReference(pixels, stride, nextLeft, nextTop, nextBottom, sampleBuf, config)
+        } else {
+            null
+        }
+        if (leftRef != null) {
+            while (nextRight - nextLeft > minDim &&
+                colMatchesRef(pixels, stride, nextLeft, nextTop, nextBottom, leftRef, config)
+            ) {
+                nextLeft++
+            }
+        }
+
+        // Trim contiguous columns matching the right edge's dominant hue/tone.
+        val rightRef = if (nextRight - nextLeft > minDim) {
+            pickColReference(pixels, stride, nextRight - 1, nextTop, nextBottom, sampleBuf, config)
+        } else {
+            null
+        }
+        if (rightRef != null) {
+            while (nextRight - nextLeft > minDim &&
+                colMatchesRef(pixels, stride, nextRight - 1, nextTop, nextBottom, rightRef, config)
+            ) {
+                nextRight--
+            }
         }
 
         if (nextRight - nextLeft <= minDim &&
-            (nextLeft until nextRight).all { col ->
-                isUniformBorderCol(pixels, stride, col, nextTop, nextBottom, config)
-            }
+            isUniformRegion(pixels, stride, nextLeft, nextTop, nextRight, nextBottom, config)
         ) {
             return null
         }
@@ -217,11 +263,11 @@ object BorderCropFilter {
         val newWidth = nextRight - nextLeft
         val newHeight = nextBottom - nextTop
         if (newWidth < minDim || newHeight < minDim || newWidth.toLong() * newHeight.toLong() < minArea) {
-            // Roll back if peeling collapsed the frame (e.g., blank white/black slide).
+            // Roll back if peeling collapsed the frame (e.g., solid-color blank slide).
             return null
         }
 
-        // Recurse because trimming one pair of edges may expose new uniform white/black inner borders.
+        // Recurse because trimming one pair of edges may expose nested borders of another hue/color.
         return peelRecursively(
             pixels = pixels,
             stride = stride,
@@ -232,93 +278,381 @@ object BorderCropFilter {
             pass = pass + 1,
             minDim = minDim,
             minArea = minArea,
+            sampleBuf = sampleBuf,
             config = config,
         )
     }
 
-    private fun isUniformBorderRow(
+    private fun isUniformRegion(
+        pixels: IntArray,
+        stride: Int,
+        left: Int,
+        top: Int,
+        right: Int,
+        bottom: Int,
+        config: BorderCropConfig,
+    ): Boolean {
+        val w = right - left
+        val h = bottom - top
+        if (w <= 0 || h <= 0) return true
+
+        val refColor = pixels[((top + bottom) / 2) * stride + (left + right) / 2]
+        if (((refColor ushr 24) and 0xFF) < TRANSPARENT_ALPHA_THRESHOLD) return false
+
+        val refR = (refColor ushr 16) and 0xFF
+        val refG = (refColor ushr 8) and 0xFF
+        val refB = refColor and 0xFF
+        val refMax = maxOf(refR, refG, refB)
+        val refMin = minOf(refR, refG, refB)
+        val refChroma = refMax - refMin
+        val refIsChromatic = refChroma > config.neutralChromaThreshold
+        val refHue = if (refIsChromatic) computeHueDegrees(refR, refG, refB, refMax, refChroma) else 0f
+        val refSat = if (refMax == 0) 0f else refChroma.toFloat() / refMax.toFloat()
+        val refVal = refMax.toFloat() / 255f
+
+        // Fast reject on a coarse grid before scanning the full interior.
+        val stepX = (w / 10).coerceAtLeast(1)
+        val stepY = (h / 10).coerceAtLeast(1)
+        var y = top
+        while (y < bottom) {
+            val rowOffset = y * stride
+            var x = left
+            while (x < right) {
+                if (!matchesReference(
+                        argb = pixels[rowOffset + x],
+                        refR = refR,
+                        refG = refG,
+                        refB = refB,
+                        refIsChromatic = refIsChromatic,
+                        refHue = refHue,
+                        refSat = refSat,
+                        refVal = refVal,
+                        config = config,
+                    )
+                ) {
+                    return false
+                }
+                x += stepX
+            }
+            y += stepY
+        }
+
+        // Confirm every pixel in the remaining rectangle matches so thin edges/text are never missed.
+        for (ry in top until bottom) {
+            val rowOffset = ry * stride
+            for (rx in left until right) {
+                if (!matchesReference(
+                        argb = pixels[rowOffset + rx],
+                        refR = refR,
+                        refG = refG,
+                        refB = refB,
+                        refIsChromatic = refIsChromatic,
+                        refHue = refHue,
+                        refSat = refSat,
+                        refVal = refVal,
+                        config = config,
+                    )
+                ) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    private fun pickRowReference(
         pixels: IntArray,
         stride: Int,
         row: Int,
         left: Int,
         right: Int,
+        sampleBuf: IntArray,
         config: BorderCropConfig,
-    ): Boolean {
+    ): Int? {
         val len = right - left
-        if (len <= 0) return false
-        val required = ceil(len * config.uniformRatio.coerceIn(0.8f, 1f)).toInt()
-        val maxAllowedOther = len - required
-        val rowOffset = row * stride
-
-        var blackCount = 0
-        var whiteCount = 0
-        var otherCount = 0
-
-        for (x in left until right) {
-            when (classifyBorderPixel(pixels[rowOffset + x], config)) {
-                BORDER_BLACK -> blackCount++
-                BORDER_WHITE -> whiteCount++
-                else -> {
-                    otherCount++
-                    if (otherCount > maxAllowedOther) return false
-                }
-            }
-            // Also reject mixed black+white rows (e.g., UI stripes or chessboards).
-            val minDominant = if (blackCount >= whiteCount) whiteCount else blackCount
-            if (otherCount + minDominant > maxAllowedOther) return false
-        }
-
-        return blackCount >= required || whiteCount >= required
+        if (len <= 0) return null
+        val sampleCount = collectRowSamples(pixels, row * stride, left, len, sampleBuf)
+        val refColor = pickDominantSample(sampleBuf, sampleCount, config) ?: return null
+        return if (rowMatchesRef(pixels, stride, row, left, right, refColor, config)) refColor else null
     }
 
-    private fun isUniformBorderCol(
+    private fun pickColReference(
         pixels: IntArray,
         stride: Int,
         col: Int,
         top: Int,
         bottom: Int,
+        sampleBuf: IntArray,
+        config: BorderCropConfig,
+    ): Int? {
+        val len = bottom - top
+        if (len <= 0) return null
+        val sampleCount = collectColSamples(pixels, stride, col, top, len, sampleBuf)
+        val refColor = pickDominantSample(sampleBuf, sampleCount, config) ?: return null
+        return if (colMatchesRef(pixels, stride, col, top, bottom, refColor, config)) refColor else null
+    }
+
+    private fun rowMatchesRef(
+        pixels: IntArray,
+        stride: Int,
+        row: Int,
+        left: Int,
+        right: Int,
+        refColor: Int,
+        config: BorderCropConfig,
+    ): Boolean {
+        val len = right - left
+        if (len <= 0) return false
+        val rowOffset = row * stride
+
+        val refR = (refColor ushr 16) and 0xFF
+        val refG = (refColor ushr 8) and 0xFF
+        val refB = refColor and 0xFF
+        val refMax = maxOf(refR, refG, refB)
+        val refMin = minOf(refR, refG, refB)
+        val refChroma = refMax - refMin
+        val refIsChromatic = refChroma > config.neutralChromaThreshold
+        val refHue = if (refIsChromatic) computeHueDegrees(refR, refG, refB, refMax, refChroma) else 0f
+        val refSat = if (refMax == 0) 0f else refChroma.toFloat() / refMax.toFloat()
+        val refVal = refMax.toFloat() / 255f
+
+        val required = ceil(len * config.uniformRatio.coerceIn(0.75f, 1f)).toInt()
+        val maxAllowedOther = len - required
+        var otherCount = 0
+
+        for (x in left until right) {
+            if (!matchesReference(
+                    argb = pixels[rowOffset + x],
+                    refR = refR,
+                    refG = refG,
+                    refB = refB,
+                    refIsChromatic = refIsChromatic,
+                    refHue = refHue,
+                    refSat = refSat,
+                    refVal = refVal,
+                    config = config,
+                )
+            ) {
+                otherCount++
+                if (otherCount > maxAllowedOther) return false
+            }
+        }
+        return true
+    }
+
+    private fun colMatchesRef(
+        pixels: IntArray,
+        stride: Int,
+        col: Int,
+        top: Int,
+        bottom: Int,
+        refColor: Int,
         config: BorderCropConfig,
     ): Boolean {
         val len = bottom - top
         if (len <= 0) return false
-        val required = ceil(len * config.uniformRatio.coerceIn(0.8f, 1f)).toInt()
-        val maxAllowedOther = len - required
 
-        var blackCount = 0
-        var whiteCount = 0
+        val refR = (refColor ushr 16) and 0xFF
+        val refG = (refColor ushr 8) and 0xFF
+        val refB = refColor and 0xFF
+        val refMax = maxOf(refR, refG, refB)
+        val refMin = minOf(refR, refG, refB)
+        val refChroma = refMax - refMin
+        val refIsChromatic = refChroma > config.neutralChromaThreshold
+        val refHue = if (refIsChromatic) computeHueDegrees(refR, refG, refB, refMax, refChroma) else 0f
+        val refSat = if (refMax == 0) 0f else refChroma.toFloat() / refMax.toFloat()
+        val refVal = refMax.toFloat() / 255f
+
+        val required = ceil(len * config.uniformRatio.coerceIn(0.75f, 1f)).toInt()
+        val maxAllowedOther = len - required
         var otherCount = 0
 
         for (y in top until bottom) {
-            when (classifyBorderPixel(pixels[y * stride + col], config)) {
-                BORDER_BLACK -> blackCount++
-                BORDER_WHITE -> whiteCount++
-                else -> {
-                    otherCount++
-                    if (otherCount > maxAllowedOther) return false
-                }
+            if (!matchesReference(
+                    argb = pixels[y * stride + col],
+                    refR = refR,
+                    refG = refG,
+                    refB = refB,
+                    refIsChromatic = refIsChromatic,
+                    refHue = refHue,
+                    refSat = refSat,
+                    refVal = refVal,
+                    config = config,
+                )
+            ) {
+                otherCount++
+                if (otherCount > maxAllowedOther) return false
             }
-            val minDominant = if (blackCount >= whiteCount) whiteCount else blackCount
-            if (otherCount + minDominant > maxAllowedOther) return false
         }
-
-        return blackCount >= required || whiteCount >= required
+        return true
     }
 
-    private const val BORDER_OTHER = 0
-    private const val BORDER_BLACK = 1
-    private const val BORDER_WHITE = 2
+    private fun collectRowSamples(
+        pixels: IntArray,
+        rowOffset: Int,
+        left: Int,
+        len: Int,
+        out: IntArray,
+    ): Int {
+        val count = minOf(len, out.size)
+        if (count == 1) {
+            out[0] = pixels[rowOffset + left]
+            return 1
+        }
+        val last = len - 1
+        val denom = count - 1
+        for (i in 0 until count) {
+            out[i] = pixels[rowOffset + left + (i * last) / denom]
+        }
+        return count
+    }
 
-    private fun classifyBorderPixel(argb: Int, config: BorderCropConfig): Int {
+    private fun collectColSamples(
+        pixels: IntArray,
+        stride: Int,
+        col: Int,
+        top: Int,
+        len: Int,
+        out: IntArray,
+    ): Int {
+        val count = minOf(len, out.size)
+        if (count == 1) {
+            out[0] = pixels[top * stride + col]
+            return 1
+        }
+        val last = len - 1
+        val denom = count - 1
+        for (i in 0 until count) {
+            out[i] = pixels[(top + (i * last) / denom) * stride + col]
+        }
+        return count
+    }
+
+    /**
+     * Picks a dominant opaque sample color representing at least half of the sampled line.
+     * Checks the middle sample first as a fast path for clean uniform borders.
+     */
+    private fun pickDominantSample(
+        samples: IntArray,
+        count: Int,
+        config: BorderCropConfig,
+    ): Int? {
+        if (count <= 0) return null
+        val majority = count / 2 + 1
+
+        // Fast path: center sample wins immediately on uniform borders.
+        val midIdx = count / 2
+        val midColor = samples[midIdx]
+        if (((midColor ushr 24) and 0xFF) >= TRANSPARENT_ALPHA_THRESHOLD) {
+            if (countMatchingSamples(midColor, samples, count, config) >= majority) {
+                return midColor
+            }
+        }
+
+        // Check a few spread anchors (quarter/three-quarter/edges) to tolerate corner artifacts.
+        var bestColor: Int? = null
+        var bestCount = 0
+        for (i in 0 until count step 2) {
+            val candidate = samples[i]
+            if (((candidate ushr 24) and 0xFF) < TRANSPARENT_ALPHA_THRESHOLD) continue
+            val hits = countMatchingSamples(candidate, samples, count, config)
+            if (hits >= majority) return candidate
+            if (hits > bestCount) {
+                bestCount = hits
+                bestColor = candidate
+            }
+        }
+        return if (bestCount >= majority) bestColor else null
+    }
+
+    private fun countMatchingSamples(
+        refColor: Int,
+        samples: IntArray,
+        count: Int,
+        config: BorderCropConfig,
+    ): Int {
+        val refR = (refColor ushr 16) and 0xFF
+        val refG = (refColor ushr 8) and 0xFF
+        val refB = refColor and 0xFF
+        val refMax = maxOf(refR, refG, refB)
+        val refMin = minOf(refR, refG, refB)
+        val refChroma = refMax - refMin
+        val refIsChromatic = refChroma > config.neutralChromaThreshold
+        val refHue = if (refIsChromatic) computeHueDegrees(refR, refG, refB, refMax, refChroma) else 0f
+        val refSat = if (refMax == 0) 0f else refChroma.toFloat() / refMax.toFloat()
+        val refVal = refMax.toFloat() / 255f
+
+        var hits = 0
+        for (i in 0 until count) {
+            if (matchesReference(
+                    argb = samples[i],
+                    refR = refR,
+                    refG = refG,
+                    refB = refB,
+                    refIsChromatic = refIsChromatic,
+                    refHue = refHue,
+                    refSat = refSat,
+                    refVal = refVal,
+                    config = config,
+                )
+            ) {
+                hits++
+            }
+        }
+        return hits
+    }
+
+    private fun matchesReference(
+        argb: Int,
+        refR: Int,
+        refG: Int,
+        refB: Int,
+        refIsChromatic: Boolean,
+        refHue: Float,
+        refSat: Float,
+        refVal: Float,
+        config: BorderCropConfig,
+    ): Boolean {
         val a = (argb ushr 24) and 0xFF
-        if (a < TRANSPARENT_ALPHA_THRESHOLD) return BORDER_OTHER
+        if (a < TRANSPARENT_ALPHA_THRESHOLD) return false
+
         val r = (argb ushr 16) and 0xFF
         val g = (argb ushr 8) and 0xFF
         val b = argb and 0xFF
-        val luma = (299 * r + 587 * g + 114 * b) / 1000
-        return when {
-            luma <= config.blackLumaThreshold && maxOf(r, g, b) <= config.blackLumaThreshold + 12 -> BORDER_BLACK
-            luma >= config.whiteLumaThreshold && minOf(r, g, b) >= config.whiteLumaThreshold - 12 -> BORDER_WHITE
-            else -> BORDER_OTHER
+
+        // Fast path: close in RGB (handles solid colors, JPEG noise, white/black/gray & tinted neutrals).
+        val tol = config.rgbTolerance.coerceAtLeast(0)
+        if (abs(r - refR) <= tol && abs(g - refG) <= tol && abs(b - refB) <= tol) {
+            return true
         }
+
+        // Nearly-constant-hue path for chromatic borders (tolerates gentle shading/gradients).
+        if (!refIsChromatic) return false
+        val pxMax = maxOf(r, g, b)
+        val pxMin = minOf(r, g, b)
+        val pxChroma = pxMax - pxMin
+        if (pxChroma <= config.neutralChromaThreshold) return false
+
+        val pxVal = pxMax.toFloat() / 255f
+        if (abs(pxVal - refVal) > config.maxValDiff) return false
+
+        val pxSat = if (pxMax == 0) 0f else pxChroma.toFloat() / pxMax.toFloat()
+        if (abs(pxSat - refSat) > config.maxSatDiff) return false
+
+        val pxHue = computeHueDegrees(r, g, b, pxMax, pxChroma)
+        val rawDiff = abs(pxHue - refHue)
+        val hueDiff = if (rawDiff > 180f) 360f - rawDiff else rawDiff
+        return hueDiff <= config.maxHueDiffDegrees
+    }
+
+    private fun computeHueDegrees(r: Int, g: Int, b: Int, cMax: Int, delta: Int): Float {
+        if (delta <= 0) return 0f
+        val d = delta.toFloat()
+        val raw = when (cMax) {
+            r -> 60f * (((g - b).toFloat() / d) % 6f)
+            g -> 60f * (((b - r).toFloat() / d) + 2f)
+            else -> 60f * (((r - g).toFloat() / d) + 4f)
+        }
+        return if (raw < 0f) raw + 360f else raw
     }
 }

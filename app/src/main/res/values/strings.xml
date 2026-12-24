@@ -109,4 +109,20 @@
     <string name="free_zone_shrink_cd">Shrink free zone %1$d</string>
     <string name="free_zone_grow_cd">Enlarge free zone %1$d</string>
     <string name="free_zone_remove_cd">Remove free zone %1$d</string>
+    <string name="free_zone_prev_slide_cd">Previous slide</string>
+    <string name="free_zone_next_slide_cd">Next slide</string>
+    <string name="slide_zoom_in_cd">Zoom in slide</string>
+    <string name="slide_zoom_out_cd">Zoom out slide</string>
+    <string name="slide_zoom_fit_cd">Reset zoom to fit slide</string>
+    <string name="slide_pan_mode_toggle_cd">Switch to pan mode</string>
+    <string name="slide_pan_mode_active_cd">Switch back to zone editing</string>
+    <string name="slide_pan_hint">Pan active</string>
+    <string name="slide_zoom_shortcut_hint">+/- Zoom • 0 Fit</string>
+    <string name="free_zone_compact_empty">Tap Auto, + Zone, or drag slide</string>
+    <string name="free_zone_compact_active">%1$d zone%2$s • drag empty area to add</string>
+    <string name="free_zone_compact_max">%1$d max zones • drag or resize</string>
+    <string name="slide_zoom_expand_cd">Show zoom controls</string>
+    <string name="slide_zoom_collapse_cd">Collapse zoom controls</string>
+    <string name="free_zone_undo_cd">Undo free zone change</string>
+    <string name="free_zone_redo_cd">Redo free zone change</string>
 </resources>

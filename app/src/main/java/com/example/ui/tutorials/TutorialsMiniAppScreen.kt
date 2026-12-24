@@ -364,9 +364,9 @@ fun TutorialsMiniAppScreen(
                     } else if (isSplitPane) {
                         Row(
                             modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            renderFilmstripPane(false, true, Modifier.weight(0.44f).fillMaxHeight())
+                            renderFilmstripPane(false, true, Modifier.weight(0.38f).fillMaxHeight())
                             TutorialStepEditorPane(
                                 step = tutorialState.selectedStep,
                                 totalSteps = steps.size,
@@ -376,7 +376,7 @@ fun TutorialsMiniAppScreen(
                                 onPickMoreScreenshots = launchScreenshotPicker,
                                 cacheBustToken = uiState.imageCacheBustToken,
                                 modifier = Modifier
-                                    .weight(0.56f)
+                                    .weight(0.62f)
                                     .fillMaxHeight(),
                             )
                         }

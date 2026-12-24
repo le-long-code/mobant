@@ -84,7 +84,7 @@ fun SlideshowScrubberBar(
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         AnimatedVisibility(
             visible = isScrubbing,
@@ -173,7 +173,7 @@ fun SlideshowScrubberBar(
                 ),
                 modifier = Modifier
                     .weight(1f)
-                    .height(32.dp)
+                    .height(24.dp)
                     .testTag("slideshow_scrubber_slider"),
             )
 
@@ -220,11 +220,11 @@ fun SlideshowFilmstripRibbon(
 
     LazyRow(
         state = listState,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         contentPadding = PaddingValues(horizontal = 2.dp),
         modifier = modifier
             .fillMaxWidth()
-            .height(60.dp)
+            .height(46.dp)
             .testTag("slideshow_filmstrip_ribbon"),
     ) {
         itemsIndexed(steps, key = { _, step -> step.id }) { index, step ->

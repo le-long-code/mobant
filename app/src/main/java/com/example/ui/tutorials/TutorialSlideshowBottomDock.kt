@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -84,6 +85,10 @@ internal fun SlideshowBottomDock(
     onCropStepBorders: () -> Unit = {},
     onClearAllZones: () -> Unit = {},
     onDoneEditingZones: () -> Unit = {},
+    canUndoZone: Boolean = false,
+    canRedoZone: Boolean = false,
+    onUndoZone: (() -> Unit)? = null,
+    onRedoZone: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val totalSlides = steps.size
@@ -101,20 +106,21 @@ internal fun SlideshowBottomDock(
         NormalizedFocusRect.allSafeZonesFromStep(currentStep).size
     }
     val atLastSlide = currentIndex >= totalSlides - 1
+    val compactBtnPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
 
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(14.dp),
         color = Color(0xEB131A23),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
         contentColor = Color.White,
     ) {
         Column(
             modifier = Modifier.padding(
-                horizontal = if (isCompact) 10.dp else 14.dp,
-                vertical = if (isCompact) 10.dp else 12.dp,
+                horizontal = if (isCompact) 8.dp else 10.dp,
+                vertical = if (isCompact) 4.dp else 6.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(if (isCompact) 6.dp else 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             if (isEditingFreeZones) {
                 FreeZoneManagerPanel(
@@ -132,8 +138,16 @@ internal fun SlideshowBottomDock(
                     onCropBorders = onCropStepBorders,
                     onClearAll = onClearAllZones,
                     darkSurface = true,
-                    compact = isCompact,
+                    compact = true,
                     onDone = onDoneEditingZones,
+                    onPrevSlide = if (totalSlides > 1) onPrev else null,
+                    onNextSlide = if (totalSlides > 1) onNext else null,
+                    canPrevSlide = currentIndex > 0,
+                    canNextSlide = !atLastSlide || loopPlayback,
+                    canUndo = canUndoZone,
+                    canRedo = canRedoZone,
+                    onUndo = onUndoZone,
+                    onRedo = onRedoZone,
                 )
                 return@Column
             }
@@ -145,7 +159,7 @@ internal fun SlideshowBottomDock(
                     trackColor = Color.White.copy(alpha = 0.14f),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(3.dp)
+                        .height(2.5.dp)
                         .clip(CircleShape)
                         .testTag("slideshow_autoplay_progress"),
                 )
@@ -173,13 +187,13 @@ internal fun SlideshowBottomDock(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
                     text = currentStep.stepTitle,
-                    style = if (isCompact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall,
                     color = Color.White,
-                    maxLines = if (isCompact) 1 else 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .weight(1f)
@@ -197,20 +211,20 @@ internal fun SlideshowBottomDock(
                         val badgeClickableModifier = if (showFreeZonesBadge && onStartManageZones != null) {
                             Modifier
                                 .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(6.dp))
                                 .clickable(onClick = onStartManageZones)
                         } else {
                             Modifier
                         }
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RoundedCornerShape(6.dp),
                             color = badgeAccent.copy(alpha = 0.22f),
                             modifier = badgeClickableModifier,
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
                             ) {
                                 Icon(
                                     imageVector = if (showFreeZonesBadge) {
@@ -220,12 +234,12 @@ internal fun SlideshowBottomDock(
                                     },
                                     contentDescription = null,
                                     tint = badgeAccent,
-                                    modifier = Modifier.size(14.dp),
+                                    modifier = Modifier.size(12.dp),
                                 )
                                 Text(
                                     text = if (showFreeZonesBadge) {
                                         if (safeZoneCount > 1) {
-                                            "$safeZoneCount Free Zones"
+                                            "$safeZoneCount Zones"
                                         } else {
                                             stringResource(R.string.slideshow_filter_free_zones)
                                         }
@@ -241,21 +255,21 @@ internal fun SlideshowBottomDock(
                 }
             }
 
-            if (!isCompact || currentStep.actionInstruction.isNotBlank()) {
+            if (currentStep.actionInstruction.isNotBlank()) {
                 Text(
-                    text = currentStep.actionInstruction.ifBlank { "Swipe or tap Next to continue." },
-                    style = if (isCompact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.84f),
-                    maxLines = if (isCompact) 1 else 2,
+                    text = currentStep.actionInstruction,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.80f),
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag("slideshow_step_instruction"),
                 )
             }
 
-            // Transport bar: Prev | Auto-Play + Speed + Loop | Next/Replay
+            // Compact Transport bar: Prev | Auto-Play + Speed + Loop | Next/Replay
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val compactTransport = isCompact || maxWidth < 420.dp
-                val showKeyboardHint = !compactTransport && maxWidth >= 640.dp && totalSlides > 1
+                val compactTransport = isCompact || maxWidth < 400.dp
+                val showKeyboardHint = !compactTransport && maxWidth >= 680.dp && totalSlides > 1
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -271,12 +285,14 @@ internal fun SlideshowBottomDock(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = stringResource(R.string.slideshow_previous),
                                 tint = if (currentIndex > 0) Color.White else Color.White.copy(alpha = 0.35f),
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     } else {
                         OutlinedButton(
                             onClick = onPrev,
                             enabled = currentIndex > 0,
+                            contentPadding = compactBtnPadding,
                             colors = ButtonDefaults.outlinedButtonColors(
                                 contentColor = Color.White,
                                 disabledContentColor = Color.White.copy(alpha = 0.35f),
@@ -287,17 +303,19 @@ internal fun SlideshowBottomDock(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = null,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(14.dp),
                             )
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.slideshow_previous))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.slideshow_previous),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
                         }
                     }
 
-                    // Auto-play controls
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(if (compactTransport) 2.dp else 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         if (totalSlides > 1) {
                             FilledTonalIconButton(
@@ -307,23 +325,23 @@ internal fun SlideshowBottomDock(
                                 Icon(
                                     imageVector = if (isAutoPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                     contentDescription = stringResource(R.string.slideshow_auto_play_cd),
-                                    modifier = Modifier.size(20.dp),
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
+                                shape = RoundedCornerShape(6.dp),
                                 color = Color.White.copy(alpha = 0.12f),
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(6.dp))
                                     .clickable(onClick = onCycleSpeed)
                                     .testTag("slideshow_autoplay_speed_button"),
                             ) {
                                 Text(
                                     text = "${autoPlayIntervalMs / 1000L}s",
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
                                 )
                             }
                             if (!compactTransport) {
@@ -335,7 +353,7 @@ internal fun SlideshowBottomDock(
                                         imageVector = Icons.Filled.Repeat,
                                         contentDescription = stringResource(R.string.slideshow_loop_cd),
                                         tint = if (loopPlayback) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.45f),
-                                        modifier = Modifier.size(18.dp),
+                                        modifier = Modifier.size(16.dp),
                                     )
                                 }
                             }
@@ -344,7 +362,7 @@ internal fun SlideshowBottomDock(
                             Text(
                                 text = stringResource(R.string.slideshow_swipe_hint),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.5f),
+                                color = Color.White.copy(alpha = 0.48f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 6.dp),
@@ -368,20 +386,23 @@ internal fun SlideshowBottomDock(
                                     if (atLastSlide && loopPlayback) R.string.slideshow_replay else R.string.slideshow_next,
                                 ),
                                 tint = if (!atLastSlide || loopPlayback) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.35f),
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     } else {
                         Button(
                             onClick = { if (atLastSlide && loopPlayback) onJumpToPage(0) else onNext() },
                             enabled = !atLastSlide || loopPlayback,
+                            contentPadding = compactBtnPadding,
                             modifier = Modifier.testTag("slideshow_next_button"),
                         ) {
                             Text(
-                                stringResource(
+                                text = stringResource(
                                     if (atLastSlide && loopPlayback) R.string.slideshow_replay else R.string.slideshow_next,
                                 ),
+                                style = MaterialTheme.typography.labelMedium,
                             )
-                            Spacer(Modifier.width(6.dp))
+                            Spacer(Modifier.width(4.dp))
                             Icon(
                                 imageVector = if (atLastSlide && loopPlayback) {
                                     Icons.Filled.Replay
@@ -389,7 +410,7 @@ internal fun SlideshowBottomDock(
                                     Icons.AutoMirrored.Filled.ArrowForward
                                 },
                                 contentDescription = null,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(14.dp),
                             )
                         }
                     }

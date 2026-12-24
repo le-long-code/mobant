@@ -55,13 +55,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -80,7 +83,12 @@ internal fun SlideshowPagerStage(
     overlayMode: SlideshowOverlayMode,
     isZoomed: Boolean,
     resetZoomSignal: Int,
+    zoomCommandToken: Int = 0,
+    zoomCommandTarget: Float = 1f,
+    isPanMode: Boolean = false,
     onZoomStateChanged: (Boolean) -> Unit,
+    onZoomScaleChanged: (Float) -> Unit = {},
+    onViewportChanged: (Offset, IntSize) -> Unit = { _, _ -> },
     onTapPrev: () -> Unit,
     onTapNext: () -> Unit,
     onTapCenter: () -> Unit,
@@ -106,12 +114,34 @@ internal fun SlideshowPagerStage(
         val isCurrentPage = page == pagerState.currentPage
         var scale by remember(step.id) { mutableFloatStateOf(1f) }
         var offset by remember(step.id) { mutableStateOf(Offset.Zero) }
+        var stageSize by remember(step.id) { mutableStateOf(IntSize.Zero) }
+
+        fun applyScale(nextScale: Float, nextOffset: Offset = offset) {
+            val clampedScale = nextScale.coerceIn(SlideZoomDefaults.MIN_ZOOM, SlideZoomDefaults.MAX_ZOOM)
+            val clampedOffset = SlideZoomDefaults.clampOffset(
+                offset = nextOffset,
+                scale = clampedScale,
+                widthPx = stageSize.width.toFloat(),
+                heightPx = stageSize.height.toFloat(),
+            )
+            scale = clampedScale
+            offset = clampedOffset
+            if (isCurrentPage) {
+                onZoomScaleChanged(clampedScale)
+                onZoomStateChanged(clampedScale > 1.05f)
+                onViewportChanged(clampedOffset, stageSize)
+            }
+        }
 
         LaunchedEffect(isCurrentPage, resetZoomSignal) {
             if (!isCurrentPage || resetZoomSignal > 0) {
-                scale = 1f
-                offset = Offset.Zero
-                if (isCurrentPage) onZoomStateChanged(false)
+                applyScale(1f, Offset.Zero)
+            }
+        }
+
+        LaunchedEffect(isCurrentPage, zoomCommandToken) {
+            if (isCurrentPage && zoomCommandToken > 0) {
+                applyScale(zoomCommandTarget)
             }
         }
 
@@ -141,17 +171,18 @@ internal fun SlideshowPagerStage(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
+                .onSizeChanged {
+                    stageSize = it
+                    if (isCurrentPage) onViewportChanged(offset, it)
+                }
                 .pointerInput(page, includedSteps.size, isEditingFreeZones) {
                     if (isEditingFreeZones) return@pointerInput
                     detectTapGestures(
                         onDoubleTap = {
                             if (scale > 1.05f) {
-                                scale = 1f
-                                offset = Offset.Zero
-                                onZoomStateChanged(false)
+                                applyScale(1f, Offset.Zero)
                             } else {
-                                scale = 2.2f
-                                onZoomStateChanged(true)
+                                applyScale(SlideZoomDefaults.DOUBLE_TAP_ZOOM)
                             }
                         },
                         onTap = { tapOffset ->
@@ -169,31 +200,38 @@ internal fun SlideshowPagerStage(
                         },
                     )
                 }
-                .pointerInput(page, isEditingFreeZones) {
-                    if (isEditingFreeZones) return@pointerInput
+                .pointerInput(page, isEditingFreeZones, isPanMode) {
+                    val pass = if (isEditingFreeZones && !isPanMode) {
+                        PointerEventPass.Initial
+                    } else {
+                        PointerEventPass.Main
+                    }
                     awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
+                        awaitFirstDown(requireUnconsumed = false, pass = pass)
                         do {
-                            val event = awaitPointerEvent()
-                            val pointerCount = event.changes.size
-                            val zoomChange = event.calculateZoom()
-                            val panChange = event.calculatePan()
-
-                            if (pointerCount >= 2 || scale > 1.01f) {
-                                val newScale = (scale * zoomChange).coerceIn(1f, 4f)
-                                val maxPanX = (size.width * (newScale - 1f)) / 2f
-                                val maxPanY = (size.height * (newScale - 1f)) / 2f
-                                val newOffset = if (newScale <= 1.01f) {
-                                    Offset.Zero
-                                } else {
-                                    Offset(
-                                        x = (offset.x + panChange.x).coerceIn(-maxPanX, maxPanX),
-                                        y = (offset.y + panChange.y).coerceIn(-maxPanY, maxPanY),
-                                    )
-                                }
+                            val event = awaitPointerEvent(pass = pass)
+                            val pressedCount = event.changes.count { it.pressed }
+                            val allowSingleDragPan = !isEditingFreeZones || isPanMode
+                            if (pressedCount >= 2 || (allowSingleDragPan && scale > 1.01f)) {
+                                val zoomChange = event.calculateZoom()
+                                val panChange = event.calculatePan()
+                                val newScale = (scale * zoomChange).coerceIn(
+                                    SlideZoomDefaults.MIN_ZOOM,
+                                    SlideZoomDefaults.MAX_ZOOM,
+                                )
+                                val newOffset = SlideZoomDefaults.clampOffset(
+                                    offset = offset + panChange,
+                                    scale = newScale,
+                                    widthPx = size.width.toFloat(),
+                                    heightPx = size.height.toFloat(),
+                                )
                                 scale = newScale
                                 offset = newOffset
-                                onZoomStateChanged(newScale > 1.05f)
+                                if (isCurrentPage) {
+                                    onZoomScaleChanged(newScale)
+                                    onZoomStateChanged(newScale > 1.05f)
+                                    onViewportChanged(newOffset, stageSize)
+                                }
                                 event.changes.forEach { change ->
                                     if (change.positionChanged()) change.consume()
                                 }
@@ -222,7 +260,7 @@ internal fun SlideshowPagerStage(
                         translationX = offset.x,
                         translationY = offset.y,
                     )
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(Color(0xFF131A23)),
             ) {
                 AsyncImage(
@@ -238,10 +276,11 @@ internal fun SlideshowPagerStage(
                             focusRect = editingZones.firstOrNull(),
                             secondaryRects = if (editingZones.size > 1) editingZones.drop(1) else emptyList(),
                             dimmedBackdrop = false,
-                            interactive = true,
+                            interactive = !isPanMode,
                             visualStyle = OverlayVisualStyle.SAFE_ZONE,
                             selectedZoneIndex = selectedZoneIndex,
                             overlappingZoneIndices = overlapping,
+                            zoomScale = scale,
                             onSelectZone = onSelectZone,
                             onZonePreviewChange = onZonePreviewChange,
                             onZoneCommit = onZoneCommit,
@@ -259,6 +298,7 @@ internal fun SlideshowPagerStage(
                                 dimmedBackdrop = false,
                                 interactive = false,
                                 visualStyle = OverlayVisualStyle.SAFE_ZONE,
+                                zoomScale = scale,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .testTag("slideshow_free_zones_overlay_${step.id}"),
@@ -271,6 +311,7 @@ internal fun SlideshowPagerStage(
                                 focusRect = focusRect,
                                 dimmedBackdrop = true,
                                 interactive = false,
+                                zoomScale = scale,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .testTag("slideshow_spotlight_overlay_${step.id}"),
@@ -309,18 +350,18 @@ internal fun SlideshowTopHud(
     onClose: () -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(12.dp),
         color = Color(0xCC131A23),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
         contentColor = Color.White,
         modifier = Modifier.fillMaxWidth(),
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val showInlineTitle = !isCompact && maxWidth >= 520.dp
+            val showInlineTitle = !isCompact && maxWidth >= 560.dp
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = if (showInlineTitle) 14.dp else 8.dp, vertical = 4.dp),
+                    .padding(horizontal = if (showInlineTitle) 10.dp else 4.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -328,7 +369,7 @@ internal fun SlideshowTopHud(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = project.title,
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleSmall,
                             color = Color.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -337,7 +378,7 @@ internal fun SlideshowTopHud(
                             Text(
                                 text = project.targetAppName,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.72f),
+                                color = Color.White.copy(alpha = 0.68f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -347,24 +388,24 @@ internal fun SlideshowTopHud(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(if (showInlineTitle) 4.dp else 0.dp),
+                    horizontalArrangement = Arrangement.spacedBy(0.dp),
                     modifier = if (showInlineTitle) Modifier else Modifier.weight(1f),
                 ) {
                     // Tappable SLIDE X / Y badge opens the full Overview Grid
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(8.dp),
                         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(8.dp))
                             .clickable(onClick = onOpenOverview)
                             .testTag("slideshow_counter_text"),
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = if (showInlineTitle) 10.dp else 8.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.GridView,
@@ -374,7 +415,7 @@ internal fun SlideshowTopHud(
                             )
                             Text(
                                 text = "SLIDE ${currentIndex + 1} / $totalSlides",
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                                 maxLines = 1,
                             )
@@ -390,7 +431,7 @@ internal fun SlideshowTopHud(
                                 imageVector = Icons.Filled.ZoomOutMap,
                                 contentDescription = stringResource(R.string.slideshow_reset_zoom),
                                 tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
@@ -414,7 +455,7 @@ internal fun SlideshowTopHud(
                                 imageVector = icon,
                                 contentDescription = stringResource(R.string.slideshow_overlay_toggle_cd),
                                 tint = tint,
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
@@ -434,7 +475,7 @@ internal fun SlideshowTopHud(
                                     },
                                 ),
                                 tint = if (isEditingFreeZones) MaterialTheme.colorScheme.secondary else Color.White,
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
@@ -448,7 +489,7 @@ internal fun SlideshowTopHud(
                                 imageVector = Icons.Filled.ViewCarousel,
                                 contentDescription = stringResource(R.string.slideshow_filmstrip_cd),
                                 tint = if (showFilmstrip) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.7f),
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
@@ -462,16 +503,12 @@ internal fun SlideshowTopHud(
                                 imageVector = Icons.Filled.AutoFixHigh,
                                 contentDescription = stringResource(R.string.slideshow_edit_cd),
                                 tint = Color.White,
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
 
-                    if (isCompact) {
-                        Spacer(Modifier.weight(1f))
-                    }
-
-                    if (!showInlineTitle && !isCompact) {
+                    if (!showInlineTitle) {
                         Spacer(Modifier.weight(1f))
                     }
 
@@ -489,7 +526,7 @@ internal fun SlideshowTopHud(
                                 },
                             ),
                             tint = if (isFullscreen) MaterialTheme.colorScheme.primary else Color.White,
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(20.dp),
                         )
                     }
 
@@ -501,6 +538,7 @@ internal fun SlideshowTopHud(
                             imageVector = Icons.Filled.Close,
                             contentDescription = stringResource(R.string.slideshow_exit_cd),
                             tint = Color.White,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }

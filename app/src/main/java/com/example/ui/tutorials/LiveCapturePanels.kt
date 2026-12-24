@@ -231,7 +231,7 @@ fun SmartCaptureFiltersPanel(
             )
         }
         Text(
-            text = "Crop Borders recursively trims solid white or black outer margins.",
+            text = "Crop Borders recursively trims uniform or nearly constant-hue outer margins.",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

@@ -27,6 +27,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
@@ -142,8 +144,44 @@ internal fun handleSlideshowKeyEvent(
     onJumpLast: () -> Unit,
     onToggleAutoPlay: () -> Unit,
     onToggleSpotlight: () -> Unit,
+    onZoomIn: () -> Unit = {},
+    onZoomOut: () -> Unit = {},
+    isEditingFreeZones: Boolean = false,
+    onUndoZone: () -> Unit = {},
+    onRedoZone: () -> Unit = {},
+    onNudgeZone: (dx: Float, dy: Float) -> Unit = { _, _ -> },
 ): Boolean {
     if (keyEvent.type != KeyEventType.KeyDown) return false
+    if (isEditingFreeZones && !overviewOpen) {
+        if (keyEvent.isCtrlPressed && keyEvent.key == Key.Z) {
+            if (keyEvent.isShiftPressed) onRedoZone() else onUndoZone()
+            return true
+        }
+        if (keyEvent.isCtrlPressed && keyEvent.key == Key.Y) {
+            onRedoZone()
+            return true
+        }
+        val step = if (keyEvent.isShiftPressed) 0.05f else 0.01f
+        when (keyEvent.key) {
+            Key.DirectionLeft -> {
+                onNudgeZone(-step, 0f)
+                return true
+            }
+            Key.DirectionRight -> {
+                onNudgeZone(step, 0f)
+                return true
+            }
+            Key.DirectionUp -> {
+                onNudgeZone(0f, -step)
+                return true
+            }
+            Key.DirectionDown -> {
+                onNudgeZone(0f, step)
+                return true
+            }
+            else -> Unit
+        }
+    }
     return when (keyEvent.key) {
         Key.Escape -> {
             when {
@@ -206,7 +244,23 @@ internal fun handleSlideshowKeyEvent(
             onToggleSpotlight()
             true
         }
-        Key.R, Key.Z -> {
+        Key.Equals, Key.Plus, Key.NumPadAdd -> {
+            if (!overviewOpen) {
+                onZoomIn()
+                true
+            } else {
+                false
+            }
+        }
+        Key.Minus, Key.NumPadSubtract -> {
+            if (!overviewOpen) {
+                onZoomOut()
+                true
+            } else {
+                false
+            }
+        }
+        Key.R, Key.Z, Key.Zero -> {
             onResetZoom()
             true
         }

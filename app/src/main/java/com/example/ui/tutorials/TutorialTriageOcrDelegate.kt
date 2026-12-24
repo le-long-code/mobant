@@ -673,8 +673,8 @@ internal class TutorialTriageOcrDelegate(
             _cropBordersProgressText.value = "Cropping borders on Step ${step.orderIndex + 1}…"
             try {
                 val message = when (tutorialRepository.cropStepBordersIfNeeded(step, touchParentProject = true)) {
-                    BorderCropStepOutcome.CROPPED -> "Cropped white/black borders on Step ${step.orderIndex + 1}"
-                    BorderCropStepOutcome.UNCHANGED -> "No outer white or black borders found"
+                    BorderCropStepOutcome.CROPPED -> "Cropped outer borders on Step ${step.orderIndex + 1}"
+                    BorderCropStepOutcome.UNCHANGED -> "No uniform or constant-hue borders found"
                     BorderCropStepOutcome.SKIPPED_TITLE_CARD -> "Skipped title card to keep background intact"
                     BorderCropStepOutcome.FAILED -> "Could not crop borders for this slide"
                 }

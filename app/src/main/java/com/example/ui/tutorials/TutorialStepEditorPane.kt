@@ -2,6 +2,10 @@ package com.example.ui.tutorials
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -43,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,11 +55,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
@@ -104,9 +116,27 @@ fun TutorialStepEditorPane(
     var levelDraft by remember(step.id, step.level) { mutableStateOf(SlideLevel.clamp(step.level)) }
     var activeOverlayLayer by remember(step.id) { mutableStateOf(OverlayVisualStyle.SAFE_ZONE) }
     var dimmedBackdropPreview by remember(step.id) { mutableStateOf(true) }
+    var zoomScale by remember(step.id) { mutableFloatStateOf(1f) }
+    var panOffset by remember(step.id) { mutableStateOf(Offset.Zero) }
+    var isPanMode by remember(step.id) { mutableStateOf(false) }
+    var canvasFrameSize by remember(step.id) { mutableStateOf(IntSize.Zero) }
+    var dragStartSnapshot by remember(step.id) { mutableStateOf<FreeZoneSnapshot?>(null) }
+    val zoneHistory = remember(step.id) { FreeZoneHistory() }
     val tutorialUiState by viewModel.tutorialsController.uiState.collectAsStateWithLifecycle()
     val overlappingIndices = remember(freeZonesDraft) { FreeZoneManager.overlappingIndices(freeZonesDraft) }
     val clampedSelectedZoneIndex = if (freeZonesDraft.isEmpty()) 0 else selectedZoneIndex.coerceIn(0, freeZonesDraft.lastIndex)
+
+    fun applyZoom(nextScale: Float, nextOffset: Offset = panOffset) {
+        val clampedScale = nextScale.coerceIn(SlideZoomDefaults.MIN_ZOOM, SlideZoomDefaults.MAX_ZOOM)
+        zoomScale = clampedScale
+        panOffset = SlideZoomDefaults.clampOffset(
+            offset = nextOffset,
+            scale = clampedScale,
+            widthPx = canvasFrameSize.width.toFloat(),
+            heightPx = canvasFrameSize.height.toFloat(),
+        )
+        if (clampedScale <= 1.02f) isPanMode = false
+    }
 
     LaunchedEffect(step.id) {
         titleDraft = step.stepTitle
@@ -116,6 +146,10 @@ fun TutorialStepEditorPane(
         freeZonesDraft = NormalizedFocusRect.allSafeZonesFromStep(step)
         selectedZoneIndex = 0
         levelDraft = SlideLevel.clamp(step.level)
+        zoomScale = 1f
+        panOffset = Offset.Zero
+        isPanMode = false
+        dragStartSnapshot = null
     }
 
     LaunchedEffect(freeZonesDraft.size) {
@@ -126,14 +160,38 @@ fun TutorialStepEditorPane(
         }
     }
 
-    fun commitZones(updatedZones: List<NormalizedFocusRect>, activeIdx: Int) {
+    fun commitZones(
+        updatedZones: List<NormalizedFocusRect>,
+        activeIdx: Int,
+        previousOverride: FreeZoneSnapshot? = null,
+    ) {
         val (sorted, newActive) = FreeZoneManager.sortByAreaDescending(updatedZones, activeIdx)
+        val prevZones = previousOverride?.zones ?: freeZonesDraft
+        val prevIdx = previousOverride?.selectedIndex ?: clampedSelectedZoneIndex
+        zoneHistory.recordBeforeChange(
+            previousZones = prevZones,
+            previousSelectedIndex = prevIdx,
+            nextZones = sorted,
+        )
+        dragStartSnapshot = null
         freeZonesDraft = sorted
         selectedZoneIndex = newActive
         viewModel.updateTutorialStepSafeZone(
             step = step,
             safeZone = sorted.firstOrNull(),
             extraSafeZones = if (sorted.size > 1) sorted.drop(1) else emptyList(),
+            filterOverlaps = false,
+        )
+    }
+
+    fun applyZoneSnapshot(snapshot: FreeZoneSnapshot) {
+        dragStartSnapshot = null
+        freeZonesDraft = snapshot.zones
+        selectedZoneIndex = if (snapshot.zones.isEmpty()) 0 else snapshot.selectedIndex.coerceIn(0, snapshot.zones.lastIndex)
+        viewModel.updateTutorialStepSafeZone(
+            step = step,
+            safeZone = snapshot.zones.firstOrNull(),
+            extraSafeZones = if (snapshot.zones.size > 1) snapshot.zones.drop(1) else emptyList(),
             filterOverlaps = false,
         )
     }
@@ -163,8 +221,8 @@ fun TutorialStepEditorPane(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                 val compactHeader = maxWidth < 420.dp
@@ -264,16 +322,35 @@ fun TutorialStepEditorPane(
                 }
             }
 
-            // Interactive Spotlight / Callout Canvas over Screenshot
+            // Interactive Spotlight / Callout Canvas over Screenshot with Zoom & Pan Controls
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 210.dp, max = 360.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                    .heightIn(min = 240.dp, max = 440.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .onSizeChanged { canvasFrameSize = it }
+                    .pointerInput(step.id, isPanMode) {
+                        val pass = if (isPanMode) PointerEventPass.Main else PointerEventPass.Initial
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false, pass = pass)
+                            do {
+                                val event = awaitPointerEvent(pass = pass)
+                                val pressedCount = event.changes.count { it.pressed }
+                                if (pressedCount >= 2 || (isPanMode && zoomScale > 1.01f)) {
+                                    val zoomChange = event.calculateZoom()
+                                    val panChange = event.calculatePan()
+                                    applyZoom(zoomScale * zoomChange, panOffset + panChange)
+                                    event.changes.forEach { change ->
+                                        if (change.positionChanged()) change.consume()
+                                    }
+                                }
+                            } while (event.changes.any { it.pressed })
+                        }
+                    },
                 contentAlignment = Alignment.Center,
             ) {
-                val frameHeight = if (maxHeight < 360.dp) maxHeight else 360.dp
+                val frameHeight = if (maxHeight < 440.dp) maxHeight else 440.dp
                 val fitWidth = frameHeight * imageAspectRatio
                 val imageBoxModifier = if (fitWidth <= maxWidth) {
                     Modifier
@@ -287,7 +364,13 @@ fun TutorialStepEditorPane(
 
                 Box(
                     modifier = imageBoxModifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .graphicsLayer(
+                            scaleX = zoomScale,
+                            scaleY = zoomScale,
+                            translationX = panOffset.x,
+                            translationY = panOffset.y,
+                        )
+                        .clip(RoundedCornerShape(8.dp))
                         .testTag("tutorial_spotlight_canvas"),
                 ) {
                     AsyncImage(
@@ -299,8 +382,9 @@ fun TutorialStepEditorPane(
                     SpotlightCalloutOverlay(
                         focusRect = focusRectDraft,
                         dimmedBackdrop = dimmedBackdropPreview && activeOverlayLayer == OverlayVisualStyle.SPOTLIGHT,
-                        interactive = activeOverlayLayer == OverlayVisualStyle.SPOTLIGHT,
+                        interactive = !isPanMode && activeOverlayLayer == OverlayVisualStyle.SPOTLIGHT,
                         visualStyle = OverlayVisualStyle.SPOTLIGHT,
+                        zoomScale = zoomScale,
                         onFocusPreviewChange = { updated -> focusRectDraft = updated },
                         onFocusCommit = { committed ->
                             focusRectDraft = committed
@@ -312,22 +396,27 @@ fun TutorialStepEditorPane(
                         focusRect = freeZonesDraft.firstOrNull(),
                         secondaryRects = if (freeZonesDraft.size > 1) freeZonesDraft.drop(1) else emptyList(),
                         dimmedBackdrop = false,
-                        interactive = activeOverlayLayer == OverlayVisualStyle.SAFE_ZONE,
+                        interactive = !isPanMode && activeOverlayLayer == OverlayVisualStyle.SAFE_ZONE,
                         visualStyle = OverlayVisualStyle.SAFE_ZONE,
                         selectedZoneIndex = clampedSelectedZoneIndex,
                         overlappingZoneIndices = overlappingIndices,
+                        zoomScale = zoomScale,
                         onSelectZone = { idx -> selectedZoneIndex = idx },
                         onZonePreviewChange = { idx, updated ->
                             if (idx in freeZonesDraft.indices) {
+                                if (dragStartSnapshot == null) {
+                                    dragStartSnapshot = FreeZoneSnapshot(freeZonesDraft.toList(), clampedSelectedZoneIndex)
+                                }
                                 freeZonesDraft = freeZonesDraft.toMutableList().apply { set(idx, updated) }
                             }
                         },
                         onZoneCommit = { idx, committed ->
+                            val before = dragStartSnapshot
                             if (idx in freeZonesDraft.indices) {
                                 val nextList = freeZonesDraft.toMutableList().apply { set(idx, committed) }
-                                commitZones(nextList, idx)
+                                commitZones(nextList, idx, previousOverride = before)
                             } else {
-                                commitZones(freeZonesDraft + committed, freeZonesDraft.size)
+                                commitZones(freeZonesDraft + committed, freeZonesDraft.size, previousOverride = before)
                             }
                         },
                         onAddZoneByDraw = { drawn ->
@@ -340,6 +429,23 @@ fun TutorialStepEditorPane(
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
+
+                SlideZoomControlBar(
+                    zoomScale = zoomScale,
+                    onZoomIn = { applyZoom(SlideZoomDefaults.stepIn(zoomScale)) },
+                    onZoomOut = { applyZoom(SlideZoomDefaults.stepOut(zoomScale)) },
+                    onResetZoom = { applyZoom(1f, Offset.Zero) },
+                    darkSurface = false,
+                    showPanToggle = true,
+                    isPanMode = isPanMode,
+                    onTogglePanMode = { isPanMode = !isPanMode },
+                    panOffset = panOffset,
+                    stageSize = canvasFrameSize,
+                    tagPrefix = "editor_zoom",
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp),
+                )
             }
 
             // Overlay Layer Switcher (Free Zones shown first and active by default)
@@ -424,6 +530,14 @@ fun TutorialStepEditorPane(
                     onDetectAuto = { viewModel.detectSafeZoneForStep(step) },
                     onCropBorders = { viewModel.cropBordersForStep(step) },
                     onClearAll = { commitZones(emptyList(), 0) },
+                    canUndo = zoneHistory.canUndo,
+                    canRedo = zoneHistory.canRedo,
+                    onUndo = {
+                        zoneHistory.undo(freeZonesDraft, clampedSelectedZoneIndex)?.let(::applyZoneSnapshot)
+                    },
+                    onRedo = {
+                        zoneHistory.redo(freeZonesDraft, clampedSelectedZoneIndex)?.let(::applyZoneSnapshot)
+                    },
                 )
             }
 

@@ -25,7 +25,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -81,6 +83,7 @@ fun SpotlightCalloutOverlay(
     selectedZoneIndex: Int = 0,
     overlappingZoneIndices: Set<Int> = emptySet(),
     maxManualZones: Int = FreeZoneManager.MAX_MANUAL_ZONES,
+    zoomScale: Float = 1f,
     onSelectZone: (Int) -> Unit = {},
     onZonePreviewChange: (index: Int, updated: NormalizedFocusRect) -> Unit = { _, _ -> },
     onZoneCommit: (index: Int, committed: NormalizedFocusRect) -> Unit = { _, _ -> },
@@ -89,6 +92,8 @@ fun SpotlightCalloutOverlay(
     onFocusCommit: (NormalizedFocusRect?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val safeZoom = zoomScale.coerceIn(1f, 6f)
+    val invZoom = 1f / safeZoom
     val zoneStrokePalette = listOf(
         MaterialTheme.colorScheme.secondary,
         MaterialTheme.colorScheme.tertiary,
@@ -110,12 +115,12 @@ fun SpotlightCalloutOverlay(
     val onErrorColor = MaterialTheme.colorScheme.onError
 
     val density = LocalDensity.current
-    val handleHitRadiusPx = with(density) { 28.dp.toPx() }
-    val handleVisualRadiusPx = with(density) { 7.dp.toPx() }
-    val strokeWidthPx = with(density) { 2.5.dp.toPx() }
-    val cornerRadiusPx = with(density) { 8.dp.toPx() }
-    val dashOnPx = with(density) { 8.dp.toPx() }
-    val dashOffPx = with(density) { 5.dp.toPx() }
+    val handleHitRadiusPx = with(density) { 28.dp.toPx() } * invZoom
+    val handleVisualRadiusPx = with(density) { 7.dp.toPx() } * invZoom
+    val strokeWidthPx = with(density) { 2.5.dp.toPx() } * invZoom
+    val cornerRadiusPx = with(density) { 8.dp.toPx() } * invZoom
+    val dashOnPx = with(density) { 8.dp.toPx() } * invZoom
+    val dashOffPx = with(density) { 5.dp.toPx() } * invZoom
 
     val allZones = remember(focusRect, secondaryRects, visualStyle) {
         if (visualStyle == OverlayVisualStyle.SAFE_ZONE) {
@@ -131,6 +136,8 @@ fun SpotlightCalloutOverlay(
 
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var pendingDrawnRect by remember { mutableStateOf<NormalizedFocusRect?>(null) }
+    var activeVerticalGuide by remember { mutableStateOf<Float?>(null) }
+    var activeHorizontalGuide by remember { mutableStateOf<Float?>(null) }
 
     val latestStyle by rememberUpdatedState(visualStyle)
     val latestFocus by rememberUpdatedState(focusRect)
@@ -143,6 +150,7 @@ fun SpotlightCalloutOverlay(
     val latestOnAddZoneByDraw by rememberUpdatedState(onAddZoneByDraw)
     val latestOnPreview by rememberUpdatedState(onFocusPreviewChange)
     val latestOnCommit by rememberUpdatedState(onFocusCommit)
+    val latestHandleHitRadiusPx by rememberUpdatedState(handleHitRadiusPx)
 
     val gestureModifier = if (interactive) {
         Modifier
@@ -201,7 +209,7 @@ fun SpotlightCalloutOverlay(
                     return corners.minByOrNull { (_, pos) ->
                         hypot(offset.x - pos.x, offset.y - pos.y)
                     }?.takeIf { (_, pos) ->
-                        hypot(offset.x - pos.x, offset.y - pos.y) <= handleHitRadiusPx
+                        hypot(offset.x - pos.x, offset.y - pos.y) <= latestHandleHitRadiusPx
                     }?.first
                 }
 
@@ -297,12 +305,29 @@ fun SpotlightCalloutOverlay(
                         val dyNorm = dragAmount.y / h
 
                         val updated = when (dragMode) {
-                            DragInteractionMode.MOVE -> workingRect?.moveBy(dxNorm, dyNorm)
+                            DragInteractionMode.MOVE -> {
+                                val moved = workingRect?.moveBy(dxNorm, dyNorm)
+                                if (moved != null && latestStyle == OverlayVisualStyle.SAFE_ZONE) {
+                                    val siblings = latestAllZones.filterIndexed { i, _ -> i != activeZoneIdx }
+                                    val snapped = FreeZoneSnapMath.snapMove(moved, siblings)
+                                    activeVerticalGuide = snapped.verticalGuideNorm
+                                    activeHorizontalGuide = snapped.horizontalGuideNorm
+                                    snapped.rect
+                                } else {
+                                    activeVerticalGuide = null
+                                    activeHorizontalGuide = null
+                                    moved
+                                }
+                            }
                             DragInteractionMode.RESIZE_HANDLE -> {
+                                activeVerticalGuide = null
+                                activeHorizontalGuide = null
                                 val handle = activeHandle
                                 if (handle != null) workingRect?.resizeHandle(handle, dxNorm, dyNorm) else workingRect
                             }
                             DragInteractionMode.DRAW_NEW, DragInteractionMode.DRAW_NEW_ZONE -> {
+                                activeVerticalGuide = null
+                                activeHorizontalGuide = null
                                 currentNx = (currentNx + dxNorm).coerceIn(0f, 1f)
                                 currentNy = (currentNy + dyNorm).coerceIn(0f, 1f)
                                 val minX = minOf(drawOriginNx, currentNx)
@@ -340,6 +365,8 @@ fun SpotlightCalloutOverlay(
                             }
                         }
                         pendingDrawnRect = null
+                        activeVerticalGuide = null
+                        activeHorizontalGuide = null
                         dragMode = null
                         activeHandle = null
                         workingRect = null
@@ -354,6 +381,8 @@ fun SpotlightCalloutOverlay(
                             }
                         }
                         pendingDrawnRect = null
+                        activeVerticalGuide = null
+                        activeHorizontalGuide = null
                         dragMode = null
                         activeHandle = null
                         workingRect = null
@@ -425,7 +454,7 @@ fun SpotlightCalloutOverlay(
                             Offset(zRight, zBottom),
                         )
                         handles.forEach { center ->
-                            drawCircle(color = Color.White, radius = handleVisualRadiusPx + 2f, center = center)
+                            drawCircle(color = Color.White, radius = handleVisualRadiusPx + (2f * invZoom), center = center)
                             drawCircle(color = baseStroke, radius = handleVisualRadiusPx, center = center)
                         }
                     }
@@ -450,6 +479,30 @@ fun SpotlightCalloutOverlay(
                         size = Size(pW, pH),
                         cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
                         style = Stroke(width = strokeWidthPx, pathEffect = dashEffect),
+                    )
+                }
+
+                // Hairline snap-to-edge alignment guides during drag
+                val guideStroke = with(density) { 1.dp.toPx() } * invZoom
+                val guideColor = Color.White.copy(alpha = 0.85f)
+                activeVerticalGuide?.let { gx ->
+                    val x = (gx * w).coerceIn(0f, w)
+                    drawLine(
+                        color = guideColor,
+                        start = Offset(x, 0f),
+                        end = Offset(x, h),
+                        strokeWidth = guideStroke,
+                        pathEffect = dashEffect,
+                    )
+                }
+                activeHorizontalGuide?.let { gy ->
+                    val y = (gy * h).coerceIn(0f, h)
+                    drawLine(
+                        color = guideColor,
+                        start = Offset(0f, y),
+                        end = Offset(w, y),
+                        strokeWidth = guideStroke,
+                        pathEffect = dashEffect,
                     )
                 }
             } else {
@@ -491,7 +544,7 @@ fun SpotlightCalloutOverlay(
                         Offset(left, bottom),
                         Offset(right, bottom),
                     ).forEach { center ->
-                        drawCircle(color = Color.White, radius = handleVisualRadiusPx + 2f, center = center)
+                        drawCircle(color = Color.White, radius = handleVisualRadiusPx + (2f * invZoom), center = center)
                         drawCircle(color = spotlightAccent, radius = handleVisualRadiusPx, center = center)
                     }
                 }
@@ -501,9 +554,11 @@ fun SpotlightCalloutOverlay(
         if (visualStyle == OverlayVisualStyle.SAFE_ZONE && canvasSize.width > 1 && canvasSize.height > 1) {
             val w = canvasSize.width.toFloat()
             val h = canvasSize.height.toFloat()
-            val badgePadPx = with(density) { 4.dp.toPx() }
-            val maxBadgeX = (canvasSize.width - with(density) { 64.dp.roundToPx() }).coerceAtLeast(0)
-            val maxBadgeY = (canvasSize.height - with(density) { 22.dp.roundToPx() }).coerceAtLeast(0)
+            val badgePadPx = with(density) { 4.dp.toPx() } * invZoom
+            val badgeW = with(density) { 64.dp.toPx() } * invZoom
+            val badgeH = with(density) { 22.dp.toPx() } * invZoom
+            val maxBadgeX = (canvasSize.width - badgeW.roundToInt()).coerceAtLeast(0)
+            val maxBadgeY = (canvasSize.height - badgeH.roundToInt()).coerceAtLeast(0)
             allZones.forEachIndexed { idx, zoneRect ->
                 val isSelected = interactive && idx == clampedSelectedIndex
                 val isOverlapping = idx in overlappingZoneIndices
@@ -511,12 +566,18 @@ fun SpotlightCalloutOverlay(
                 val fg = if (isOverlapping) onErrorColor else zoneBadgeContentPalette[idx % zoneBadgeContentPalette.size]
                 val areaPct = (zoneRect.width * zoneRect.height * 100f).roundToInt().coerceIn(0, 100)
                 val xPx = (zoneRect.x * w + badgePadPx).roundToInt().coerceIn(0, maxBadgeX)
-                val yPx = (zoneRect.y * h + badgePadPx).roundToInt().coerceIn(0, maxBadgeY)
+                val yPx = (zoneRect.y * h + badgePadPx).roundToInt().coerceAtLeast(0).coerceAtMost(maxBadgeY)
                 Surface(
                     shape = RoundedCornerShape(6.dp),
                     color = bg.copy(alpha = if (isSelected) 1f else 0.86f),
                     border = if (isSelected) BorderStroke(1.dp, Color.White) else null,
-                    modifier = Modifier.offset { IntOffset(xPx, yPx) },
+                    modifier = Modifier
+                        .offset { IntOffset(xPx, yPx) }
+                        .graphicsLayer {
+                            scaleX = invZoom
+                            scaleY = invZoom
+                            transformOrigin = TransformOrigin(0f, 0f)
+                        },
                 ) {
                     Text(
                         text = "#${idx + 1} · $areaPct%",
