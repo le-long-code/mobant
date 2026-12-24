@@ -71,31 +71,40 @@ MainActivity (enableEdgeToEdge + MobantTheme + Intent deep-link routing)
                     ▲
       ┌─────────────┼──────────────────────┬─────────────────────────────────┐
 MobantRepository  TutorialRepository   AppUpdateManager       Capture, Triage & OCR Pipeline
-  ├── MobantDatabase (Room v5 + KSP)   ├── GitHub Releases    ├── TutorialCaptureService
+  ├── MobantDatabase (Room v11 + KSP)  ├── GitHub Releases    ├── TutorialCaptureService
   │   ├── workspace_artifacts          │   API + SemVer/code  ├── TutorialCaptureTileService
   │   ├── pinned_folders               ├── Streaming APK dl   ├── TutorialCaptureController
   │   ├── handoff_events               └── FileProvider handoff├── PerceptualFrameHasher (dHash + mask)
-  │   ├── tutorial_projects (v2->v3)                          ├── RollingSignatureWindow (A->B->A)
-  │   ├── tutorial_steps (v4->v5 OCR)                         ├── TutorialSlideTriage (batch analysis)
-  │   └── image_edit_recipes (v3->v4)                         ├── OcrAndRedactionEngine (ML Kit 16.0.1)
-  ├── WorkspaceStorageEngine (filesDir/mobant_workspace)      ├── VideoFrameExtractor
-  ├── SafFolderManager (DocumentFile + persistable URIs)      └── TitleCardGenerator (1280×720)
+  │   ├── tutorial_projects (v2->v3, v6)                      ├── RollingSignatureWindow (A->B->A)
+  │   ├── tutorial_steps (v4->v5, v9->v11)                    ├── TutorialSlideTriage (batch analysis)
+  │   ├── image_edit_recipes (v3->v4)                         ├── OcrAndRedactionEngine (ML Kit 16.0.1)
+  │   ├── pdf_edit_recipes (v6->v7)                           ├── TextFreeSafeZoneSolver + SlideLevel
+  │   ├── text_documents (v7->v8)                             ├── VideoFrameExtractor
+  │   └── remote_* tables (v8->v9)                            └── TitleCardGenerator (1280×720)
+  ├── WorkspaceStorageEngine (filesDir/mobant_workspace)
+  ├── SafFolderManager (DocumentFile + persistable URIs)
   ├── ZipArchiveExtractor (zip4j safe ZIP/7Z extraction)
-  ├── TutorialExporter (PdfDocument + Markdown + ZIP archive)
+  ├── TutorialExporter (PdfDocument + Markdown + ZIP + CroppedZoneZipExporter)
   └── DataStore Preferences (activeTargetFolder, darkThemeOverride, repo prefs)
 ```
 
 ---
 
-## 4. Database Schema & Migrations (`MobantDatabase`, v5)
+## 4. Database Schema & Migrations (`MobantDatabase`, v11)
 
 - **v1 → v2 (`MIGRATION_1_2`):** Added `tutorial_projects` and `tutorial_steps` (with `FOREIGN KEY ... ON DELETE CASCADE` and index on `tutorialId`).
 - **v2 → v3 (`MIGRATION_2_3`):** Added `captureIntervalMs` (`INTEGER NOT NULL DEFAULT 10000`, clamped to `100L..60_000L`) to `tutorial_projects`.
 - **v3 → v4 (`MIGRATION_3_4`):** Added `image_edit_recipes` (`sourceKey` PK, `displayName`, `recipeJson`, `exportFormat`, `exportQuality`, `exportResize`, `updatedAtEpochMs`) to persist non-destructive Image Editor recipes.
 - **v4 → v5 (`MIGRATION_4_5`):** Added `ocrText` (`TEXT NOT NULL DEFAULT ''`) and `ocrStatus` (`TEXT NOT NULL DEFAULT ''`) to `tutorial_steps` for offline ML Kit OCR search & status tracking.
+- **v5 → v6 (`MIGRATION_5_6`):** Added round-trip repo sync columns (`tutorialUid`, `revision`, `lastSyncedHash`, `lastSyncedRevision`, `lastSyncedPdfPath` on `tutorial_projects`; `stepUid`, `sourceContentHash` on `tutorial_steps`) with UUID backfills.
+- **v6 → v7 (`MIGRATION_6_7`):** Added `pdf_edit_recipes`.
+- **v7 → v8 (`MIGRATION_7_8`):** Added `text_documents`.
+- **v8 → v9 (`MIGRATION_8_9`):** Added `remote_servers`, `remote_host_keys`, `remote_ssh_snippets`, `remote_https_presets`, and `remote_activity_logs`.
+- **v9 → v10 (`MIGRATION_9_10`):** Added normalized text-free safe-zone columns (`safeZoneX`, `safeZoneY`, `safeZoneWidth`, `safeZoneHeight`, `safeZoneStatus`) to `tutorial_steps`.
+- **v10 → v11 (`MIGRATION_10_11`):** Added `level` (`INTEGER NOT NULL DEFAULT 0`) to `tutorial_steps` to persist each slide's `0–100` open-surface score.
 - **Key DAO / Repository Additions:**
-  - `TutorialDao`: `deleteStepsByIds(stepIds)`, `updateStepsIncluded(stepIds, isIncluded)`, `updateStepOcr(stepId, ocrText, ocrStatus)`
-  - `TutorialRepository`: `addCapturedFrameStep(...)` (optional `focusX/Y/Width/Height`), `setStepsIncluded(...)`, `deleteStepsByIds(...)` (with re-indexing), `updateStepOcr(...)`, `applyAutoFocusSuggestions(...)`, `replaceStepWithRedactedBitmap(...)` (writes a new timestamped `redacted_<stepId>_<ts>.png` so Coil reloads cleanly without cache-bust tokens)
+  - `TutorialDao`: `deleteStepsByIds(stepIds)`, `updateStepsIncluded(stepIds, isIncluded)`, `updateStepOcr(stepId, ocrText, ocrStatus)`, `updateStepSafeZoneAndLevel(...)`, `updateStepLevel(...)`
+  - `TutorialRepository`: `addCapturedFrameStep(...)` (optional `focusX/Y/Width/Height`), `setStepsIncluded(...)`, `deleteStepsByIds(...)` (with re-indexing), `updateStepOcr(...)`, `applyAutoFocusSuggestions(...)`, `replaceStepWithRedactedBitmap(...)` (writes a new timestamped `redacted_<stepId>_<ts>.png` so Coil reloads cleanly without cache-bust tokens, resetting `level = 0`), clamped `updateStep(..., level)`, `updateStepSafeZoneAndLevel(...)`, and `updateStepLevel(...)`.
 - **Rule:** Never fall back to destructive migrations—always add an explicit `Migration(x, y)` and register it in `.addMigrations(...)`.
 
 ---
@@ -127,6 +136,23 @@ MobantRepository  TutorialRepository   AppUpdateManager       Capture, Triage & 
 - **3 Adaptive Width Tiers (`BoxWithConstraints`):** `isWide` (`>= 720dp`) renders side-by-side panes; `isMedium` (`360–719dp`) stacks hero preview + horizontal thumbnail strip; `isSidebar` (`< 360dp`) drops secondary chrome, switches past captures to a vertical 1–2 column `#index`-only grid (`1` col `< 250dp`), uses icon-first `48dp` transport buttons, and hides Edit-mode reorder arrows behind a `Reorder` toggle chip.
 - **Slideshow Navigation & Zoom (`TutorialSlideshowPlayer` + `TutorialSlideshowOverlays`):** Uses `HorizontalPager(beyondViewportPageCount = 1, userScrollEnabled = !isZoomed)` with instant `scrollToPage` for jumps `> 3` slides, interactive `SlideshowScrubberBar`, auto-tracking `SlideshowFilmstripRibbon`, searchable/filterable `SlideshowOverviewGridSheet`, and `awaitEachGesture` pinch/pan/double-tap zoom (consuming pan only when `pointerCount >= 2 || scale > 1.01f` so single-finger swiping stays intact at `1×`).
 - **Immersive Fullscreen Presentation Mode:** `DisposableEffect` manages `WindowInsetsControllerCompat` (`BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`, `hide/show(WindowInsetsCompat.Type.systemBars())`) and `WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON` (active during fullscreen or auto-play), always restoring both in `onDispose`. Back/Esc unwinds cleanly: Overview Grid → Reset Zoom → Exit Fullscreen → Close Player.
+
+### Slide Levels (`0–100`), Range Filtering & Cropped Free-Zone ZIP Export
+- **Pure-Kotlin Math (`capture/SlideLevelAndCropMath.kt`):**
+  - `SlideLevel` centralizes `MIN = 0`, `MAX = 100`, `DEFAULT = 0`, `clamp`, `normalizeRange`, `fromAreaFraction` (`roundToInt().coerceIn(0, 100)`, finite check), `matchesRange`, `isRangeActive`, and `formatRangeLabel`.
+  - `FreeZoneCropMath.computeSafePixelCropRect` converts normalized `[0f..1f]` safe-zone coordinates into strictly in-bounds `>= 1x1` pixel rects (`roundToInt()` to avoid 1px float drift on exact decimal ratios), and `sanitizeCropEntryName` generates deterministic `images/step_XX_<name>_{crop|full}.{ext}` ZIP entry paths.
+- **Authoring Rules (`TutorialTriageOcrDelegate` + `SlideLevelComponents.kt`):**
+  - Batch & single safe-zone detection writes `Found` → `SlideLevel.fromAreaFraction(outcome.areaFraction)`, `Crowded` → `0`, and leaves existing levels untouched on OCR/IO failures. `SafeZoneBatchSummary.averageLevel` surfaces in the Triage dialog.
+  - `StepLevelEditorPanel` commits slider changes only on `onValueChangeFinished` (preventing Room write storms), offers `0/25/50/75/100` presets and **Match Zone (`N%`)**. Manually dragging a safe-zone rectangle does not overwrite a manual level.
+- **Independent Multi-Surface Range Filters:** `SlideLevelRangeFilterPanel` (dual-thumb `RangeSlider`, presets `All`, `Crowded (0)`, `Open (25+)`, `Spacious (50+)`, light/dark modes, `48.dp` touch targets) powers **Filmstrip** (`TutorialFilmstripPane`), **Slideshow Overview Grid** (`TutorialSlideshowOverviewSheet`), and **Export Dialog** (`TutorialExportOptionsDialog`, with 1-tap **Use Filmstrip Range**).
+- **Walkthrough Export Filtering & Manifest Parity (`PdfRepoHashAndJson`, `TutorialExporter`):**
+  - Visual exports (PDF pages, Markdown entries, ZIP `images/`, and Cropped ZIP) filter by `[minLevel..maxLevel]`. Markdown adds a `Level Filter` header (when active) and per-step `- **Level:** N/100`. Visual PDF pages stay uncluttered.
+  - `embedTutorialRepoPayload` still embeds `allSteps` with `"level"` (decoded with `optInt("level", 0)` clamped `0..100`). `computeStepHash` appends `"|L$clampedLevel"` **only** when `clampedLevel != 0` so legacy `level = 0` manifests keep identical SHA-256 hashes while non-zero level edits flag local changes.
+- **Cropped Free-Zone Images ZIP (`data/export/TutorialCroppedZoneZipExporter.kt`):**
+  - Triggered by `TutorialExportFormat.CROPPED_IMAGES_ZIP`, outputting `<slug>_crops_xxxxx.zip` (`<rootFolder>/images/...` + `<rootFolder>/index.json` with `schema: "mobant.cropped_zones/v1"`).
+  - Supports **PNG** / **JPEG**, skips unzoned slides by default, and offers opt-in `includeUnzonedFallback` to include full original images.
+  - Uses platform `android.media.ExifInterface` (no extra dependency) to normalize orientation before cropping, processes **one bitmap at a time**, and calls `recycle()` in `finally` blocks.
+- **Engineering Best Practices Summary:** Single-source-of-truth pure-Kotlin math, rounding over truncation, strict `>= 1x1` bounds clamping, streaming EXIF-aware bitmap recycling, non-destructive Room migrations, debounced slider commits, backward-compatible manifest defaults with conditional hashing, and `48.dp` minimum touch targets.
 
 ---
 
@@ -171,6 +197,9 @@ All actions run natively on **Node.js 24** (no Node.js 20 deprecation warnings):
 
 # Run only Smart Capture, Triage, OCR & Redaction tests
 ./gradlew :app:testDebugUnitTest --tests "com.example.MobantSmartCapturePhase12Test"
+
+# Run slide levels, range filtering, manifest hash & Cropped ZIP unit tests
+./gradlew :app:testDebugUnitTest --tests "com.example.SlideLevelAndCropExportTest" --tests "com.example.data.export.PdfRepoCodecTest"
 
 # Check for Gradle deprecation warnings
 ./gradlew :app:assembleDebug --warning-mode=all

@@ -97,6 +97,7 @@ data class TutorialStepEntity(
     val safeZoneWidth: Float? = null,
     val safeZoneHeight: Float? = null,
     val safeZoneStatus: String = "",
+    val level: Int = 0,
     val stepUid: String = UUID.randomUUID().toString(),
     val sourceContentHash: String = "",
     val createdAtEpochMs: Long = System.currentTimeMillis(),

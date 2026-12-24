@@ -1,6 +1,7 @@
 package com.example.data.export
 
 import android.content.Context
+import com.example.capture.SlideLevel
 import com.example.core.miniapp.ArtifactKind
 import com.example.data.local.HandoffEventDao
 import com.example.data.local.HandoffEventEntity
@@ -30,12 +31,18 @@ class TutorialExporter(
         allSteps: List<TutorialStepEntity>,
         options: TutorialPdfExportOptions = TutorialPdfExportOptions(),
     ): TutorialExportResult = withContext(Dispatchers.IO) {
+        val (minLvl, maxLvl) = SlideLevel.normalizeRange(options.minLevel, options.maxLevel)
+        val normalizedOptions = options.copy(minLevel = minLvl, maxLevel = maxLvl)
         val includedSteps = allSteps
-            .filter { it.isIncluded }
+            .filter { it.isIncluded && SlideLevel.matchesRange(it.level, minLvl, maxLvl) }
             .sortedBy { it.orderIndex }
 
         require(includedSteps.isNotEmpty()) {
-            "At least one included step is required to export a slideshow."
+            if (normalizedOptions.isLevelFiltered) {
+                "No included slides match level range $minLvl–$maxLvl."
+            } else {
+                "At least one included step is required to export a slideshow."
+            }
         }
 
         val timestamp = System.currentTimeMillis()
@@ -45,15 +52,78 @@ class TutorialExporter(
         val suffix = timestamp.toString().takeLast(5)
         val bundleBaseName = "${slug}_$suffix"
 
+        if (normalizedOptions.exportFormat == TutorialExportFormat.CROPPED_IMAGES_ZIP) {
+            val qualifyingCount = includedSteps.count { step ->
+                com.example.ui.tutorials.NormalizedFocusRect.fromStepSafeZone(step) != null ||
+                    normalizedOptions.includeUnzonedFallback
+            }
+            require(qualifyingCount > 0) {
+                "No matching slides have a saved free-zone rectangle. Run Safe Zones first or enable full-image fallback."
+            }
+            val cropsBaseName = "${slug}_crops_$suffix"
+            val zipFile = storageEngine.createTargetFile(
+                WorkspaceStorageEngine.FOLDER_TUTORIALS,
+                "$cropsBaseName.zip",
+            )
+            val rootFolder = storageEngine.sanitizeFolderName(cropsBaseName)
+            val cropSummary = TutorialCroppedZoneZipExporter.writeCroppedZonesZip(
+                project = project,
+                filteredSteps = includedSteps,
+                options = normalizedOptions,
+                resolveFile = { rel -> runCatching { storageEngine.resolveFile(rel) }.getOrNull() },
+                zipFile = zipFile,
+                rootFolderName = rootFolder,
+                exportedAtMs = timestamp,
+            )
+            val filterNote = if (normalizedOptions.isLevelFiltered) ", L$minLvl–$maxLvl" else ""
+            val zipEntity = WorkspaceArtifactEntity(
+                name = zipFile.name,
+                folderName = WorkspaceStorageEngine.FOLDER_TUTORIALS,
+                relativePath = storageEngine.relativePathFor(zipFile),
+                kind = ArtifactKind.DOCUMENT.name,
+                mimeType = "application/zip",
+                sizeBytes = zipFile.length(),
+                sourceMiniApp = "TUTORIALS",
+                metadataSummary = "Cropped free-zone ZIP (${cropSummary.croppedCount} cropped, ${cropSummary.fallbackFullImageCount} full, ${cropSummary.skippedNoZoneCount} skipped$filterNote) for ${project.title}",
+                tags = "tutorial,zip,cropped,safe_zone,export,$slug",
+                createdAtEpochMs = timestamp,
+                updatedAtEpochMs = timestamp,
+            )
+            val savedZip = zipEntity.copy(id = artifactDao.insert(zipEntity))
+            handoffEventDao.insert(
+                HandoffEventEntity(
+                    fromMiniApp = "Tutorials",
+                    toMiniApp = "File Manager",
+                    actionLabel = "Export Cropped ZIP (${cropSummary.exportedCount} images$filterNote)",
+                    artifactName = savedZip.name,
+                    timestampEpochMs = timestamp,
+                ),
+            )
+            return@withContext TutorialExportResult(
+                projectId = project.id,
+                projectTitle = project.title,
+                slideCount = cropSummary.exportedCount,
+                options = normalizedOptions,
+                zipArtifact = savedZip,
+                zipRootFolderName = rootFolder,
+                zipImageCount = cropSummary.exportedCount,
+                croppedCount = cropSummary.croppedCount,
+                fallbackFullImageCount = cropSummary.fallbackFullImageCount,
+                skippedNoZoneCount = cropSummary.skippedNoZoneCount,
+                failedCropCount = cropSummary.failedCropCount,
+            )
+        }
+
         val pdfFileName = "$bundleBaseName.pdf"
         val mdFileName = "$bundleBaseName.md"
         val zipFileName = "$bundleBaseName.zip"
 
-        val saveStandaloneFiles = options.exportFormat != TutorialExportFormat.ZIP_ARCHIVE
-        val createZipArchive = options.exportFormat == TutorialExportFormat.ZIP_ARCHIVE ||
-            options.exportFormat == TutorialExportFormat.PDF_MD_AND_ZIP
+        val saveStandaloneFiles = normalizedOptions.exportFormat != TutorialExportFormat.ZIP_ARCHIVE
+        val createZipArchive = normalizedOptions.exportFormat == TutorialExportFormat.ZIP_ARCHIVE ||
+            normalizedOptions.exportFormat == TutorialExportFormat.PDF_MD_AND_ZIP
 
-        val modeSummary = "${options.contentMode.label}, ${options.pageSizePreset.label}, ${options.orientation.label}"
+        val levelSummary = if (normalizedOptions.isLevelFiltered) ", Level $minLvl–$maxLvl" else ""
+        val modeSummary = "${normalizedOptions.contentMode.label}, ${normalizedOptions.pageSizePreset.label}, ${normalizedOptions.orientation.label}$levelSummary"
 
         val pdfFile: File = if (saveStandaloneFiles) {
             storageEngine.createTargetFile(WorkspaceStorageEngine.FOLDER_TUTORIALS, pdfFileName)
@@ -114,6 +184,7 @@ class TutorialExporter(
                     steps = includedSteps,
                     pdfFileName = pdfFile.name,
                     exportedAtMs = timestamp,
+                    levelFilterRange = if (normalizedOptions.isLevelFiltered) (minLvl to maxLvl) else null,
                 )
                 val mdFile = storageEngine.writeTextFile(
                     WorkspaceStorageEngine.FOLDER_TUTORIALS,
@@ -167,6 +238,7 @@ class TutorialExporter(
                     zipFile = zipFile,
                     rootFolderName = rootFolder,
                     exportedAtMs = timestamp,
+                    levelFilterRange = if (normalizedOptions.isLevelFiltered) (minLvl to maxLvl) else null,
                 )
 
                 val zipEntity = WorkspaceArtifactEntity(
@@ -191,10 +263,11 @@ class TutorialExporter(
         }
 
         val exportedNames = listOfNotNull(savedPdf?.name, savedMd?.name, savedZip?.name).joinToString(" + ")
-        val handoffActionLabel = when (options.exportFormat) {
+        val handoffActionLabel = when (normalizedOptions.exportFormat) {
             TutorialExportFormat.PDF_AND_MD -> "Export PDF ($modeSummary, ${includedSteps.size} slides)"
             TutorialExportFormat.ZIP_ARCHIVE -> "Export ZIP ($modeSummary, ${includedSteps.size} slides)"
             TutorialExportFormat.PDF_MD_AND_ZIP -> "Export PDF, MD & ZIP ($modeSummary, ${includedSteps.size} slides)"
+            TutorialExportFormat.CROPPED_IMAGES_ZIP -> "Export Cropped ZIP (${includedSteps.size} slides)"
         }
         handoffEventDao.insert(
             HandoffEventEntity(
@@ -212,7 +285,7 @@ class TutorialExporter(
             slideCount = includedSteps.size,
             pdfArtifact = savedPdf,
             markdownArtifact = savedMd,
-            options = options,
+            options = normalizedOptions,
             zipArtifact = savedZip,
             zipRootFolderName = zipRootFolderName,
             zipImageCount = zipImageCount,
@@ -237,6 +310,7 @@ class TutorialExporter(
         zipFile: File,
         rootFolderName: String,
         exportedAtMs: Long,
+        levelFilterRange: Pair<Int, Int>? = null,
     ): Int {
         data class PackagedImage(
             val sourceFile: File,
@@ -264,6 +338,7 @@ class TutorialExporter(
             steps = steps,
             pdfFileName = pdfEntryFileName,
             exportedAtMs = exportedAtMs,
+            levelFilterRange = levelFilterRange,
             imagePathResolver = { idx, step ->
                 packagedImages[idx]?.relativeZipPath ?: step.imageRelativePath
             },
@@ -302,6 +377,7 @@ class TutorialExporter(
         steps: List<TutorialStepEntity>,
         pdfFileName: String,
         exportedAtMs: Long,
+        levelFilterRange: Pair<Int, Int>? = null,
         imagePathResolver: (stepIndex: Int, step: TutorialStepEntity) -> String = { _, step ->
             "../${step.imageRelativePath}"
         },
@@ -314,6 +390,9 @@ class TutorialExporter(
                 appendLine("- **Target App:** ${project.targetAppName}")
             }
             appendLine("- **Slides Included:** ${steps.size}")
+            if (levelFilterRange != null) {
+                appendLine("- **Level Filter:** ${levelFilterRange.first}–${levelFilterRange.second}")
+            }
             appendLine("- **Exported:** $dateText")
             appendLine("- **Printable PDF Companion:** `$pdfFileName`")
             appendLine()
@@ -325,6 +404,8 @@ class TutorialExporter(
                 appendLine("## Step $slideNumber: ${step.stepTitle}")
                 appendLine()
                 appendLine("![Step $slideNumber - ${step.stepTitle}](${imagePathResolver(slideIdx, step)})")
+                appendLine()
+                appendLine("- **Level:** ${SlideLevel.clamp(step.level)}/100")
                 appendLine()
                 if (step.actionInstruction.isNotBlank()) {
                     appendLine(step.actionInstruction.trim())

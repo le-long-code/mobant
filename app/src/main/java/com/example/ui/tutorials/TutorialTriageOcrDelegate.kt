@@ -6,6 +6,7 @@ import com.example.capture.RedactionStyle
 import com.example.capture.SafeZoneBatchSummary
 import com.example.capture.SafeZoneSolveOutcome
 import com.example.capture.SafeZoneStatus
+import com.example.capture.SlideLevel
 import com.example.capture.TextFreeSafeZoneSolver
 import com.example.capture.TutorialCaptureController
 import com.example.capture.TutorialSlideTriage
@@ -41,6 +42,8 @@ internal data class SmartOcrUndoMeta(
 
 internal data class SmartTriageMeta(
     val searchQuery: String,
+    val levelFilterMin: Int,
+    val levelFilterMax: Int,
     val isRunningTriage: Boolean,
     val triageProgressText: String,
     val triageReport: TutorialTriageReport?,
@@ -64,6 +67,7 @@ internal class TutorialTriageOcrDelegate(
     private val emitMessage: (UiMessage) -> Unit,
 ) {
     private val _searchQuery = MutableStateFlow("")
+    private val _levelFilterRange = MutableStateFlow(SlideLevel.MIN to SlideLevel.MAX)
     private val _isRunningTriage = MutableStateFlow(false)
     private val _triageProgressText = MutableStateFlow("")
     private val _triageReport = MutableStateFlow<TutorialTriageReport?>(null)
@@ -95,7 +99,7 @@ internal class TutorialTriageOcrDelegate(
     }
 
     val stateFlow: Flow<SmartTriageMeta> = combine(
-        _searchQuery,
+        combine(_searchQuery, _levelFilterRange) { query, range -> query to range },
         _isRunningTriage,
         _triageProgressText,
         _triageReport,
@@ -110,10 +114,13 @@ internal class TutorialTriageOcrDelegate(
             },
             safeZoneStateFlow,
         ) { ocrUndo, sz -> ocrUndo to sz },
-    ) { searchQuery, isRunningTriage, triageText, report, ocrAndSafeZone ->
+    ) { queryAndRange, isRunningTriage, triageText, report, ocrAndSafeZone ->
+        val (searchQuery, levelRange) = queryAndRange
         val (ocrUndo, sz) = ocrAndSafeZone
         SmartTriageMeta(
             searchQuery = searchQuery,
+            levelFilterMin = levelRange.first,
+            levelFilterMax = levelRange.second,
             isRunningTriage = isRunningTriage,
             triageProgressText = triageText,
             triageReport = report,
@@ -127,6 +134,10 @@ internal class TutorialTriageOcrDelegate(
 
     fun setSearchQuery(query: String) {
         _searchQuery.value = query
+    }
+
+    fun setLevelFilterRange(minLevel: Int, maxLevel: Int) {
+        _levelFilterRange.value = SlideLevel.normalizeRange(minLevel, maxLevel)
     }
 
     fun clearTriageReport() {
@@ -439,6 +450,7 @@ internal class TutorialTriageOcrDelegate(
 
             var processed = 0
             var saved = 0
+            var savedLevelSum = 0
             var crowded = 0
             var failed = 0
             var wasCancelled = false
@@ -470,21 +482,25 @@ internal class TutorialTriageOcrDelegate(
                             }
                         ) {
                             is SafeZoneSolveOutcome.Found -> {
-                                tutorialRepository.updateStepSafeZone(
+                                val pctLevel = SlideLevel.fromAreaFraction(outcome.areaFraction)
+                                tutorialRepository.updateStepSafeZoneAndLevel(
                                     tutorialId = tutorialId,
                                     stepId = step.id,
                                     safeZone = outcome.rect,
                                     status = SafeZoneStatus.AUTO,
+                                    level = pctLevel,
                                     touchParentProject = false,
                                 )
                                 saved++
+                                savedLevelSum += pctLevel
                             }
                             is SafeZoneSolveOutcome.Crowded -> {
-                                tutorialRepository.updateStepSafeZone(
+                                tutorialRepository.updateStepSafeZoneAndLevel(
                                     tutorialId = tutorialId,
                                     stepId = step.id,
                                     safeZone = null,
                                     status = SafeZoneStatus.CROWDED,
+                                    level = SlideLevel.DEFAULT,
                                     touchParentProject = false,
                                 )
                                 crowded++
@@ -500,6 +516,7 @@ internal class TutorialTriageOcrDelegate(
                 _isDetectingSafeZones.value = false
                 _safeZoneProgressText.value = ""
                 safeZoneBatchJob = null
+                val averageLevel = if (saved > 0) (savedLevelSum.toFloat() / saved).toInt().coerceIn(0, 100) else null
                 val summary = SafeZoneBatchSummary(
                     processedCount = processed,
                     savedCount = saved,
@@ -507,12 +524,14 @@ internal class TutorialTriageOcrDelegate(
                     skippedCount = skippedCount,
                     failedCount = failed,
                     cancelled = wasCancelled,
+                    averageLevel = averageLevel,
                 )
                 _lastSafeZoneSummary.value = summary
                 val prefix = if (wasCancelled) "Cancelled after $processed/${targets.size}" else "Safe zones done"
                 val detail = buildString {
                     append("$prefix: $saved saved")
-                    if (crowded > 0) append(" • $crowded crowded")
+                    if (averageLevel != null) append(" (avg L$averageLevel)")
+                    if (crowded > 0) append(" • $crowded crowded (L0)")
                     if (failed > 0) append(" • $failed failed")
                     if (skippedCount > 0) append(" • $skippedCount skipped")
                 }
@@ -549,24 +568,26 @@ internal class TutorialTriageOcrDelegate(
                 }
                 when (outcome) {
                     is SafeZoneSolveOutcome.Found -> {
-                        tutorialRepository.updateStepSafeZone(
+                        val pctLevel = SlideLevel.fromAreaFraction(outcome.areaFraction)
+                        tutorialRepository.updateStepSafeZoneAndLevel(
                             tutorialId = step.tutorialId,
                             stepId = step.id,
                             safeZone = outcome.rect,
                             status = SafeZoneStatus.AUTO,
+                            level = pctLevel,
                         )
-                        val pct = (outcome.areaFraction * 100).toInt()
                         val padNote = if (outcome.usedTightPadding) " (tight fit)" else ""
-                        emitMessage(UiMessage.Snackbar("Safe zone saved: ${pct}% open area$padNote"))
+                        emitMessage(UiMessage.Snackbar("Safe zone saved: ${pctLevel}% open area (L$pctLevel)$padNote"))
                     }
                     is SafeZoneSolveOutcome.Crowded -> {
-                        tutorialRepository.updateStepSafeZone(
+                        tutorialRepository.updateStepSafeZoneAndLevel(
                             tutorialId = step.tutorialId,
                             stepId = step.id,
                             safeZone = null,
                             status = SafeZoneStatus.CROWDED,
+                            level = SlideLevel.DEFAULT,
                         )
-                        emitMessage(UiMessage.Snackbar("Screen too crowded for automatic safe zone — place one manually"))
+                        emitMessage(UiMessage.Snackbar("Screen too crowded — level set to 0, place zone manually"))
                     }
                 }
             } finally {
@@ -586,6 +607,20 @@ internal class TutorialTriageOcrDelegate(
                 stepId = step.id,
                 safeZone = safeZone,
                 status = if (safeZone != null) SafeZoneStatus.MANUAL else SafeZoneStatus.NONE,
+            )
+        }
+    }
+
+    fun updateStepLevel(
+        step: TutorialStepEntity,
+        level: Int,
+    ) {
+        val clamped = SlideLevel.clamp(level)
+        scope.launch {
+            tutorialRepository.updateStepLevel(
+                tutorialId = step.tutorialId,
+                stepId = step.id,
+                level = clamped,
             )
         }
     }

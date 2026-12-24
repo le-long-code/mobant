@@ -25,6 +25,7 @@ data class TutorialRepoStepManifest(
     val pixelWidth: Int? = null,
     val pixelHeight: Int? = null,
     val pixelSha256: String = "",
+    val level: Int = 0,
 )
 
 data class TutorialRepoManifest(

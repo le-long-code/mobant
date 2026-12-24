@@ -425,7 +425,8 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         actionInstruction: String,
         isIncluded: Boolean,
         focusRect: NormalizedFocusRect? = NormalizedFocusRect.fromStep(step),
-    ) = tutorialsController.saveTutorialStep(step, stepTitle, actionInstruction, isIncluded, focusRect)
+        level: Int = step.level,
+    ) = tutorialsController.saveTutorialStep(step, stepTitle, actionInstruction, isIncluded, focusRect, level)
     fun updateTutorialStepFocus(step: TutorialStepEntity, focusRect: NormalizedFocusRect?) =
         tutorialsController.updateTutorialStepFocus(step, focusRect)
     fun openSlideshow() = tutorialsController.openSlideshow()
@@ -449,6 +450,8 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
     fun setCaptureConsentMode(mode: CaptureConsentMode) = tutorialsController.setCaptureConsentMode(mode)
     fun setSmartCaptureConfig(config: SmartCaptureConfig) = tutorialsController.setSmartCaptureConfig(config)
     fun setTutorialSearchQuery(query: String) = tutorialsController.setTutorialSearchQuery(query)
+    fun setTutorialLevelFilterRange(minLevel: Int, maxLevel: Int) =
+        tutorialsController.setTutorialLevelFilterRange(minLevel, maxLevel)
     fun clearTutorialTriageReport() = tutorialsController.clearTutorialTriageReport()
     fun runTutorialTriage(tutorialId: Long) = tutorialsController.runTutorialTriage(tutorialId)
     fun excludeTutorialSteps(tutorialId: Long, stepIds: List<Long>) = tutorialsController.excludeTutorialSteps(tutorialId, stepIds)
@@ -471,6 +474,8 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
     fun detectSafeZoneForStep(step: TutorialStepEntity) = tutorialsController.detectSafeZoneForStep(step)
     fun updateTutorialStepSafeZone(step: TutorialStepEntity, safeZone: NormalizedFocusRect?) =
         tutorialsController.updateTutorialStepSafeZone(step, safeZone)
+    fun updateTutorialStepLevel(step: TutorialStepEntity, level: Int) =
+        tutorialsController.updateTutorialStepLevel(step, level)
     fun redactSensitiveTextOnStep(step: TutorialStepEntity, style: RedactionStyle = RedactionStyle.PIXELATE) =
         tutorialsController.redactSensitiveTextOnStep(step, style)
     fun createScreenCaptureConsentIntent(context: Context, mode: CaptureConsentMode): Intent =

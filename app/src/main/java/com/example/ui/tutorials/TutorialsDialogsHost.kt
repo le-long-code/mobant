@@ -221,6 +221,9 @@ internal fun TutorialsDialogsHost(
             projectTitle = selectedProject.title,
             slideCount = includedCount,
             totalStepCount = steps.size,
+            steps = steps,
+            filmstripLevelMin = tutorialState.levelFilterMin,
+            filmstripLevelMax = tutorialState.levelFilterMax,
             initialOptions = tutorialState.exportOptions,
             onDismiss = onDismissExportOptionsDialog,
             onRunBenchmark = {

@@ -1,5 +1,6 @@
 package com.example.data.export
 
+import com.example.capture.SlideLevel
 import com.example.data.local.TutorialProjectEntity
 import com.example.data.local.TutorialStepEntity
 import java.io.File
@@ -46,6 +47,7 @@ internal object PdfRepoHashAndJson {
         isIncluded: Boolean,
         ocrText: String,
         assetSha256: String,
+        level: Int = SlideLevel.DEFAULT,
     ): String {
         val canonical = buildString {
             append(stepUid).append('|')
@@ -59,6 +61,10 @@ internal object PdfRepoHashAndJson {
             append(if (isIncluded) '1' else '0').append('|')
             append(ocrText.trim()).append('|')
             append(assetSha256)
+            val clampedLevel = SlideLevel.clamp(level)
+            if (clampedLevel != SlideLevel.DEFAULT) {
+                append("|L").append(clampedLevel)
+            }
         }
         return sha256Bytes(canonical.toByteArray(Charsets.UTF_8))
     }
@@ -102,6 +108,7 @@ internal object PdfRepoHashAndJson {
                 isIncluded = step.isIncluded,
                 ocrText = step.ocrText,
                 assetSha256 = assetHash,
+                level = step.level,
             )
         }
         return computeProjectContentHash(
@@ -156,6 +163,7 @@ internal object PdfRepoHashAndJson {
                         if (step.pixelWidth != null) put("pixelWidth", step.pixelWidth) else put("pixelWidth", JSONObject.NULL)
                         if (step.pixelHeight != null) put("pixelHeight", step.pixelHeight) else put("pixelHeight", JSONObject.NULL)
                         if (step.pixelSha256.isNotEmpty()) put("pixelSha256", step.pixelSha256)
+                        put("level", SlideLevel.clamp(step.level))
                     },
                 )
             }
@@ -200,6 +208,7 @@ internal object PdfRepoHashAndJson {
                         pixelWidth = obj.optNullableInt("pixelWidth"),
                         pixelHeight = obj.optNullableInt("pixelHeight"),
                         pixelSha256 = obj.optString("pixelSha256", ""),
+                        level = SlideLevel.clamp(obj.optInt("level", SlideLevel.DEFAULT)),
                     ),
                 )
             }

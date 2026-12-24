@@ -1,5 +1,6 @@
 package com.example.ui.tutorials
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -47,6 +49,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.capture.SlideLevel
 import com.example.core.profile.EffectiveProfileFeatures
 import com.example.data.local.TutorialProjectEntity
 import com.example.data.local.TutorialStepEntity
@@ -82,6 +85,9 @@ internal fun TutorialProjectAndFilmstripPane(
     onOpenTriage: () -> Unit,
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
+    levelFilterMin: Int,
+    levelFilterMax: Int,
+    onLevelFilterChange: (Int, Int) -> Unit,
     undoExcludedCount: Int,
     onUndoBulkExclude: () -> Unit,
     isIndexingOcr: Boolean,
@@ -96,17 +102,20 @@ internal fun TutorialProjectAndFilmstripPane(
     var actionsExpanded by remember(isSidebar) { mutableStateOf(!isSidebar) }
     var showSearchField by remember(isSidebar) { mutableStateOf(!isSidebar) }
     var reorderMode by rememberSaveable(isSplitPane) { mutableStateOf(isSplitPane) }
+    var showLevelFilterPanel by rememberSaveable { mutableStateOf(false) }
 
-    val filteredSteps = remember(steps, searchQuery) {
+    val isLevelFilterActive = SlideLevel.isRangeActive(levelFilterMin, levelFilterMax)
+    val isAnyFilterActive = searchQuery.isNotBlank() || isLevelFilterActive
+
+    val filteredSteps = remember(steps, searchQuery, levelFilterMin, levelFilterMax) {
         val q = searchQuery.trim().lowercase()
-        if (q.isEmpty()) {
-            steps
-        } else {
-            steps.filter { step ->
+        steps.filter { step ->
+            val matchesQuery = q.isEmpty() ||
                 step.stepTitle.lowercase().contains(q) ||
-                    step.actionInstruction.lowercase().contains(q) ||
-                    step.ocrText.lowercase().contains(q)
-            }
+                step.actionInstruction.lowercase().contains(q) ||
+                step.ocrText.lowercase().contains(q)
+            val matchesLevel = SlideLevel.matchesRange(step.level, levelFilterMin, levelFilterMax)
+            matchesQuery && matchesLevel
         }
     }
 
@@ -268,7 +277,7 @@ internal fun TutorialProjectAndFilmstripPane(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = if (searchQuery.isBlank()) {
+                text = if (!isAnyFilterActive) {
                     if (isSidebar) "#${steps.size}" else "Slides (${steps.size})"
                 } else {
                     "${displayedSteps.size}/${steps.size}"
@@ -316,7 +325,30 @@ internal fun TutorialProjectAndFilmstripPane(
                     modifier = Modifier.testTag("tutorial_open_triage_chip"),
                 )
             }
-            if (isAwayFromLatest && displayedSteps.isNotEmpty() && searchQuery.isBlank()) {
+            if (steps.isNotEmpty()) {
+                FilterChip(
+                    selected = showLevelFilterPanel || isLevelFilterActive,
+                    onClick = { showLevelFilterPanel = !showLevelFilterPanel },
+                    label = {
+                        Text(
+                            if (isLevelFilterActive) {
+                                SlideLevel.formatRangeLabel(levelFilterMin, levelFilterMax)
+                            } else {
+                                "Level"
+                            },
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Tune,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                    modifier = Modifier.testTag("tutorial_level_filter_chip"),
+                )
+            }
+            if (isAwayFromLatest && displayedSteps.isNotEmpty() && !isAnyFilterActive) {
                 TextButton(
                     onClick = {
                         coroutineScope.launch {
@@ -339,6 +371,18 @@ internal fun TutorialProjectAndFilmstripPane(
             }
         }
 
+        AnimatedVisibility(visible = showLevelFilterPanel && steps.isNotEmpty()) {
+            SlideLevelRangeFilterPanel(
+                minLevel = levelFilterMin,
+                maxLevel = levelFilterMax,
+                matchedCount = displayedSteps.size,
+                totalCount = steps.size,
+                onRangeChange = onLevelFilterChange,
+                title = "Level",
+                tagPrefix = "tutorial_filmstrip_level",
+            )
+        }
+
         // Edit Mode Step Filmstrip (reordering arrows are opt-in on compact/sidebar widths)
         LazyColumn(
             state = listState,
@@ -356,16 +400,34 @@ internal fun TutorialProjectAndFilmstripPane(
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(
-                            text = if (isSidebar) {
-                                "No steps yet. Switch to Record or add a source."
-                            } else {
-                                "No steps yet. Switch to Record mode for live screen capture, or tap 'Add Source' for Camera Stream, Video Frames, Photos, Clipboard, Documents, or Title Cards."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        Column(
                             modifier = Modifier.padding(14.dp),
-                        )
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = when {
+                                    steps.isNotEmpty() && isAnyFilterActive ->
+                                        "No slides match the current search and level filter."
+                                    isSidebar ->
+                                        "No steps yet. Switch to Record or add a source."
+                                    else ->
+                                        "No steps yet. Switch to Record mode for live screen capture, or tap 'Add Source' for Camera Stream, Video Frames, Photos, Clipboard, Documents, or Title Cards."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (steps.isNotEmpty() && isAnyFilterActive) {
+                                TextButton(
+                                    onClick = {
+                                        onSearchQueryChange("")
+                                        onLevelFilterChange(SlideLevel.MIN, SlideLevel.MAX)
+                                    },
+                                    modifier = Modifier.testTag("tutorial_reset_filters_button"),
+                                ) {
+                                    Text("Reset Filters")
+                                }
+                            }
+                        }
                     }
                 }
             } else {

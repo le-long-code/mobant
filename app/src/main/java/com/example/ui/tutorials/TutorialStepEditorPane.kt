@@ -59,6 +59,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.capture.RedactionStyle
+import com.example.capture.SlideLevel
 import com.example.capture.TextFreeSafeZoneSolver
 import com.example.data.local.TutorialStepEntity
 import com.example.ui.viewmodel.MobantViewModel
@@ -91,6 +92,7 @@ fun TutorialStepEditorPane(
     var safeZoneDraft by remember(step.id, step.safeZoneX, step.safeZoneY, step.safeZoneWidth, step.safeZoneHeight) {
         mutableStateOf(NormalizedFocusRect.fromStepSafeZone(step))
     }
+    var levelDraft by remember(step.id, step.level) { mutableStateOf(SlideLevel.clamp(step.level)) }
     var activeOverlayLayer by remember(step.id) { mutableStateOf(OverlayVisualStyle.SPOTLIGHT) }
     var dimmedBackdropPreview by remember(step.id) { mutableStateOf(true) }
     val tutorialUiState by viewModel.tutorialsController.uiState.collectAsStateWithLifecycle()
@@ -101,6 +103,7 @@ fun TutorialStepEditorPane(
         includedDraft = step.isIncluded
         focusRectDraft = NormalizedFocusRect.fromStep(step)
         safeZoneDraft = NormalizedFocusRect.fromStepSafeZone(step)
+        levelDraft = SlideLevel.clamp(step.level)
     }
 
     val context = LocalContext.current
@@ -348,6 +351,17 @@ fun TutorialStepEditorPane(
                 )
             }
 
+            StepLevelEditorPanel(
+                level = levelDraft,
+                safeZoneAreaPct = safeZoneDraft?.let {
+                    SlideLevel.fromAreaFraction(TextFreeSafeZoneSolver.computeAreaFraction(it))
+                },
+                onLevelCommit = { updatedLevel ->
+                    levelDraft = updatedLevel
+                    viewModel.updateTutorialStepLevel(step, updatedLevel)
+                },
+            )
+
             OutlinedTextField(
                 value = titleDraft,
                 onValueChange = { titleDraft = it },
@@ -416,6 +430,7 @@ fun TutorialStepEditorPane(
                             actionInstruction = instructionDraft,
                             isIncluded = includedDraft,
                             focusRect = focusRectDraft,
+                            level = levelDraft,
                         )
                     },
                     modifier = Modifier.testTag("tutorial_save_step_button"),

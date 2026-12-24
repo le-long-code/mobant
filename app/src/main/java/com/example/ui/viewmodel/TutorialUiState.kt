@@ -29,6 +29,8 @@ data class TutorialUiState(
     val exportOptions: TutorialPdfExportOptions = TutorialPdfExportOptions(),
     val exportResult: TutorialExportResult? = null,
     val stepSearchQuery: String = "",
+    val levelFilterMin: Int = 0,
+    val levelFilterMax: Int = 100,
     val isRunningTriage: Boolean = false,
     val triageProgressText: String = "",
     val triageReport: TutorialTriageReport? = null,
@@ -53,4 +55,7 @@ data class TutorialUiState(
     val benchmarkProgressText: String = "",
     val benchmarkReport: TutorialPatchBenchmarkReport? = null,
     val isBenchmarkDialogOpen: Boolean = false,
-)
+) {
+    val isLevelFilterActive: Boolean
+        get() = levelFilterMin > 0 || levelFilterMax < 100
+}

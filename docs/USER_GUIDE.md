@@ -114,7 +114,7 @@ Tap **Triage** above the step filmstrip to clean up large decks without risking 
 - **Scan Slides / Re-scan:** Analyzes every slide on-device and flags `BLANK`, `DUP` (near-duplicate), `REVISIT` (earlier match), and `BURST` (intermediate burst frame) slides.
 - **Non-Destructive Exclude + Undo:** Select flagged slides and tap **Exclude Selected** to hide them from exports and playback. An **Undo** banner appears immediately after bulk exclusions.
 - **Restore & Purge:** Tap **Restore** to re-include all excluded slides, or **Purge** (with confirmation) to permanently remove excluded steps and re-index the remaining sequence.
-- **Auto-Focus & Bulk OCR:** Apply suggested **Auto-Focus** spotlight boxes to steps that do not have manual callouts, or tap **Index Text (OCR)** to extract searchable text across all unindexed slides.
+- **Auto-Focus, Safe Zones & Bulk OCR:** Apply suggested **Auto-Focus** spotlight boxes to steps without manual callouts, run batch **Safe Zones** (text-free rectangle detection) to find open areas and automatically score each slide's `0–100` level (with **Avg L&lt;N&gt;** and **Crowded (L0)** summary pills), or tap **Index Text (OCR)** to extract searchable text across all unindexed slides.
 
 ### Offline OCR Search, Auto-Focus & Privacy Redaction
 Powered by bundled **ML Kit Text Recognition (`16.0.1`)**, running 100% offline with zero cloud cost:
@@ -138,19 +138,28 @@ A segmented **Record / Edit** toggle at the top separates capture monitoring fro
   - When returning to **Edit** mid-recording, a slim top banner (`Recording live • N saved`) jumps back to **Record** in one tap.
   - On compact/sidebar widths, move up/down arrows stay tucked behind a **Reorder** toggle chip, search collapses to an icon toggle, and the step editor header uses compact icon actions.
 
+### Slide Levels (`0–100`) & Range Filtering
+Every tutorial slide stores an open-surface **level** from `0` to `100` (displayed as an **`L<N>`** badge in the Filmstrip and Overview Grid):
+- **Default & Batch Rules:** New slides start at **`0`**. Running batch (or single-step) **Safe Zones** sets the level to the rounded percentage of the detected text-free rectangle surface relative to the full image surface. Slides marked **`CROWDED`** are set to **`0`**; failed OCR/IO scans leave the existing level unchanged.
+- **Manual Editing:** In the **Step Editor**, adjust the slide level with the slider (commits on release), tap quick presets (`0`, `25`, `50`, `75`, `100`), or tap **Match Zone (`N%`)** to sync with the saved safe-zone rectangle. Dragging the safe-zone rectangle manually does **not** overwrite a manual level.
+- **Independent Range Filters (`All`, `Crowded (0)`, `Open (25+)`, `Spacious (50+)`, `Reset`):**
+  - **Filmstrip:** Tap the **Level** chip to expand the dual-thumb `0–100` range slider (combines with search; shows **Reset Filters** when empty).
+  - **Slideshow Overview Grid:** Independent **Level** filter chip and range slider scoped to the overview sheet.
+  - **Export Dialog:** Dedicated **Export Level Range** slider with live match/zone counts and a 1-tap **Use Filmstrip Range** shortcut when the Filmstrip filter is active and differs.
+
 ### Editing, Slideshow Player & Exporting
-- **Step Editor:** Update step titles, action instructions, include/exclude toggle, reorder steps up/down, delete steps, and draw normalized **Spotlight Callout** rectangles with dimmed backdrops.
+- **Step Editor:** Update step titles, action instructions, include/exclude toggle, slide **Level (`0–100`)**, reorder steps up/down, delete steps, and draw normalized **Spotlight Callout** or text-free safe-zone rectangles with dimmed backdrops.
 - **Slideshow Player (Built for Large Decks):**
   - **Interactive Scrubber & Filmstrip:** Drag the seek slider for instant positioning with a live **`#index` + title** preview pill, or browse the toggleable thumbnail filmstrip (far jumps snap immediately without long animations).
-  - **Overview Grid (`SLIDE X / Y` chip or `G` / `O`):** Open a responsive contact sheet of all slides with **First / Last** jumps, search by title/note/OCR/`#number`, and **All / Spotlight / Notes / OCR** filter chips.
+  - **Overview Grid (`SLIDE X / Y` chip or `G` / `O`):** Open a responsive contact sheet of all slides with **First / Last** jumps, search by title/note/OCR/`#number`, **All / Spotlight / Notes / OCR** chips, the **Level (`0–100`)** range filter, and **`L<N>`** badges on each tile.
   - **Zoom & Spotlight Toggle:** Pinch to zoom/pan or double-tap (`1×` / `2.2×`) to inspect small UI details (pager swiping pauses automatically while zoomed), and toggle Spotlight dimming on/off (**`S`**).
   - **Hands-Free Auto-Play:** Play/pause with a linear progress bar, cycle intervals (`2s`, `4s`, `6s`, `10s`), and toggle **Loop** (**`P`**).
   - **Fullscreen Presentation Mode (`F` or fullscreen icon):** Hides Android status and navigation bars in immersive mode (swipe edge to peek bars), spans edge-to-edge, hides overlays (tap center to show/hide controls without leaving fullscreen), and keeps the screen awake (also kept awake during auto-play). Exit with **Back**, **Esc**, **F**, or closing the player to restore system bars cleanly.
   - **Keyboard Shortcuts:** `← / → / Space / Enter / PgUp / PgDn` navigate, `Home / End` jump first/last, `F` fullscreen, `G / O` overview grid, `P` auto-play, `S` spotlight toggle, `R / Z` reset zoom, and `Esc` steps back cleanly (Grid → Reset Zoom → Exit Fullscreen → Close).
-- **Export PDF, Markdown & ZIP:** Choose **PDF & MD**, **ZIP Archive** (single `.zip` containing PDF, Markdown, and images), or **PDF, MD & ZIP** into `/tutorials` (and logs the handoff to File Manager):
-  - **Content Mode:** `Full Walkthrough` (screenshot, spotlight, title, instructions, header/footer) or `Images Only` (clean screenshots only).
-  - **Orientation:** `Auto`, `Portrait`, or `Landscape`.
-  - **Page Size Preset:** `A4`, `US Letter`, `1080p Slide`, or `Native Image`.
+- **Export PDF, Markdown, ZIP & Cropped Free-Zone ZIP:** Choose **PDF & MD**, **ZIP Archive** (single `.zip` containing PDF, Markdown, and images), **PDF, MD & ZIP**, or **Cropped ZIP** into `/tutorials` (and logs the handoff to File Manager):
+  - **Level Range Filtering (All Formats):** Every format filters exported slides to your chosen `[minLevel..maxLevel]` range (confirm disables if zero slides qualify). Markdown records the `Level Filter` header (when active) and `- **Level:** N/100` per step; visual PDF pages stay uncluttered, while embedded round-trip manifests store every step's `level`.
+  - **Cropped Free-Zone Images ZIP (`Cropped ZIP`):** Packs filtered slide images cropped to each slide's saved text-free rectangle into `<slug>_crops_xxxxx/` containing `images/step_XX_<name>_{crop|full}.{png|jpg}` and `index.json` metadata. Choose **PNG** or **JPEG**, and optionally toggle **Include slides without free zone** (off by default to skip unzoned slides; on exports full original images as fallback).
+  - **Walkthrough Layout Options:** `Full Walkthrough` or `Images Only`; Orientation `Auto`, `Portrait`, or `Landscape`; Page Size `A4`, `US Letter`, `1080p Slide`, or `Native Image`.
 
 ---
 

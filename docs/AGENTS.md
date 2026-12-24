@@ -33,7 +33,7 @@ This document is the authoritative contract for AI coding agents (including Goog
 3. **Plugin Registration via `MiniAppModule`:** Register new mini-apps in `MiniAppRegistry.modules` (`core/miniapp/MiniAppModule.kt`) rather than hardcoding tabs or Hub cards directly in `MobantApp` or `HubMiniAppScreen`.
 4. **Cross-Mini-App Handoff Contract:** Mini-apps MUST interact through `MobantViewModel` handoff methods and record events in `HandoffEventEntity` (`fromMiniApp`, `toMiniApp`, `actionLabel`, `artifactName`).
 5. **Android 14–17 Foreground Service Safety:** In `TutorialCaptureService`, always call `startForeground()` with `FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION` **before** `getMediaProjection()`, and register `MediaProjection.Callback` before `createVirtualDisplay()`. Request `POST_NOTIFICATIONS` at runtime on API 33+. Keep `ACTION_UPDATE_SMART_CONFIG` extras in sync with `SmartCaptureConfig`.
-6. **Room Migration Discipline:** `MobantDatabase` is at **version 9** (`MIGRATION_1_2` through `MIGRATION_8_9`). Never use destructive fallback; always add an explicit `Migration(from, to)` and register it in `MobantDatabase.getInstance(...)`.
+6. **Room Migration Discipline:** `MobantDatabase` is at **version 11** (`MIGRATION_1_2` through `MIGRATION_10_11`). Never use destructive fallback; always add an explicit `Migration(from, to)` and register it in `MobantDatabase.getInstance(...)`.
 6b. **Remote Servers Security Invariants:** Store passwords, SSH private keys, passphrases, and API tokens exclusively inside `RemoteSecretVault` (`AndroidKeyStore` AES-256-GCM, excluded from `backup_rules.xml` and `data_extraction_rules.xml`) — never in Room columns, logs, or `HandoffEventEntity`. Enforce strict TOFU host-key pinning on SSH/SFTP (`evaluateTofuStatus`) and strict TLS verification on HTTPS (cleartext `http://` blocked unless explicitly opted in for trusted LANs).
 7. **Offline ML Kit & Redaction Invariants:**
    - Use bundled `com.google.mlkit:text-recognition:16.0.1` (`OcrAndRedactionEngine`) for on-device OCR—never require network access or cloud API keys for baseline OCR or PII redaction.
@@ -49,12 +49,12 @@ This document is the authoritative contract for AI coding agents (including Goog
 ### Workspace Folders (`WorkspaceStorageEngine.DEFAULT_FOLDERS`)
 `captures`, `qr_scans`, `notes`, `imports`, `tutorials` (plus user-created sanitized folders). All paths are resolved relative to `filesDir/mobant_workspace/` with canonical path-traversal validation (including `ZipArchiveExtractor` for `ZIP`/`7Z` archives).
 
-### Room Entities (`MobantDatabase`, v9)
+### Room Entities (`MobantDatabase`, v11)
 - **`WorkspaceArtifactEntity` (`workspace_artifacts`):** `name`, `folderName`, `relativePath`, `kind` (`PHOTO | VIDEO | QR_ARTIFACT | DOCUMENT | OTHER`), `mimeType`, `sizeBytes`, `sourceMiniApp` (e.g., `CAMERA | FILES | IMPORT | SAF_IMPORT | TUTORIALS | CAMERA_STREAM | VIDEO_FRAME | TITLE_CARD | REDACTION | PDF_STUDIO | REMOTE_SERVERS | UPDATES | SYSTEM`), `metadataSummary`, `tags`.
 - **`PinnedFolderEntity` (`pinned_folders`):** `treeUri`, `displayName`, `pinnedAtEpochMs`.
 - **`HandoffEventEntity` (`handoff_events`):** `fromMiniApp`, `toMiniApp`, `actionLabel`, `artifactName`, `timestampEpochMs`.
 - **`TutorialProjectEntity` (`tutorial_projects`):** `title`, `targetAppName`, `sessionFolder`, `status` (`DRAFT | CAPTURING | PAUSED`), `captureIntervalMs` (`100L..60_000L`, default `10_000L`), `tutorialUid`, `revision`, `lastSyncedHash`, `lastSyncedRevision`, `lastSyncedPdfPath`.
-- **`TutorialStepEntity` (`tutorial_steps`):** FK `tutorialId` (`ON DELETE CASCADE`), `orderIndex`, `artifactId`, `imageRelativePath`, `stepTitle`, `actionInstruction`, normalized spotlight (`focusX`, `focusY`, `focusWidth`, `focusHeight`), `isIncluded`, `ocrText` (v5), `ocrStatus` (v5), `stepUid` (v6), `sourceContentHash` (v6).
+- **`TutorialStepEntity` (`tutorial_steps`):** FK `tutorialId` (`ON DELETE CASCADE`), `orderIndex`, `artifactId`, `imageRelativePath`, `stepTitle`, `actionInstruction`, normalized spotlight (`focusX`, `focusY`, `focusWidth`, `focusHeight`), `isIncluded`, `ocrText` (v5), `ocrStatus` (v5), `stepUid` (v6), `sourceContentHash` (v6), normalized safe-zone (`safeZoneX`, `safeZoneY`, `safeZoneWidth`, `safeZoneHeight`, `safeZoneStatus`, v10), `level` (`0..100`, default `0`, v11).
 - **`ImageEditRecipeEntity` (`image_edit_recipes`, v4):** `sourceKey` (PK), `displayName`, `recipeJson`, `exportFormat` (`PNG | JPEG | WEBP`), `exportQuality`, `exportResize`, `updatedAtEpochMs`.
 - **`PdfEditRecipeEntity` (`pdf_edit_recipes`, v7):** `sourceKey` (PK), `displayName`, `recipeJson`, `exportPreset`, `hasEmbeddedManifest`, `pageCount`, `updatedAtEpochMs`.
 - **`TextDocumentEntity` (`text_documents`, v8):** `sourceKey` (PK), `sourceType`, `uriOrPath`, `displayName`, `format`, `isPinned`, `contentHash`, `sizeBytes`, `lineEnding`, `hasBom`, `lastCursorIndex`, `isReadOnly`, `lastOpenedAtEpochMs`, `draftText`, `updatedAtEpochMs`.
@@ -71,8 +71,11 @@ This document is the authoritative contract for AI coding agents (including Goog
 }
 ```
 
-### Tutorial Export Options (`TutorialExporter`)
-- **`TutorialExportFormat`:** `PDF_AND_MD` | `ZIP_ARCHIVE` | `PDF_MD_AND_ZIP`
+### Tutorial Export Options (`TutorialExporter` & `TutorialCroppedZoneZipExporter`)
+- **`TutorialExportFormat`:** `PDF_AND_MD` | `ZIP_ARCHIVE` | `PDF_MD_AND_ZIP` | `CROPPED_IMAGES_ZIP`
+- **`CropImageFormat`:** `PNG` | `JPEG` (used by `CROPPED_IMAGES_ZIP` with `includeUnzonedFallback = false` default)
+- **Level Range Filter (`minLevel..maxLevel`):** Applied to visual outputs across all formats; Markdown writes `Level Filter` (when filtered) and `- **Level:** N/100` per step. Embedded `mobant_manifest.json` saves `"level"` clamped `0..100` (`optInt("level", 0)` fallback) and `computeStepHash` appends `"|L<n>"` only when `n != 0` to keep legacy level-0 deck hashes invariant.
+- **Cropped Free-Zone Archive (`mobant.cropped_zones/v1`):** Writes `<rootFolder>/images/step_XX_<name>_{crop|full}.{png|jpg}` and `<rootFolder>/index.json` using EXIF-aware streaming bitmap crop + `recycle()` in `finally`. Keep crop math pure Kotlin inside `SlideLevelAndCropMath.kt` (`>= 1x1` in-bounds clamping).
 - **`PdfContentMode`:** `FULL_WALKTHROUGH` | `IMAGES_ONLY`
 - **`PdfPageOrientation`:** `AUTO` | `PORTRAIT` | `LANDSCAPE`
 - **`PdfPageSizePreset`:** `A4` (`595×842 pt`) | `LETTER` (`612×792 pt`) | `SCREEN_1080P` (`1080×1920 px`) | `NATIVE_IMAGE` (source dimensions, capped at `2048 px` long edge)

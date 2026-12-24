@@ -170,6 +170,10 @@ internal fun TutorialStepFilmstripRow(
                             )
                         }
                     }
+                    SlideLevelBadge(
+                        level = step.level,
+                        modifier = Modifier.testTag("tutorial_step_level_badge_${step.id}"),
+                    )
                 }
                 Text(
                     text = step.stepTitle,

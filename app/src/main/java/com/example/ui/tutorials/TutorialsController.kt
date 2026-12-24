@@ -155,6 +155,8 @@ class TutorialsController(
             exportOptions = exportMeta.exportOptions,
             exportResult = exportMeta.exportResult,
             stepSearchQuery = smartMeta.searchQuery,
+            levelFilterMin = smartMeta.levelFilterMin,
+            levelFilterMax = smartMeta.levelFilterMax,
             isRunningTriage = smartMeta.isRunningTriage,
             triageProgressText = smartMeta.triageProgressText,
             triageReport = smartMeta.triageReport,
@@ -318,6 +320,7 @@ class TutorialsController(
         actionInstruction: String,
         isIncluded: Boolean,
         focusRect: NormalizedFocusRect? = NormalizedFocusRect.fromStep(step),
+        level: Int = step.level,
     ) {
         scope.launch {
             tutorialRepository.updateStep(
@@ -329,6 +332,7 @@ class TutorialsController(
                 focusY = focusRect?.y,
                 focusWidth = focusRect?.width,
                 focusHeight = focusRect?.height,
+                level = level,
             )
             emitMessage(UiMessage.Snackbar("Saved Step ${step.orderIndex + 1}"))
         }
@@ -417,6 +421,8 @@ class TutorialsController(
 
     // Smart triage, OCR, and redaction delegations
     fun setTutorialSearchQuery(query: String) = triageOcrDelegate.setSearchQuery(query)
+    fun setTutorialLevelFilterRange(minLevel: Int, maxLevel: Int) =
+        triageOcrDelegate.setLevelFilterRange(minLevel, maxLevel)
     fun clearTutorialTriageReport() = triageOcrDelegate.clearTriageReport()
     fun runTutorialTriage(tutorialId: Long) = triageOcrDelegate.runTriage(tutorialId)
     fun excludeTutorialSteps(tutorialId: Long, stepIds: List<Long>) = triageOcrDelegate.excludeSteps(tutorialId, stepIds)
@@ -439,6 +445,8 @@ class TutorialsController(
     fun detectSafeZoneForStep(step: TutorialStepEntity) = triageOcrDelegate.detectSafeZoneForStep(step)
     fun updateTutorialStepSafeZone(step: TutorialStepEntity, safeZone: NormalizedFocusRect?) =
         triageOcrDelegate.updateStepSafeZoneManual(step, safeZone)
+    fun updateTutorialStepLevel(step: TutorialStepEntity, level: Int) =
+        triageOcrDelegate.updateStepLevel(step, level)
     fun redactSensitiveTextOnStep(step: TutorialStepEntity, style: RedactionStyle = RedactionStyle.PIXELATE) =
         triageOcrDelegate.redactSensitiveTextOnStep(step, style)
 

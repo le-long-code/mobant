@@ -51,6 +51,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.capture.SlideLevel
+import com.example.data.export.TutorialExportFormat
 import com.example.data.export.TutorialExportResult
 import com.example.data.local.PinnedFolderEntity
 import com.example.data.local.WorkspaceArtifactEntity
@@ -104,7 +106,15 @@ fun TutorialExportReadyDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Slideshow Exported") },
+        title = {
+            Text(
+                if (result.options.exportFormat == TutorialExportFormat.CROPPED_IMAGES_ZIP) {
+                    "Cropped Zones Exported"
+                } else {
+                    "Slideshow Exported"
+                },
+            )
+        },
         text = {
             Column(
                 modifier = Modifier
@@ -112,8 +122,33 @@ fun TutorialExportReadyDialog(
                     .testTag("tutorial_export_dialog"),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                val rangeNote = if (result.options.isLevelFiltered) {
+                    " • ${SlideLevel.formatRangeLabel(result.options.minLevel, result.options.maxLevel)}"
+                } else {
+                    ""
+                }
+                val summaryText = if (result.options.exportFormat == TutorialExportFormat.CROPPED_IMAGES_ZIP) {
+                    buildString {
+                        append("Exported ${result.zipImageCount} image(s) for \"${result.projectTitle}\" ")
+                        append("(${result.croppedCount} cropped")
+                        if (result.fallbackFullImageCount > 0) {
+                            append(", ${result.fallbackFullImageCount} full fallback")
+                        }
+                        if (result.skippedNoZoneCount > 0) {
+                            append(", ${result.skippedNoZoneCount} skipped without zone")
+                        }
+                        if (result.failedCropCount > 0) {
+                            append(", ${result.failedCropCount} failed")
+                        }
+                        append("$rangeNote) into /tutorials.")
+                    }
+                } else {
+                    "Exported ${result.slideCount} active slide(s) for \"${result.projectTitle}\" " +
+                        "(${result.options.exportFormat.label} • ${result.options.contentMode.label}, " +
+                        "${result.options.pageSizePreset.label}, ${result.options.orientation.label}$rangeNote) into /tutorials."
+                }
                 Text(
-                    "Exported ${result.slideCount} active slide(s) for \"${result.projectTitle}\" (${result.options.exportFormat.label} • ${result.options.contentMode.label}, ${result.options.pageSizePreset.label}, ${result.options.orientation.label}) into /tutorials.",
+                    summaryText,
                     style = MaterialTheme.typography.bodyMedium,
                 )
 
@@ -194,7 +229,11 @@ fun TutorialExportReadyDialog(
                                     )
                                     val folder = result.zipRootFolderName ?: zipArtifact.name.removeSuffix(".zip")
                                     Text(
-                                        text = "Unzips into subfolder: $folder/ (${result.zipImageCount} image(s))",
+                                        text = if (result.options.exportFormat == TutorialExportFormat.CROPPED_IMAGES_ZIP) {
+                                            "Unzips into subfolder: $folder/ (${result.croppedCount} cropped, ${result.fallbackFullImageCount} full + index.json)"
+                                        } else {
+                                            "Unzips into subfolder: $folder/ (${result.zipImageCount} image(s))"
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )

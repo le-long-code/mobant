@@ -1,6 +1,8 @@
 package com.example.ui.tutorials
 
+import com.example.capture.SlideLevel
 import com.example.data.export.RepoAssetEncoding
+import com.example.data.export.TutorialExportFormat
 import com.example.data.export.TutorialExportResult
 import com.example.data.export.TutorialPatchBenchmarkReport
 import com.example.data.export.TutorialPdfExportOptions
@@ -102,9 +104,16 @@ internal class TutorialExportBenchmarkDelegate(
         options: TutorialPdfExportOptions = _pdfExportOptions.value,
     ) {
         if (_isExportingTutorial.value) return
-        val includedSteps = selectedProjectStepsProvider().filter { it.isIncluded }
+        val includedSteps = selectedProjectStepsProvider().filter {
+            it.isIncluded && SlideLevel.matchesRange(it.level, options.minLevel, options.maxLevel)
+        }
         if (includedSteps.isEmpty()) {
-            emitMessage(UiMessage.Snackbar("Include at least 1 step before exporting"))
+            val msg = if (options.isLevelFiltered) {
+                "No included slides match level range ${options.minLevel}–${options.maxLevel}"
+            } else {
+                "Include at least 1 step before exporting"
+            }
+            emitMessage(UiMessage.Snackbar(msg))
             return
         }
         _pdfExportOptions.value = options
@@ -118,6 +127,8 @@ internal class TutorialExportBenchmarkDelegate(
                 _tutorialExportResult.value = result
                 val primary = result.primaryArtifact
                 val message = when {
+                    result.options.exportFormat == TutorialExportFormat.CROPPED_IMAGES_ZIP ->
+                        "Exported Cropped ZIP (${result.croppedCount} cropped, ${result.fallbackFullImageCount} full) to /tutorials"
                     result.zipArtifact != null && result.pdfArtifact != null ->
                         "Exported PDF, MD & ZIP (${result.slideCount} slides) to /tutorials"
                     result.zipArtifact != null ->

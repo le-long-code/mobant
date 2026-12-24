@@ -3,6 +3,7 @@ package com.example.data.repository
 import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
+import com.example.capture.SlideLevel
 import com.example.core.miniapp.ArtifactKind
 import com.example.data.export.PdfImportConflictResolution
 import com.example.data.export.PdfImportInspection
@@ -159,6 +160,7 @@ internal class TutorialPdfRepoDelegate(
                         isIncluded = item.isIncluded,
                         ocrText = item.ocrText,
                         ocrStatus = item.ocrStatus,
+                        level = SlideLevel.clamp(item.level),
                         sourceContentHash = item.assetSha256,
                     )
                     tutorialDao.updateStep(updated)
@@ -181,6 +183,7 @@ internal class TutorialPdfRepoDelegate(
                         isIncluded = item.isIncluded,
                         ocrText = item.ocrText,
                         ocrStatus = item.ocrStatus,
+                        level = SlideLevel.clamp(item.level),
                         stepUid = item.stepUid,
                         sourceContentHash = item.assetSha256,
                     )
@@ -227,6 +230,7 @@ internal class TutorialPdfRepoDelegate(
                     isIncluded = item.isIncluded,
                     ocrText = item.ocrText,
                     ocrStatus = item.ocrStatus,
+                    level = SlideLevel.clamp(item.level),
                     stepUid = stepUidToUse,
                     sourceContentHash = item.assetSha256,
                 )

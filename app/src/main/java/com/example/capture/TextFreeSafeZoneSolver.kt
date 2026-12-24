@@ -59,6 +59,7 @@ data class SafeZoneBatchSummary(
     val skippedCount: Int,
     val failedCount: Int,
     val cancelled: Boolean = false,
+    val averageLevel: Int? = null,
 )
 
 /**

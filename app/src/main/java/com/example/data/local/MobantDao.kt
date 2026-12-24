@@ -127,6 +127,31 @@ interface TutorialDao {
         safeZoneHeight: Float?,
         safeZoneStatus: String,
     )
+
+    @Query(
+        """
+        UPDATE tutorial_steps
+        SET safeZoneX = :safeZoneX,
+            safeZoneY = :safeZoneY,
+            safeZoneWidth = :safeZoneWidth,
+            safeZoneHeight = :safeZoneHeight,
+            safeZoneStatus = :safeZoneStatus,
+            level = :level
+        WHERE id = :stepId
+        """,
+    )
+    suspend fun updateStepSafeZoneAndLevel(
+        stepId: Long,
+        safeZoneX: Float?,
+        safeZoneY: Float?,
+        safeZoneWidth: Float?,
+        safeZoneHeight: Float?,
+        safeZoneStatus: String,
+        level: Int,
+    )
+
+    @Query("UPDATE tutorial_steps SET level = :level WHERE id = :stepId")
+    suspend fun updateStepLevel(stepId: Long, level: Int)
 }
 
 @Dao

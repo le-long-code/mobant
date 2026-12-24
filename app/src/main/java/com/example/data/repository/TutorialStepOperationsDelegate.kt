@@ -1,6 +1,7 @@
 package com.example.data.repository
 
 import android.graphics.Bitmap
+import com.example.capture.SlideLevel
 import com.example.core.miniapp.ArtifactKind
 import com.example.data.local.TutorialDao
 import com.example.data.local.TutorialStepEntity
@@ -105,6 +106,43 @@ internal class TutorialStepOperationsDelegate(
         }
     }
 
+    suspend fun updateStepSafeZoneAndLevel(
+        tutorialId: Long,
+        stepId: Long,
+        safeZone: NormalizedFocusRect?,
+        status: String,
+        level: Int,
+        touchParentProject: Boolean = true,
+    ) = withContext(Dispatchers.IO) {
+        tutorialDao.updateStepSafeZoneAndLevel(
+            stepId = stepId,
+            safeZoneX = safeZone?.x,
+            safeZoneY = safeZone?.y,
+            safeZoneWidth = safeZone?.width,
+            safeZoneHeight = safeZone?.height,
+            safeZoneStatus = status,
+            level = SlideLevel.clamp(level),
+        )
+        if (touchParentProject) {
+            touchProject(tutorialId)
+        }
+    }
+
+    suspend fun updateStepLevel(
+        tutorialId: Long,
+        stepId: Long,
+        level: Int,
+        touchParentProject: Boolean = true,
+    ) = withContext(Dispatchers.IO) {
+        tutorialDao.updateStepLevel(
+            stepId = stepId,
+            level = SlideLevel.clamp(level),
+        )
+        if (touchParentProject) {
+            touchProject(tutorialId)
+        }
+    }
+
     suspend fun applyAutoFocusSuggestions(
         tutorialId: Long,
         suggestions: Map<Long, NormalizedFocusRect>,
@@ -164,6 +202,7 @@ internal class TutorialStepOperationsDelegate(
             safeZoneWidth = null,
             safeZoneHeight = null,
             safeZoneStatus = "",
+            level = SlideLevel.DEFAULT,
         )
         tutorialDao.updateStep(updated)
         tutorialDao.updateProject(project.copy(updatedAtEpochMs = System.currentTimeMillis()))

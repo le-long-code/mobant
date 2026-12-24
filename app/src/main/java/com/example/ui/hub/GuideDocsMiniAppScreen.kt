@@ -194,8 +194,9 @@ private fun UserGuideSection() {
             "Smart Capture Filters & Guardrails: Tap 'Smart' for Mask Status Bar, Skip Revisits (A→B→A), Settle Filter, Skip Blanks, Auto-Spotlight, Soft Step Cap (50/100/200/Off), and Idle Auto-Pause (2m/3m/5m/Off).",
             "Smart Slide Triage: Scan decks for BLANK, DUP, REVISIT, and BURST slides; non-destructively Exclude Selected (with Undo banner), Restore/Purge, apply batch Auto-Focus, and bulk Index Text (OCR).",
             "Offline OCR Search & Privacy: Bundled ML Kit (16.0.1) powers filmstrip search (OCR badge), Auto-Focus diff callouts, headline suggestions (Use as Title), Copy Text, and Redact PII (Blur Mosaic or Solid Bar).",
-            "Slideshow Player & Fullscreen Mode: Interactive seek scrubber with live #index preview, collapsible filmstrip, searchable Overview Grid (G/O, filter by Spotlight/Notes/OCR/#number), pinch/double-tap zoom, Auto-Play (2s–10s + loop, P), Spotlight toggle (S), and true immersive Fullscreen Presentation Mode (F) hiding system bars and keeping the screen awake.",
-            "PDF, Markdown & ZIP Export: Export PDF & MD, ZIP Archive, or PDF, MD & ZIP in Full Walkthrough or Images Only mode across A4, US Letter, 1080p Slide, or Native Image presets.",
+            "Slideshow Player & Fullscreen Mode: Interactive seek scrubber with live #index preview, collapsible filmstrip, searchable Overview Grid (G/O, filter by Spotlight/Notes/OCR/#number and Level 0–100), pinch/double-tap zoom, Auto-Play (2s–10s + loop, P), Spotlight toggle (S), and true immersive Fullscreen Presentation Mode (F) hiding system bars and keeping the screen awake.",
+            "Slide Levels (0–100) & Filters: Default 0; batch/single Safe Zones sets rounded free-zone area % (CROWDED sets 0, failures unchanged), plus manual Step Editor slider (0/25/50/75/100 presets & Match Zone). Filter independently by level range in the Filmstrip, Overview Grid, and Export Dialog (with Use Filmstrip Range shortcut).",
+            "PDF, Markdown, ZIP & Cropped ZIP Export: Export PDF & MD, ZIP Archive, PDF, MD & ZIP, or Cropped ZIP (free-zone cropped PNG/JPEG images + index.json sidecar, opt-in full-image fallback for unzoned slides). All formats filter by level range and record level metadata in Markdown and embedded repo manifests.",
         ),
     )
 
@@ -218,8 +219,9 @@ private fun DeveloperGuideSection() {
             "Tutorials UX & Immersive Player: TutorialWorkspaceMode switches between TutorialRecordingPanel and Edit mode; TutorialSlideshowPlayer + TutorialSlideshowOverlays combine instant far-jumps, scrubber, Overview Grid, zoom gestures, WindowInsetsControllerCompat fullscreen, and FLAG_KEEP_SCREEN_ON with DisposableEffect cleanup.",
             "Smart Capture Pipeline: TutorialCaptureService handles ACTION_UPDATE_SMART_CONFIG live, running PerceptualFrameHasher (system-bar mask, blank/settle/diff) + RollingSignatureWindow (A→B→A revisit detection).",
             "Triage & Offline OCR: TutorialSlideTriage runs two-pass slide analysis; OcrAndRedactionEngine wraps bundled ML Kit Text Recognition 16.0.1 + pure-Kotlin regex PII classifier and redactor (reused by ImageBatchProcessor).",
-            "Persistence (Room v5 + KSP): MIGRATION_3_4 added image_edit_recipes; MIGRATION_4_5 added ocrText & ocrStatus to tutorial_steps alongside workspace_artifacts, pinned_folders, handoff_events, and tutorial_projects.",
-            "CI/CD & Testing: .github/workflows/build-apk.yml runs Node.js 24 actions and Gradle 9.9.4; MobantSmartCapturePhase12Test runs with @GraphicsMode(NATIVE) in Robolectric.",
+            "Persistence (Room v11 + KSP): MIGRATION_9_10 added normalized safeZone* columns and MIGRATION_10_11 added tutorial_steps.level (0–100, default 0) alongside workspace_artifacts, pinned_folders, handoff_events, tutorial_projects, image_edit_recipes, pdf_edit_recipes, text_documents, and remote_* tables.",
+            "Slide Levels & Cropped Free-Zone ZIP: SlideLevel & FreeZoneCropMath centralize rounding, clamping, and >=1x1 safe crop bounds; TutorialCroppedZoneZipExporter streams EXIF-aware PNG/JPEG crops + mobant.cropped_zones/v1 index.json with immediate bitmap recycling; PdfRepoHashAndJson appends |L<n> only when level != 0 for backward-compatible hashes.",
+            "CI/CD & Testing: .github/workflows/build-apk.yml runs Node.js 24 actions and Gradle 9.9.4; MobantSmartCapturePhase12Test runs with @GraphicsMode(NATIVE) in Robolectric alongside SlideLevelAndCropExportTest and PdfRepoCodecTest.",
             "Full documentation: See docs/DEVELOPER_GUIDE.md in the repository.",
         ),
     )
@@ -242,7 +244,7 @@ private fun AgentContractSection() {
         bullets = listOf(
             "App Identity: MOBANT (applicationId com.aistudio.mobant.k7vpxm, namespace com.example).",
             "Plugin & Handoff Protocol: Register new mini-apps via MiniAppModule; route cross-app jumps through MobantViewModel and log HandoffEventEntity.",
-            "Storage, FGS & Migration Invariants: Never request MANAGE_EXTERNAL_STORAGE or READ_MEDIA_*; keep startForeground() before getMediaProjection(); Room is at v5 with explicit migrations only.",
+            "Storage, FGS & Migration Invariants: Never request MANAGE_EXTERNAL_STORAGE or READ_MEDIA_*; keep startForeground() before getMediaProjection(); Room is at v11 (MIGRATION_1_2..MIGRATION_10_11) with explicit migrations only.",
             "Offline ML Kit & Redaction: Use bundled text-recognition:16.0.1 locally; keep PII regex helpers pure Kotlin; Redact writes a new timestamped PNG so Coil reloads automatically.",
             "CI & APK Size Guardrails: Keep GitHub Actions on Node.js 24 tags, local gradle-wrapper.properties at 9.3.1, and preserve opt-in -PmobantAbiFilters / -PmobantCompressNativeLibs flags (CI ~34 MB arm64-v8a; local universal).",
             "Optional Cloud AI Extension: When requested, use Firebase AI Logic (Firebase.ai) + App Check with gemini-4-hydrogen (ThinkingLevel.LOW) and gemini-3.5-flash-lite fallback after local triage & redaction.",
@@ -255,7 +257,7 @@ private fun CostAnalysisSection() {
     DocSectionCard(
         title = "Annual AI Cost Estimation (300 Active Days/Yr)",
         bullets = listOf(
-            "Current On-Device Baseline (CameraX, ZXing QR, Image Editor & Batch Processor, Smart Capture/Triage, Bundled ML Kit OCR & PII Redaction, zip4j, PDF/ZIP Export, Room v5, Updater): $0 / year.",
+            "Current On-Device Baseline (CameraX, ZXing QR, Image Editor & Batch Processor, Smart Capture/Triage, Bundled ML Kit OCR & PII Redaction, zip4j, PDF/ZIP/Cropped-Zone Export, Room v11, Updater): $0 / year.",
             "Firebase AI Logic SDK + App Check: $0 platform markup (pay only for underlying Gemini tokens).",
             "Solo Operator (15 AI ops/day = 4,500/yr): $0/yr on AI Studio Free Tier, ~$4.29/yr on Flash-Lite, ~$11.60-$23.19/yr on Flash, ~$34.32/yr on Pro.",
             "5-User Team (100 AI ops/day = 30,000/yr): ~$28.33/yr on Flash-Lite, ~$76.47-$152.93/yr on Flash, ~$226.56/yr on Pro.",

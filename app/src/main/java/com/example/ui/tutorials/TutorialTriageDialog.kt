@@ -305,8 +305,11 @@ fun TutorialTriageDialog(
                                 },
                                 highlighted = lastSafeZoneSummary.savedCount > 0,
                             )
+                            lastSafeZoneSummary.averageLevel?.let { avgLvl ->
+                                TriageSummaryPill("Avg L$avgLvl", highlighted = true)
+                            }
                             if (lastSafeZoneSummary.crowdedCount > 0) {
-                                TriageSummaryPill("Crowded: ${lastSafeZoneSummary.crowdedCount}", highlighted = true)
+                                TriageSummaryPill("Crowded: ${lastSafeZoneSummary.crowdedCount} (L0)", highlighted = true)
                             }
                             if (lastSafeZoneSummary.skippedCount > 0) {
                                 TriageSummaryPill("Skipped: ${lastSafeZoneSummary.skippedCount}", highlighted = false)

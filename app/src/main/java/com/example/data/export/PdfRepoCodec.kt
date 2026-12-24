@@ -1,6 +1,7 @@
 package com.example.data.export
 
 import android.content.Context
+import com.example.capture.SlideLevel
 import com.example.data.local.TutorialProjectEntity
 import com.example.data.local.TutorialStepEntity
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
@@ -53,6 +54,7 @@ object PdfRepoCodec {
         isIncluded: Boolean,
         ocrText: String,
         assetSha256: String,
+        level: Int = SlideLevel.DEFAULT,
     ): String = PdfRepoHashAndJson.computeStepHash(
         stepUid = stepUid,
         orderIndex = orderIndex,
@@ -65,6 +67,7 @@ object PdfRepoCodec {
         isIncluded = isIncluded,
         ocrText = ocrText,
         assetSha256 = assetSha256,
+        level = level,
     )
 
     fun computeProjectContentHash(
@@ -127,11 +130,12 @@ object PdfRepoCodec {
                     isIncluded = local.isIncluded,
                     ocrText = local.ocrText,
                     assetSha256 = localAssetHash,
+                    level = local.level,
                 )
                 if (incoming.stepHash.isNotEmpty() && localStepHash == incoming.stepHash) {
                     unchanged++
                 } else {
-                    // Check without orderIndex noise if text/image/focus all match
+                    // Check without orderIndex noise if text/image/focus/level all match
                     val semanticSame =
                         local.stepTitle.trim() == incoming.stepTitle.trim() &&
                             local.actionInstruction.trim() == incoming.actionInstruction.trim() &&
@@ -140,6 +144,7 @@ object PdfRepoCodec {
                             round4(local.focusWidth) == round4(incoming.focusWidth) &&
                             round4(local.focusHeight) == round4(incoming.focusHeight) &&
                             local.isIncluded == incoming.isIncluded &&
+                            SlideLevel.clamp(local.level) == SlideLevel.clamp(incoming.level) &&
                             localAssetHash == incoming.assetSha256
                     if (semanticSame && local.orderIndex == incoming.orderIndex) {
                         unchanged++

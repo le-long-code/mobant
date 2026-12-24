@@ -217,6 +217,7 @@ class TutorialPdfImporter(private val context: Context) {
                 focusY = step.focusY,
                 focusWidth = step.focusWidth,
                 focusHeight = step.focusHeight,
+                level = com.example.capture.SlideLevel.clamp(step.level),
                 assetFilePath = finalFile.absolutePath,
                 assetMimeType = resolvedMime,
                 assetSha256 = resolvedSha,

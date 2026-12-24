@@ -1,5 +1,6 @@
 package com.example.ui.tutorials
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -39,6 +41,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -57,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
+import com.example.capture.SlideLevel
 import com.example.data.local.TutorialStepEntity
 import java.io.File
 
@@ -80,10 +84,14 @@ fun SlideshowOverviewGridSheet(
     val context = LocalContext.current
     var searchQuery by remember { mutableStateOf("") }
     var activeFilter by remember { mutableStateOf(SlideshowOverviewFilter.ALL) }
+    var levelMin by remember { mutableIntStateOf(SlideLevel.MIN) }
+    var levelMax by remember { mutableIntStateOf(SlideLevel.MAX) }
+    var showLevelFilterPanel by remember { mutableStateOf(false) }
     val gridState = rememberLazyGridState()
+    val isLevelFilterActive = SlideLevel.isRangeActive(levelMin, levelMax)
 
     val indexedSteps = remember(steps) { steps.mapIndexed { idx, step -> idx to step } }
-    val filteredSteps = remember(indexedSteps, searchQuery, activeFilter) {
+    val filteredSteps = remember(indexedSteps, searchQuery, activeFilter, levelMin, levelMax) {
         val q = searchQuery.trim().lowercase()
         val numericQuery = q.removePrefix("#").toIntOrNull()
         indexedSteps.filter { (index, step) ->
@@ -93,6 +101,7 @@ fun SlideshowOverviewGridSheet(
                 SlideshowOverviewFilter.NOTES -> step.actionInstruction.isNotBlank()
                 SlideshowOverviewFilter.OCR -> step.ocrText.isNotBlank()
             }
+            val matchesLevel = SlideLevel.matchesRange(step.level, levelMin, levelMax)
             val matchesQuery = if (q.isEmpty()) {
                 true
             } else {
@@ -101,7 +110,7 @@ fun SlideshowOverviewGridSheet(
                     step.actionInstruction.lowercase().contains(q) ||
                     step.ocrText.lowercase().contains(q)
             }
-            matchesFilter && matchesQuery
+            matchesFilter && matchesLevel && matchesQuery
         }
     }
 
@@ -239,6 +248,54 @@ fun SlideshowOverviewGridSheet(
                         modifier = Modifier.testTag("slideshow_overview_filter_${filter.name.lowercase()}"),
                     )
                 }
+                FilterChip(
+                    selected = showLevelFilterPanel || isLevelFilterActive,
+                    onClick = { showLevelFilterPanel = !showLevelFilterPanel },
+                    label = {
+                        Text(
+                            if (isLevelFilterActive) {
+                                SlideLevel.formatRangeLabel(levelMin, levelMax)
+                            } else {
+                                "Level"
+                            },
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Tune,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                        selectedLabelColor = MaterialTheme.colorScheme.primary,
+                        labelColor = Color.White.copy(alpha = 0.85f),
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = showLevelFilterPanel || isLevelFilterActive,
+                        borderColor = Color.White.copy(alpha = 0.25f),
+                        selectedBorderColor = MaterialTheme.colorScheme.primary,
+                    ),
+                    modifier = Modifier.testTag("slideshow_overview_filter_level"),
+                )
+            }
+
+            AnimatedVisibility(visible = showLevelFilterPanel) {
+                SlideLevelRangeFilterPanel(
+                    minLevel = levelMin,
+                    maxLevel = levelMax,
+                    matchedCount = filteredSteps.size,
+                    totalCount = steps.size,
+                    onRangeChange = { lo, hi ->
+                        levelMin = lo
+                        levelMax = hi
+                    },
+                    darkSurface = true,
+                    title = "Level Range",
+                    tagPrefix = "slideshow_overview_level",
+                )
             }
 
             if (filteredSteps.isEmpty()) {
@@ -248,11 +305,29 @@ fun SlideshowOverviewGridSheet(
                         .weight(1f),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = stringResource(R.string.slideshow_no_matching_slides),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.65f),
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.slideshow_no_matching_slides),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.65f),
+                        )
+                        if (isLevelFilterActive || searchQuery.isNotBlank() || activeFilter != SlideshowOverviewFilter.ALL) {
+                            TextButton(
+                                onClick = {
+                                    searchQuery = ""
+                                    activeFilter = SlideshowOverviewFilter.ALL
+                                    levelMin = SlideLevel.MIN
+                                    levelMax = SlideLevel.MAX
+                                },
+                                modifier = Modifier.testTag("slideshow_overview_reset_filters_button"),
+                            ) {
+                                Text("Reset Filters", color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
                 }
             } else {
                 LazyVerticalGrid(
@@ -310,18 +385,28 @@ fun SlideshowOverviewGridSheet(
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize(),
                                     )
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = if (isCurrent) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.78f),
+                                    Row(
                                         modifier = Modifier
                                             .align(Alignment.TopStart)
                                             .padding(6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Text(
-                                            text = "#${index + 1}",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = if (isCurrent) MaterialTheme.colorScheme.onPrimary else Color.White,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = if (isCurrent) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.78f),
+                                        ) {
+                                            Text(
+                                                text = "#${index + 1}",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = if (isCurrent) MaterialTheme.colorScheme.onPrimary else Color.White,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                        SlideLevelBadge(
+                                            level = step.level,
+                                            darkBackdrop = true,
+                                            modifier = Modifier.testTag("slideshow_overview_tile_level_$index"),
                                         )
                                     }
                                     Row(

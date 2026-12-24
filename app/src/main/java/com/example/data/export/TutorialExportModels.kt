@@ -34,6 +34,16 @@ enum class PdfPageSizePreset(
     NATIVE_IMAGE("Native Image", "Exact image size", 0, 0),
 }
 
+enum class CropImageFormat(
+    val label: String,
+    val extension: String,
+    val mimeType: String,
+    val quality: Int,
+) {
+    PNG("PNG (Lossless)", "png", "image/png", 100),
+    JPEG("JPEG (Compact)", "jpg", "image/jpeg", 92),
+}
+
 enum class TutorialExportFormat(val label: String, val description: String) {
     PDF_AND_MD(
         label = "PDF & MD",
@@ -47,6 +57,10 @@ enum class TutorialExportFormat(val label: String, val description: String) {
         label = "PDF, MD & ZIP",
         description = "Saves standalone PDF & MD plus a subfolder .zip archive",
     ),
+    CROPPED_IMAGES_ZIP(
+        label = "Cropped ZIP",
+        description = "ZIP of filtered slide images cropped to each slide's text-free rectangle + index.json",
+    ),
 }
 
 data class TutorialPdfExportOptions(
@@ -56,7 +70,14 @@ data class TutorialPdfExportOptions(
     val exportFormat: TutorialExportFormat = TutorialExportFormat.PDF_AND_MD,
     val embedRepoPayload: Boolean = true,
     val repoAssetEncoding: RepoAssetEncoding = RepoAssetEncoding.FULL_PNG,
-)
+    val minLevel: Int = 0,
+    val maxLevel: Int = 100,
+    val cropImageFormat: CropImageFormat = CropImageFormat.PNG,
+    val includeUnzonedFallback: Boolean = false,
+) {
+    val isLevelFiltered: Boolean
+        get() = minLevel > 0 || maxLevel < 100
+}
 
 data class TutorialExportResult(
     val projectId: Long,
@@ -68,6 +89,10 @@ data class TutorialExportResult(
     val zipArtifact: WorkspaceArtifactEntity? = null,
     val zipRootFolderName: String? = null,
     val zipImageCount: Int = 0,
+    val croppedCount: Int = 0,
+    val fallbackFullImageCount: Int = 0,
+    val skippedNoZoneCount: Int = 0,
+    val failedCropCount: Int = 0,
     val repoVerified: Boolean = false,
     val repoRevision: Int = 0,
     val repoContentHash: String = "",

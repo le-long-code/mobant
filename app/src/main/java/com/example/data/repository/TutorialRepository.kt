@@ -320,6 +320,7 @@ class TutorialRepository(
         focusY: Float? = step.focusY,
         focusWidth: Float? = step.focusWidth,
         focusHeight: Float? = step.focusHeight,
+        level: Int = step.level,
     ): TutorialStepEntity = withContext(Dispatchers.IO) {
         val updated = step.copy(
             stepTitle = stepTitle.trim().ifEmpty { "Step ${step.orderIndex + 1}" },
@@ -329,6 +330,7 @@ class TutorialRepository(
             focusY = focusY,
             focusWidth = focusWidth,
             focusHeight = focusHeight,
+            level = com.example.capture.SlideLevel.clamp(level),
         )
         tutorialDao.updateStep(updated)
         tutorialDao.getProjectById(step.tutorialId)?.let { project ->
@@ -466,6 +468,34 @@ class TutorialRepository(
         stepId = stepId,
         safeZone = safeZone,
         status = status,
+        touchParentProject = touchParentProject,
+    )
+
+    suspend fun updateStepSafeZoneAndLevel(
+        tutorialId: Long,
+        stepId: Long,
+        safeZone: com.example.ui.tutorials.NormalizedFocusRect?,
+        status: String,
+        level: Int,
+        touchParentProject: Boolean = true,
+    ) = stepOpsDelegate.updateStepSafeZoneAndLevel(
+        tutorialId = tutorialId,
+        stepId = stepId,
+        safeZone = safeZone,
+        status = status,
+        level = level,
+        touchParentProject = touchParentProject,
+    )
+
+    suspend fun updateStepLevel(
+        tutorialId: Long,
+        stepId: Long,
+        level: Int,
+        touchParentProject: Boolean = true,
+    ) = stepOpsDelegate.updateStepLevel(
+        tutorialId = tutorialId,
+        stepId = stepId,
+        level = level,
         touchParentProject = touchParentProject,
     )
 
