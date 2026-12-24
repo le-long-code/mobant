@@ -15,6 +15,7 @@ internal object TutorialCaptureIntentHelper {
         intent.putExtra(TutorialCaptureService.EXTRA_REQUIRE_SETTLE, config.requireSettleFrame)
         intent.putExtra(TutorialCaptureService.EXTRA_SKIP_BLANK, config.skipBlankFrames)
         intent.putExtra(TutorialCaptureService.EXTRA_AUTO_SPOTLIGHT, config.autoSpotlightDiff)
+        intent.putExtra(TutorialCaptureService.EXTRA_RECURSIVE_CROP_BORDERS, config.recursiveCropBorders)
         intent.putExtra(TutorialCaptureService.EXTRA_MAX_SESSION_STEPS, config.maxSessionSteps)
         intent.putExtra(TutorialCaptureService.EXTRA_IDLE_AUTO_PAUSE_MS, config.idleAutoPauseMs)
     }
@@ -25,6 +26,7 @@ internal object TutorialCaptureIntentHelper {
         requireSettleFrame = intent.getBooleanExtra(TutorialCaptureService.EXTRA_REQUIRE_SETTLE, true),
         skipBlankFrames = intent.getBooleanExtra(TutorialCaptureService.EXTRA_SKIP_BLANK, true),
         autoSpotlightDiff = intent.getBooleanExtra(TutorialCaptureService.EXTRA_AUTO_SPOTLIGHT, false),
+        recursiveCropBorders = intent.getBooleanExtra(TutorialCaptureService.EXTRA_RECURSIVE_CROP_BORDERS, true),
         maxSessionSteps = intent.getIntExtra(
             TutorialCaptureService.EXTRA_MAX_SESSION_STEPS,
             SmartCaptureConfig.DEFAULT_MAX_SESSION_STEPS,

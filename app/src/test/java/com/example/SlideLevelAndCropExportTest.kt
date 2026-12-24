@@ -100,6 +100,10 @@ class SlideLevelAndCropExportTest {
             FreeZoneCropMath.sanitizeCropEntryName(3, "My Slide!!", "PNG", isCropped = true),
         )
         assertEquals(
+            "images/step_03_z2_My_Slide_crop.png",
+            FreeZoneCropMath.sanitizeCropEntryName(3, "My Slide!!", "PNG", isCropped = true, zoneIndex = 2),
+        )
+        assertEquals(
             "images/step_01_slide_full.jpg",
             FreeZoneCropMath.sanitizeCropEntryName(0, "   ", "jpg", isCropped = false),
         )
@@ -188,6 +192,8 @@ class SlideLevelAndCropExportTest {
                 sourceHeight = 500,
                 cropRectPx = FreeZoneCropMath.computeSafePixelCropRect(0.1f, 0.2f, 0.6f, 0.8f, 1000, 500)!!,
                 cropRectNormalized = NormalizedFocusRect(0.1f, 0.2f, 0.6f, 0.8f),
+                zoneIndex = 2,
+                totalZonesForStep = 3,
             ),
         )
         val jsonText = TutorialCroppedZoneZipExporter.buildIndexJson(
@@ -214,6 +220,8 @@ class SlideLevelAndCropExportTest {
         assertEquals(0, root.getInt("failedCount"))
         val item = root.getJSONArray("items").getJSONObject(0)
         assertEquals(48, item.getInt("level"))
+        assertEquals(2, item.getInt("zoneIndex"))
+        assertEquals(3, item.getInt("totalZonesForStep"))
         assertTrue(item.getBoolean("cropped"))
         assertEquals(600, item.getJSONObject("cropRectPx").getInt("width"))
     }

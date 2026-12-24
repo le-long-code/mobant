@@ -472,8 +472,14 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
     fun cancelSafeZoneBatch() = tutorialsController.cancelSafeZoneBatch()
     fun clearSafeZoneSummary() = tutorialsController.clearSafeZoneSummary()
     fun detectSafeZoneForStep(step: TutorialStepEntity) = tutorialsController.detectSafeZoneForStep(step)
-    fun updateTutorialStepSafeZone(step: TutorialStepEntity, safeZone: NormalizedFocusRect?) =
-        tutorialsController.updateTutorialStepSafeZone(step, safeZone)
+    fun cropBordersForProject(tutorialId: Long) = tutorialsController.cropBordersForProject(tutorialId)
+    fun cropBordersForStep(step: TutorialStepEntity) = tutorialsController.cropBordersForStep(step)
+    fun updateTutorialStepSafeZone(
+        step: TutorialStepEntity,
+        safeZone: NormalizedFocusRect?,
+        extraSafeZones: List<NormalizedFocusRect>? = null,
+        filterOverlaps: Boolean = (extraSafeZones == null),
+    ) = tutorialsController.updateTutorialStepSafeZone(step, safeZone, extraSafeZones, filterOverlaps)
     fun updateTutorialStepLevel(step: TutorialStepEntity, level: Int) =
         tutorialsController.updateTutorialStepLevel(step, level)
     fun redactSensitiveTextOnStep(step: TutorialStepEntity, style: RedactionStyle = RedactionStyle.PIXELATE) =

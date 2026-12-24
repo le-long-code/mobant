@@ -144,13 +144,14 @@ internal fun TutorialStepFilmstripRow(
                         }
                     }
                     if (NormalizedFocusRect.fromStepSafeZone(step) != null) {
+                        val zoneCount = 1 + NormalizedFocusRect.extraSafeZonesFromStep(step).size
                         Surface(
                             shape = RoundedCornerShape(6.dp),
                             color = StatusSuccess.copy(alpha = 0.18f),
                             modifier = Modifier.testTag("tutorial_step_safe_badge_${step.id}"),
                         ) {
                             Text(
-                                text = "SAFE",
+                                text = if (zoneCount > 1) "SAFE ×$zoneCount" else "SAFE",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = StatusSuccess,
                                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),

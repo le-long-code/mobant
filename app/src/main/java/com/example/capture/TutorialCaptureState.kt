@@ -25,6 +25,7 @@ data class SmartCaptureConfig(
     val requireSettleFrame: Boolean = true,
     val skipBlankFrames: Boolean = true,
     val autoSpotlightDiff: Boolean = false,
+    val recursiveCropBorders: Boolean = true,
     val maxSessionSteps: Int = DEFAULT_MAX_SESSION_STEPS,
     val idleAutoPauseMs: Long = DEFAULT_IDLE_AUTO_PAUSE_MS,
 ) {

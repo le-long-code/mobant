@@ -134,6 +134,7 @@ class TutorialRepository(
         sourceMiniApp: String = "TUTORIALS",
         sourceTag: String = "screenshot",
         sourceSummaryLabel: String = "Tutorial step",
+        cropBorders: Boolean = com.example.capture.TutorialCaptureController.state.value.smartConfig.recursiveCropBorders,
     ): List<TutorialStepEntity> = withContext(Dispatchers.IO) {
         val project = tutorialDao.getProjectById(tutorialId) ?: return@withContext emptyList()
         val existingSteps = tutorialDao.getStepsForProjectSync(tutorialId)
@@ -142,14 +143,44 @@ class TutorialRepository(
 
         for (uri in uris) {
             val copied = storageEngine.copyFromUriToTutorialSession(uri, project.sessionFolder) ?: continue
+            var finalRelPath = copied.relativePath
+            var finalName = copied.displayName
+            var finalMime = copied.mimeType
+            var finalSize = copied.sizeBytes
+            if (cropBorders) {
+                val srcFile = storageEngine.resolveFile(copied.relativePath)
+                val decoded = runCatching { android.graphics.BitmapFactory.decodeFile(srcFile.absolutePath) }.getOrNull()
+                if (decoded != null) {
+                    val cropped = com.example.capture.BorderCropFilter.cropBordersOrNull(decoded)
+                    if (cropped != null) {
+                        val savedCropped = storageEngine.saveBitmapToTutorialSession(
+                            bitmap = cropped,
+                            sessionSlug = project.sessionFolder,
+                            desiredName = "${srcFile.nameWithoutExtension}_crop.png",
+                            compressFormat = Bitmap.CompressFormat.PNG,
+                            quality = 100,
+                            mimeType = "image/png",
+                        )
+                        if (!cropped.isRecycled) cropped.recycle()
+                        if (savedCropped != null) {
+                            runCatching { srcFile.delete() }
+                            finalRelPath = savedCropped.relativePath
+                            finalName = savedCropped.displayName
+                            finalMime = savedCropped.mimeType
+                            finalSize = savedCropped.sizeBytes
+                        }
+                    }
+                    if (!decoded.isRecycled) decoded.recycle()
+                }
+            }
             val artifactId = artifactDao.insert(
                 WorkspaceArtifactEntity(
-                    name = copied.displayName,
+                    name = finalName,
                     folderName = WorkspaceStorageEngine.FOLDER_TUTORIALS,
-                    relativePath = copied.relativePath,
+                    relativePath = finalRelPath,
                     kind = ArtifactKind.PHOTO.name,
-                    mimeType = copied.mimeType,
-                    sizeBytes = copied.sizeBytes,
+                    mimeType = finalMime,
+                    sizeBytes = finalSize,
                     sourceMiniApp = sourceMiniApp,
                     metadataSummary = "$sourceSummaryLabel for ${project.title}",
                     tags = "tutorial,$sourceTag",
@@ -159,7 +190,7 @@ class TutorialRepository(
                 tutorialId = tutorialId,
                 orderIndex = nextIndex,
                 artifactId = artifactId,
-                imageRelativePath = copied.relativePath,
+                imageRelativePath = finalRelPath,
                 stepTitle = "Step ${nextIndex + 1}",
                 actionInstruction = "",
             )
@@ -463,12 +494,14 @@ class TutorialRepository(
         safeZone: com.example.ui.tutorials.NormalizedFocusRect?,
         status: String,
         touchParentProject: Boolean = true,
+        extraSafeZones: List<com.example.ui.tutorials.NormalizedFocusRect> = emptyList(),
     ) = stepOpsDelegate.updateStepSafeZone(
         tutorialId = tutorialId,
         stepId = stepId,
         safeZone = safeZone,
         status = status,
         touchParentProject = touchParentProject,
+        extraSafeZones = extraSafeZones,
     )
 
     suspend fun updateStepSafeZoneAndLevel(
@@ -478,6 +511,7 @@ class TutorialRepository(
         status: String,
         level: Int,
         touchParentProject: Boolean = true,
+        extraSafeZones: List<com.example.ui.tutorials.NormalizedFocusRect> = emptyList(),
     ) = stepOpsDelegate.updateStepSafeZoneAndLevel(
         tutorialId = tutorialId,
         stepId = stepId,
@@ -485,6 +519,7 @@ class TutorialRepository(
         status = status,
         level = level,
         touchParentProject = touchParentProject,
+        extraSafeZones = extraSafeZones,
     )
 
     suspend fun updateStepLevel(
@@ -509,4 +544,9 @@ class TutorialRepository(
         redactedBitmap: Bitmap,
         redactedCount: Int,
     ): TutorialStepEntity? = stepOpsDelegate.replaceStepWithRedactedBitmap(step, redactedBitmap, redactedCount)
+
+    suspend fun cropStepBordersIfNeeded(
+        step: TutorialStepEntity,
+        touchParentProject: Boolean = true,
+    ): BorderCropStepOutcome = stepOpsDelegate.cropStepBordersIfNeeded(step, touchParentProject)
 }

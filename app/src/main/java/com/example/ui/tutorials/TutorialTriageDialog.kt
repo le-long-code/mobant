@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DocumentScanner
@@ -72,10 +73,13 @@ fun TutorialTriageDialog(
     safeZoneProgressTotal: Int = 0,
     safeZoneProgressText: String = "",
     lastSafeZoneSummary: SafeZoneBatchSummary? = null,
+    isCroppingBorders: Boolean = false,
+    cropBordersProgressText: String = "",
     resolveFile: (String) -> File,
     onRunTriage: () -> Unit,
     onIndexOcr: () -> Unit,
     onDetectSafeZones: (overwriteAll: Boolean, overwriteManual: Boolean) -> Unit = { _, _ -> },
+    onCropBorders: () -> Unit = {},
     onCancelSafeZones: () -> Unit = {},
     onExcludeSelected: (List<Long>) -> Unit,
     onRestoreAllExcluded: () -> Unit,
@@ -93,7 +97,7 @@ fun TutorialTriageDialog(
     val manualSafeZoneCount = remember(steps) {
         steps.count { it.isIncluded && it.safeZoneStatus == SafeZoneStatus.MANUAL }
     }
-    val isBusy = isRunningTriage || isIndexingOcr || isDetectingSafeZones
+    val isBusy = isRunningTriage || isIndexingOcr || isDetectingSafeZones || isCroppingBorders
 
     var selectedFlaggedIds by remember(report) {
         mutableStateOf(
@@ -220,6 +224,16 @@ fun TutorialTriageDialog(
                         }
                     }
 
+                    OutlinedButton(
+                        onClick = onCropBorders,
+                        enabled = !isBusy && includedCount > 0,
+                        modifier = Modifier.testTag("triage_crop_borders_button"),
+                    ) {
+                        Icon(Icons.Filled.Crop, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Crop Borders")
+                    }
+
                     if (excludedCount > 0) {
                         OutlinedButton(
                             onClick = onRestoreAllExcluded,
@@ -265,6 +279,7 @@ fun TutorialTriageDialog(
                             Text(
                                 text = when {
                                     isDetectingSafeZones -> safeZoneProgressText
+                                    isCroppingBorders -> cropBordersProgressText
                                     isRunningTriage -> triageProgressText
                                     else -> ocrProgressText
                                 },

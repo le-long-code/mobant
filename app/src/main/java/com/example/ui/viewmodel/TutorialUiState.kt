@@ -43,6 +43,8 @@ data class TutorialUiState(
     val lastSafeZoneSummary: SafeZoneBatchSummary? = null,
     val lastExcludedStepIdsForUndo: List<Long> = emptyList(),
     val isRedactingStep: Boolean = false,
+    val isCroppingBorders: Boolean = false,
+    val cropBordersProgressText: String = "",
     val repoEntries: List<PdfRepoEntry> = emptyList(),
     val isScanningRepo: Boolean = false,
     val repoScanError: String? = null,

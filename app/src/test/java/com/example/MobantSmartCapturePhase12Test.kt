@@ -173,12 +173,15 @@ class MobantSmartCapturePhase12Test {
     @Test
     fun `smart capture config round-trips through service intent extras`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        assertTrue(SmartCaptureConfig().recursiveCropBorders)
+
         val cfg = SmartCaptureConfig(
             ignoreSystemBars = false,
             detectRevisits = true,
             requireSettleFrame = false,
             skipBlankFrames = true,
             autoSpotlightDiff = true,
+            recursiveCropBorders = false,
             maxSessionSteps = 50,
             idleAutoPauseMs = 120_000L,
         )
@@ -194,6 +197,7 @@ class MobantSmartCapturePhase12Test {
         )
         val decoded = TutorialCaptureService.readSmartConfigExtras(intent)
         assertEquals(cfg, decoded)
+        assertFalse(decoded.recursiveCropBorders)
     }
 
     @Test

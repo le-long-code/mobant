@@ -117,6 +117,7 @@ object FreeZoneCropMath {
         sourceNameWithoutExtension: String,
         extension: String,
         isCropped: Boolean,
+        zoneIndex: Int? = null,
     ): String {
         val cleanBase = sourceNameWithoutExtension
             .replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
@@ -126,7 +127,8 @@ object FreeZoneCropMath {
             .ifEmpty { "slide" }
         val cleanExt = extension.lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "").ifEmpty { "png" }
         val prefix = String.format(Locale.US, "step_%02d", displayNumber.coerceAtLeast(1))
+        val zonePart = if (zoneIndex != null && zoneIndex > 0) "_z$zoneIndex" else ""
         val suffix = if (isCropped) "_crop" else "_full"
-        return "images/${prefix}_${cleanBase}${suffix}.$cleanExt"
+        return "images/${prefix}${zonePart}_${cleanBase}${suffix}.$cleanExt"
     }
 }

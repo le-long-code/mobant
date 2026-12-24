@@ -41,6 +41,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.capture.FreeZoneManager
 import com.example.data.local.TutorialProjectEntity
 import com.example.data.local.TutorialStepEntity
 import java.io.File
@@ -58,6 +59,11 @@ fun TutorialSlideshowPlayer(
     cacheBustToken: Long = 0L,
     initialPageIndex: Int = 0,
     onEditStep: ((TutorialStepEntity) -> Unit)? = null,
+    isDetectingSafeZones: Boolean = false,
+    isCroppingBorders: Boolean = false,
+    onUpdateStepSafeZones: ((TutorialStepEntity, NormalizedFocusRect?, List<NormalizedFocusRect>) -> Unit)? = null,
+    onDetectStepSafeZones: ((TutorialStepEntity) -> Unit)? = null,
+    onCropStepBorders: ((TutorialStepEntity) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val includedSteps = remember(steps) {
@@ -77,13 +83,16 @@ fun TutorialSlideshowPlayer(
     var overlayVisible by remember { mutableStateOf(true) }
     var overviewOpen by remember { mutableStateOf(false) }
     var showFilmstrip by rememberSaveable { mutableStateOf(includedSteps.size >= 3) }
-    var showSpotlight by rememberSaveable { mutableStateOf(true) }
+    var overlayMode by rememberSaveable { mutableStateOf(SlideshowOverlayMode.FREE_ZONES) }
     var isAutoPlaying by remember { mutableStateOf(false) }
     var loopPlayback by rememberSaveable { mutableStateOf(false) }
     var speedIndex by rememberSaveable { mutableIntStateOf(1) } // 4s default
     var isZoomed by remember { mutableStateOf(false) }
     var resetZoomSignal by remember { mutableIntStateOf(0) }
     var isFullscreen by rememberSaveable { mutableStateOf(false) }
+    var isEditingFreeZones by remember { mutableStateOf(false) }
+    var selectedZoneIndex by remember { mutableIntStateOf(0) }
+    val canManageZones = onUpdateStepSafeZones != null
 
     val context = LocalContext.current
     val activity = remember(context) { context.findHostActivity() }
@@ -107,6 +116,7 @@ fun TutorialSlideshowPlayer(
     BackHandler {
         when {
             overviewOpen -> overviewOpen = false
+            isEditingFreeZones -> isEditingFreeZones = false
             isZoomed -> resetZoomSignal++
             isFullscreen -> {
                 isFullscreen = false
@@ -153,9 +163,9 @@ fun TutorialSlideshowPlayer(
     }
 
     // Hands-free auto-play timer with linear visual progress
-    LaunchedEffect(isAutoPlaying, pagerState.currentPage, autoPlayIntervalMs, overviewOpen, isZoomed, loopPlayback) {
+    LaunchedEffect(isAutoPlaying, pagerState.currentPage, autoPlayIntervalMs, overviewOpen, isZoomed, isEditingFreeZones, loopPlayback) {
         autoPlayProgress.snapTo(0f)
-        if (!isAutoPlaying || overviewOpen || isZoomed || includedSteps.size <= 1) return@LaunchedEffect
+        if (!isAutoPlaying || overviewOpen || isZoomed || isEditingFreeZones || includedSteps.size <= 1) return@LaunchedEffect
         autoPlayProgress.animateTo(
             targetValue = 1f,
             animationSpec = tween(durationMillis = autoPlayIntervalMs.toInt(), easing = LinearEasing),
@@ -168,6 +178,109 @@ fun TutorialSlideshowPlayer(
     val currentStep = includedSteps[pagerState.currentPage.coerceIn(0, includedSteps.lastIndex)]
     val currentHasSpotlight = remember(currentStep.id, currentStep.focusX, currentStep.focusY, currentStep.focusWidth, currentStep.focusHeight) {
         NormalizedFocusRect.fromStep(currentStep) != null
+    }
+    val currentHasFreeZones = remember(
+        currentStep.id,
+        currentStep.safeZoneX,
+        currentStep.safeZoneY,
+        currentStep.safeZoneWidth,
+        currentStep.safeZoneHeight,
+    ) {
+        NormalizedFocusRect.fromStepSafeZone(currentStep) != null
+    }
+
+    var editingZonesDraft by remember(
+        currentStep.id,
+        currentStep.safeZoneX,
+        currentStep.safeZoneY,
+        currentStep.safeZoneWidth,
+        currentStep.safeZoneHeight,
+        currentStep.extraSafeZonesJson,
+    ) {
+        mutableStateOf(NormalizedFocusRect.allSafeZonesFromStep(currentStep))
+    }
+
+    LaunchedEffect(currentStep.id) {
+        selectedZoneIndex = 0
+        isEditingFreeZones = false
+    }
+
+    LaunchedEffect(editingZonesDraft.size) {
+        if (editingZonesDraft.isEmpty()) {
+            selectedZoneIndex = 0
+        } else if (selectedZoneIndex > editingZonesDraft.lastIndex) {
+            selectedZoneIndex = editingZonesDraft.lastIndex
+        }
+    }
+
+    val clampedSelectedZoneIndex = if (editingZonesDraft.isEmpty()) 0 else selectedZoneIndex.coerceIn(0, editingZonesDraft.lastIndex)
+
+    fun enterFreeZoneEditMode() {
+        if (!canManageZones) return
+        isAutoPlaying = false
+        overlayVisible = true
+        overlayMode = SlideshowOverlayMode.FREE_ZONES
+        if (isZoomed) resetZoomSignal++
+        isEditingFreeZones = true
+    }
+
+    fun toggleFreeZoneEditMode() {
+        if (isEditingFreeZones) {
+            isEditingFreeZones = false
+        } else {
+            enterFreeZoneEditMode()
+        }
+    }
+
+    fun commitEditingZones(updatedZones: List<NormalizedFocusRect>, activeIdx: Int) {
+        val (sorted, newActive) = FreeZoneManager.sortByAreaDescending(updatedZones, activeIdx)
+        editingZonesDraft = sorted
+        selectedZoneIndex = newActive
+        onUpdateStepSafeZones?.invoke(
+            currentStep,
+            sorted.firstOrNull(),
+            if (sorted.size > 1) sorted.drop(1) else emptyList(),
+        )
+    }
+
+    val handleZonePreview: (Int, NormalizedFocusRect) -> Unit = { idx, updated ->
+        if (idx in editingZonesDraft.indices) {
+            editingZonesDraft = editingZonesDraft.toMutableList().apply { set(idx, updated) }
+        }
+    }
+    val handleZoneCommit: (Int, NormalizedFocusRect) -> Unit = { idx, committed ->
+        if (idx in editingZonesDraft.indices) {
+            val nextList = editingZonesDraft.toMutableList().apply { set(idx, committed) }
+            commitEditingZones(nextList, idx)
+        } else {
+            commitEditingZones(editingZonesDraft + committed, editingZonesDraft.size)
+        }
+    }
+    val handleAddZoneByDraw: (NormalizedFocusRect) -> Unit = { drawn ->
+        if (editingZonesDraft.size < FreeZoneManager.MAX_MANUAL_ZONES) {
+            commitEditingZones(editingZonesDraft + drawn, editingZonesDraft.size)
+        }
+    }
+    val handleAddZoneAuto: () -> Unit = {
+        val candidate = FreeZoneManager.findNextNonOverlappingZone(editingZonesDraft)
+        if (candidate != null) {
+            commitEditingZones(editingZonesDraft + candidate, editingZonesDraft.size)
+        }
+    }
+    val handleRemoveZone: () -> Unit = {
+        val (remaining, nextActive) = FreeZoneManager.removeZoneAt(editingZonesDraft, clampedSelectedZoneIndex)
+        commitEditingZones(remaining, nextActive)
+    }
+    val handleScaleZone: (Float) -> Unit = { factor ->
+        val current = editingZonesDraft.getOrNull(clampedSelectedZoneIndex)
+        if (current != null) {
+            val scaled = FreeZoneManager.scaleAroundCenter(current, factor)
+            val nextList = editingZonesDraft.toMutableList().apply { set(clampedSelectedZoneIndex, scaled) }
+            commitEditingZones(nextList, clampedSelectedZoneIndex)
+        }
+    }
+    val handleFixOverlaps: () -> Unit = {
+        commitEditingZones(FreeZoneManager.removeOverlapsKeepingLargest(editingZonesDraft), 0)
     }
 
     BoxWithConstraints(
@@ -209,7 +322,7 @@ fun TutorialSlideshowPlayer(
                         jumpToPage(includedSteps.lastIndex)
                     },
                     onToggleAutoPlay = { isAutoPlaying = !isAutoPlaying },
-                    onToggleSpotlight = { showSpotlight = !showSpotlight },
+                    onToggleSpotlight = { overlayMode = overlayMode.next() },
                 )
             }
             .testTag("slideshow_player_root"),
@@ -237,7 +350,7 @@ fun TutorialSlideshowPlayer(
                             pagerState = pagerState,
                             resolveImageFile = resolveImageFile,
                             cacheBustToken = cacheBustToken,
-                            showSpotlight = showSpotlight,
+                            overlayMode = overlayMode,
                             isZoomed = isZoomed,
                             resetZoomSignal = resetZoomSignal,
                             onZoomStateChanged = { zoomed ->
@@ -247,6 +360,13 @@ fun TutorialSlideshowPlayer(
                             onTapPrev = ::goPrev,
                             onTapNext = ::goNext,
                             onTapCenter = { overlayVisible = !overlayVisible },
+                            isEditingFreeZones = isEditingFreeZones,
+                            editingZones = editingZonesDraft,
+                            selectedZoneIndex = clampedSelectedZoneIndex,
+                            onSelectZone = { idx -> selectedZoneIndex = idx },
+                            onZonePreviewChange = handleZonePreview,
+                            onZoneCommit = handleZoneCommit,
+                            onAddZoneByDraw = handleAddZoneByDraw,
                         )
                     }
 
@@ -262,19 +382,23 @@ fun TutorialSlideshowPlayer(
                             totalSlides = includedSteps.size,
                             isCompact = false,
                             isFullscreen = isFullscreen,
+                            hasFreeZonesOnCurrent = currentHasFreeZones,
                             hasSpotlightOnCurrent = currentHasSpotlight,
-                            showSpotlight = showSpotlight,
+                            overlayMode = overlayMode,
                             showFilmstrip = showFilmstrip,
                             canToggleFilmstrip = includedSteps.size > 1,
                             isZoomed = isZoomed,
                             onResetZoom = { resetZoomSignal++ },
-                            onToggleSpotlight = { showSpotlight = !showSpotlight },
+                            onCycleOverlay = { overlayMode = overlayMode.next() },
                             onToggleFilmstrip = { showFilmstrip = !showFilmstrip },
                             onToggleFullscreen = ::toggleFullscreen,
                             onOpenOverview = {
                                 isAutoPlaying = false
                                 overviewOpen = true
                             },
+                            canManageZones = canManageZones,
+                            isEditingFreeZones = isEditingFreeZones,
+                            onToggleManageZones = ::toggleFreeZoneEditMode,
                             onEdit = onEditStep?.let { callback -> { callback(currentStep) } },
                             onClose = onClose,
                         )
@@ -285,6 +409,7 @@ fun TutorialSlideshowPlayer(
                             currentIndex = pagerState.currentPage,
                             isCompact = false,
                             showFilmstrip = effectiveFilmstripVisible,
+                            overlayMode = overlayMode,
                             isAutoPlaying = isAutoPlaying,
                             autoPlayIntervalMs = autoPlayIntervalMs,
                             autoPlayProgress = autoPlayProgress.value,
@@ -301,6 +426,21 @@ fun TutorialSlideshowPlayer(
                             onToggleAutoPlay = { isAutoPlaying = !isAutoPlaying },
                             onCycleSpeed = { speedIndex = (speedIndex + 1) % AUTO_PLAY_INTERVALS_MS.size },
                             onToggleLoop = { loopPlayback = !loopPlayback },
+                            isEditingFreeZones = isEditingFreeZones,
+                            editingZones = editingZonesDraft,
+                            selectedZoneIndex = clampedSelectedZoneIndex,
+                            isDetectingSafeZones = isDetectingSafeZones,
+                            isCroppingBorders = isCroppingBorders,
+                            onStartManageZones = if (canManageZones) ::enterFreeZoneEditMode else null,
+                            onSelectZone = { idx -> selectedZoneIndex = idx },
+                            onAddZone = handleAddZoneAuto,
+                            onRemoveSelectedZone = handleRemoveZone,
+                            onScaleSelectedZone = handleScaleZone,
+                            onFixOverlaps = handleFixOverlaps,
+                            onDetectAutoZones = { onDetectStepSafeZones?.invoke(currentStep) },
+                            onCropStepBorders = { onCropStepBorders?.invoke(currentStep) },
+                            onClearAllZones = { commitEditingZones(emptyList(), 0) },
+                            onDoneEditingZones = { isEditingFreeZones = false },
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -308,6 +448,7 @@ fun TutorialSlideshowPlayer(
             } else {
                 val bottomReservedPadding = when {
                     !overlayVisible -> 16.dp
+                    isEditingFreeZones -> if (isCompact) 268.dp else 254.dp
                     effectiveFilmstripVisible -> if (isCompact) 248.dp else 264.dp
                     else -> if (isCompact) 182.dp else 198.dp
                 }
@@ -317,7 +458,7 @@ fun TutorialSlideshowPlayer(
                     pagerState = pagerState,
                     resolveImageFile = resolveImageFile,
                     cacheBustToken = cacheBustToken,
-                    showSpotlight = showSpotlight,
+                    overlayMode = overlayMode,
                     isZoomed = isZoomed,
                     resetZoomSignal = resetZoomSignal,
                     onZoomStateChanged = { zoomed ->
@@ -327,6 +468,13 @@ fun TutorialSlideshowPlayer(
                     onTapPrev = ::goPrev,
                     onTapNext = ::goNext,
                     onTapCenter = { overlayVisible = !overlayVisible },
+                    isEditingFreeZones = isEditingFreeZones,
+                    editingZones = editingZonesDraft,
+                    selectedZoneIndex = clampedSelectedZoneIndex,
+                    onSelectZone = { idx -> selectedZoneIndex = idx },
+                    onZonePreviewChange = handleZonePreview,
+                    onZoneCommit = handleZoneCommit,
+                    onAddZoneByDraw = handleAddZoneByDraw,
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(
@@ -352,19 +500,23 @@ fun TutorialSlideshowPlayer(
                         totalSlides = includedSteps.size,
                         isCompact = isCompact,
                         isFullscreen = isFullscreen,
+                        hasFreeZonesOnCurrent = currentHasFreeZones,
                         hasSpotlightOnCurrent = currentHasSpotlight,
-                        showSpotlight = showSpotlight,
+                        overlayMode = overlayMode,
                         showFilmstrip = showFilmstrip,
                         canToggleFilmstrip = canToggleFilmstrip,
                         isZoomed = isZoomed,
                         onResetZoom = { resetZoomSignal++ },
-                        onToggleSpotlight = { showSpotlight = !showSpotlight },
+                        onCycleOverlay = { overlayMode = overlayMode.next() },
                         onToggleFilmstrip = { showFilmstrip = !showFilmstrip },
                         onToggleFullscreen = ::toggleFullscreen,
                         onOpenOverview = {
                             isAutoPlaying = false
                             overviewOpen = true
                         },
+                        canManageZones = canManageZones,
+                        isEditingFreeZones = isEditingFreeZones,
+                        onToggleManageZones = ::toggleFreeZoneEditMode,
                         onEdit = onEditStep?.let { callback -> { callback(currentStep) } },
                         onClose = onClose,
                     )
@@ -386,6 +538,7 @@ fun TutorialSlideshowPlayer(
                         currentIndex = pagerState.currentPage,
                         isCompact = isCompact,
                         showFilmstrip = effectiveFilmstripVisible,
+                        overlayMode = overlayMode,
                         isAutoPlaying = isAutoPlaying,
                         autoPlayIntervalMs = autoPlayIntervalMs,
                         autoPlayProgress = autoPlayProgress.value,
@@ -402,6 +555,21 @@ fun TutorialSlideshowPlayer(
                         onToggleAutoPlay = { isAutoPlaying = !isAutoPlaying },
                         onCycleSpeed = { speedIndex = (speedIndex + 1) % AUTO_PLAY_INTERVALS_MS.size },
                         onToggleLoop = { loopPlayback = !loopPlayback },
+                        isEditingFreeZones = isEditingFreeZones,
+                        editingZones = editingZonesDraft,
+                        selectedZoneIndex = clampedSelectedZoneIndex,
+                        isDetectingSafeZones = isDetectingSafeZones,
+                        isCroppingBorders = isCroppingBorders,
+                        onStartManageZones = if (canManageZones) ::enterFreeZoneEditMode else null,
+                        onSelectZone = { idx -> selectedZoneIndex = idx },
+                        onAddZone = handleAddZoneAuto,
+                        onRemoveSelectedZone = handleRemoveZone,
+                        onScaleSelectedZone = handleScaleZone,
+                        onFixOverlaps = handleFixOverlaps,
+                        onDetectAutoZones = { onDetectStepSafeZones?.invoke(currentStep) },
+                        onCropStepBorders = { onCropStepBorders?.invoke(currentStep) },
+                        onClearAllZones = { commitEditingZones(emptyList(), 0) },
+                        onDoneEditingZones = { isEditingFreeZones = false },
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }

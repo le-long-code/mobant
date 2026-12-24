@@ -1,12 +1,18 @@
 package com.example.ui.tutorials
 
 import android.graphics.BitmapFactory
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,10 +29,15 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.example.capture.FreeZoneManager
 import java.io.File
+import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 @Composable
 fun rememberImageAspectRatio(
@@ -52,6 +63,7 @@ private enum class DragInteractionMode {
     MOVE,
     RESIZE_HANDLE,
     DRAW_NEW,
+    DRAW_NEW_ZONE,
 }
 
 enum class OverlayVisualStyle {
@@ -65,21 +77,38 @@ fun SpotlightCalloutOverlay(
     dimmedBackdrop: Boolean,
     interactive: Boolean,
     visualStyle: OverlayVisualStyle = OverlayVisualStyle.SPOTLIGHT,
+    secondaryRects: List<NormalizedFocusRect> = emptyList(),
+    selectedZoneIndex: Int = 0,
+    overlappingZoneIndices: Set<Int> = emptySet(),
+    maxManualZones: Int = FreeZoneManager.MAX_MANUAL_ZONES,
+    onSelectZone: (Int) -> Unit = {},
+    onZonePreviewChange: (index: Int, updated: NormalizedFocusRect) -> Unit = { _, _ -> },
+    onZoneCommit: (index: Int, committed: NormalizedFocusRect) -> Unit = { _, _ -> },
+    onAddZoneByDraw: (NormalizedFocusRect) -> Unit = {},
     onFocusPreviewChange: (NormalizedFocusRect?) -> Unit = {},
     onFocusCommit: (NormalizedFocusRect?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val accentColor = if (visualStyle == OverlayVisualStyle.SAFE_ZONE) {
-        MaterialTheme.colorScheme.secondary
-    } else {
-        MaterialTheme.colorScheme.primary
-    }
-    val safeZoneFillColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.24f)
-    val handleFillColor = if (visualStyle == OverlayVisualStyle.SAFE_ZONE) {
-        MaterialTheme.colorScheme.secondary
-    } else {
-        MaterialTheme.colorScheme.secondary
-    }
+    val zoneStrokePalette = listOf(
+        MaterialTheme.colorScheme.secondary,
+        MaterialTheme.colorScheme.tertiary,
+        MaterialTheme.colorScheme.primary,
+    )
+    val zoneFillPalette = listOf(
+        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.24f),
+        MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.22f),
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.20f),
+    )
+    val zoneBadgeContentPalette = listOf(
+        MaterialTheme.colorScheme.onSecondary,
+        MaterialTheme.colorScheme.onTertiary,
+        MaterialTheme.colorScheme.onPrimary,
+    )
+    val spotlightAccent = MaterialTheme.colorScheme.primary
+    val errorColor = MaterialTheme.colorScheme.error
+    val errorFillColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.26f)
+    val onErrorColor = MaterialTheme.colorScheme.onError
+
     val density = LocalDensity.current
     val handleHitRadiusPx = with(density) { 28.dp.toPx() }
     val handleVisualRadiusPx = with(density) { 7.dp.toPx() }
@@ -88,8 +117,30 @@ fun SpotlightCalloutOverlay(
     val dashOnPx = with(density) { 8.dp.toPx() }
     val dashOffPx = with(density) { 5.dp.toPx() }
 
+    val allZones = remember(focusRect, secondaryRects, visualStyle) {
+        if (visualStyle == OverlayVisualStyle.SAFE_ZONE) {
+            buildList {
+                if (focusRect != null) add(focusRect)
+                addAll(secondaryRects)
+            }
+        } else {
+            if (focusRect != null) listOf(focusRect) else emptyList()
+        }
+    }
+    val clampedSelectedIndex = if (allZones.isEmpty()) 0 else selectedZoneIndex.coerceIn(0, allZones.lastIndex)
+
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    var pendingDrawnRect by remember { mutableStateOf<NormalizedFocusRect?>(null) }
+
+    val latestStyle by rememberUpdatedState(visualStyle)
     val latestFocus by rememberUpdatedState(focusRect)
+    val latestAllZones by rememberUpdatedState(allZones)
+    val latestSelectedIdx by rememberUpdatedState(clampedSelectedIndex)
+    val latestMaxZones by rememberUpdatedState(maxManualZones)
+    val latestOnSelectZone by rememberUpdatedState(onSelectZone)
+    val latestOnZonePreview by rememberUpdatedState(onZonePreviewChange)
+    val latestOnZoneCommit by rememberUpdatedState(onZoneCommit)
+    val latestOnAddZoneByDraw by rememberUpdatedState(onAddZoneByDraw)
     val latestOnPreview by rememberUpdatedState(onFocusPreviewChange)
     val latestOnCommit by rememberUpdatedState(onFocusCommit)
 
@@ -100,11 +151,27 @@ fun SpotlightCalloutOverlay(
                     val w = canvasSize.width.toFloat()
                     val h = canvasSize.height.toFloat()
                     if (w <= 1f || h <= 1f) return@detectTapGestures
-                    if (latestFocus == null) {
-                        val created = NormalizedFocusRect.centeredAt(
-                            nx = (tapOffset.x / w).coerceIn(0f, 1f),
-                            ny = (tapOffset.y / h).coerceIn(0f, 1f),
-                        )
+                    val nx = (tapOffset.x / w).coerceIn(0f, 1f)
+                    val ny = (tapOffset.y / h).coerceIn(0f, 1f)
+
+                    if (latestStyle == OverlayVisualStyle.SAFE_ZONE) {
+                        val zones = latestAllZones
+                        if (zones.isEmpty()) {
+                            val created = NormalizedFocusRect.centeredAt(nx, ny)
+                            latestOnAddZoneByDraw(created)
+                        } else {
+                            val sel = latestSelectedIdx.coerceIn(0, zones.lastIndex)
+                            val hitIdx = if (zones[sel].contains(nx, ny, padding = 0.02f)) {
+                                sel
+                            } else {
+                                (zones.lastIndex downTo 0).firstOrNull { zones[it].contains(nx, ny, padding = 0.02f) }
+                            }
+                            if (hitIdx != null) {
+                                latestOnSelectZone(hitIdx)
+                            }
+                        }
+                    } else if (latestFocus == null) {
+                        val created = NormalizedFocusRect.centeredAt(nx, ny)
                         latestOnPreview(created)
                         latestOnCommit(created)
                     }
@@ -112,6 +179,7 @@ fun SpotlightCalloutOverlay(
             }
             .pointerInput(Unit) {
                 var dragMode: DragInteractionMode? = null
+                var activeZoneIdx = 0
                 var activeHandle: SpotlightHandle? = null
                 var workingRect: NormalizedFocusRect? = null
                 var drawOriginNx = 0f
@@ -119,68 +187,104 @@ fun SpotlightCalloutOverlay(
                 var currentNx = 0f
                 var currentNy = 0f
 
+                fun hitCornerOn(rect: NormalizedFocusRect, offset: Offset, w: Float, h: Float): SpotlightHandle? {
+                    val leftPx = rect.x * w
+                    val topPx = rect.y * h
+                    val rightPx = rect.right * w
+                    val bottomPx = rect.bottom * h
+                    val corners = listOf(
+                        SpotlightHandle.TOP_LEFT to Offset(leftPx, topPx),
+                        SpotlightHandle.TOP_RIGHT to Offset(rightPx, topPx),
+                        SpotlightHandle.BOTTOM_LEFT to Offset(leftPx, bottomPx),
+                        SpotlightHandle.BOTTOM_RIGHT to Offset(rightPx, bottomPx),
+                    )
+                    return corners.minByOrNull { (_, pos) ->
+                        hypot(offset.x - pos.x, offset.y - pos.y)
+                    }?.takeIf { (_, pos) ->
+                        hypot(offset.x - pos.x, offset.y - pos.y) <= handleHitRadiusPx
+                    }?.first
+                }
+
+                fun initDrawRect(nx: Float, ny: Float): NormalizedFocusRect {
+                    drawOriginNx = nx.coerceIn(0f, 1f)
+                    drawOriginNy = ny.coerceIn(0f, 1f)
+                    currentNx = drawOriginNx
+                    currentNy = drawOriginNy
+                    return NormalizedFocusRect(
+                        x = drawOriginNx,
+                        y = drawOriginNy,
+                        width = NormalizedFocusRect.MIN_SIZE,
+                        height = NormalizedFocusRect.MIN_SIZE,
+                    ).clamped()
+                }
+
                 detectDragGestures(
                     onDragStart = { startOffset ->
                         val w = canvasSize.width.toFloat()
                         val h = canvasSize.height.toFloat()
                         if (w <= 1f || h <= 1f) return@detectDragGestures
+                        val nx = startOffset.x / w
+                        val ny = startOffset.y / h
 
-                        val existing = latestFocus
-                        if (existing != null) {
-                            val leftPx = existing.x * w
-                            val topPx = existing.y * h
-                            val rightPx = existing.right * w
-                            val bottomPx = existing.bottom * h
-
-                            val corners = listOf(
-                                SpotlightHandle.TOP_LEFT to Offset(leftPx, topPx),
-                                SpotlightHandle.TOP_RIGHT to Offset(rightPx, topPx),
-                                SpotlightHandle.BOTTOM_LEFT to Offset(leftPx, bottomPx),
-                                SpotlightHandle.BOTTOM_RIGHT to Offset(rightPx, bottomPx),
-                            )
-                            val hitCorner = corners.minByOrNull { (_, pos) ->
-                                hypot(startOffset.x - pos.x, startOffset.y - pos.y)
-                            }?.takeIf { (_, pos) ->
-                                hypot(startOffset.x - pos.x, startOffset.y - pos.y) <= handleHitRadiusPx
-                            }
-
-                            if (hitCorner != null) {
-                                dragMode = DragInteractionMode.RESIZE_HANDLE
-                                activeHandle = hitCorner.first
-                                workingRect = existing
+                        if (latestStyle == OverlayVisualStyle.SAFE_ZONE) {
+                            val zones = latestAllZones
+                            if (zones.isNotEmpty()) {
+                                val sel = latestSelectedIdx.coerceIn(0, zones.lastIndex)
+                                val hitCorner = hitCornerOn(zones[sel], startOffset, w, h)
+                                if (hitCorner != null) {
+                                    dragMode = DragInteractionMode.RESIZE_HANDLE
+                                    activeZoneIdx = sel
+                                    activeHandle = hitCorner
+                                    workingRect = zones[sel]
+                                } else {
+                                    val hitIdx = if (zones[sel].contains(nx, ny, padding = 0.02f)) {
+                                        sel
+                                    } else {
+                                        (zones.lastIndex downTo 0).firstOrNull {
+                                            zones[it].contains(nx, ny, padding = 0.02f)
+                                        }
+                                    }
+                                    if (hitIdx != null) {
+                                        dragMode = DragInteractionMode.MOVE
+                                        activeZoneIdx = hitIdx
+                                        activeHandle = null
+                                        workingRect = zones[hitIdx]
+                                        if (hitIdx != sel) latestOnSelectZone(hitIdx)
+                                    } else if (zones.size < latestMaxZones) {
+                                        dragMode = DragInteractionMode.DRAW_NEW_ZONE
+                                        workingRect = initDrawRect(nx, ny)
+                                        pendingDrawnRect = workingRect
+                                    } else {
+                                        dragMode = DragInteractionMode.DRAW_NEW
+                                        activeZoneIdx = sel
+                                        workingRect = initDrawRect(nx, ny)
+                                    }
+                                }
                             } else {
-                                val nx = startOffset.x / w
-                                val ny = startOffset.y / h
-                                if (existing.contains(nx, ny, padding = 0.03f)) {
+                                dragMode = DragInteractionMode.DRAW_NEW_ZONE
+                                workingRect = initDrawRect(nx, ny)
+                                pendingDrawnRect = workingRect
+                            }
+                        } else {
+                            val existing = latestFocus
+                            if (existing != null) {
+                                val hitCorner = hitCornerOn(existing, startOffset, w, h)
+                                if (hitCorner != null) {
+                                    dragMode = DragInteractionMode.RESIZE_HANDLE
+                                    activeHandle = hitCorner
+                                    workingRect = existing
+                                } else if (existing.contains(nx, ny, padding = 0.03f)) {
                                     dragMode = DragInteractionMode.MOVE
                                     activeHandle = null
                                     workingRect = existing
                                 } else {
                                     dragMode = DragInteractionMode.DRAW_NEW
-                                    drawOriginNx = nx.coerceIn(0f, 1f)
-                                    drawOriginNy = ny.coerceIn(0f, 1f)
-                                    currentNx = drawOriginNx
-                                    currentNy = drawOriginNy
-                                    workingRect = NormalizedFocusRect(
-                                        x = drawOriginNx,
-                                        y = drawOriginNy,
-                                        width = NormalizedFocusRect.MIN_SIZE,
-                                        height = NormalizedFocusRect.MIN_SIZE,
-                                    ).clamped()
+                                    workingRect = initDrawRect(nx, ny)
                                 }
+                            } else {
+                                dragMode = DragInteractionMode.DRAW_NEW
+                                workingRect = initDrawRect(nx, ny)
                             }
-                        } else {
-                            dragMode = DragInteractionMode.DRAW_NEW
-                            drawOriginNx = (startOffset.x / w).coerceIn(0f, 1f)
-                            drawOriginNy = (startOffset.y / h).coerceIn(0f, 1f)
-                            currentNx = drawOriginNx
-                            currentNy = drawOriginNy
-                            workingRect = NormalizedFocusRect(
-                                x = drawOriginNx,
-                                y = drawOriginNy,
-                                width = NormalizedFocusRect.MIN_SIZE,
-                                height = NormalizedFocusRect.MIN_SIZE,
-                            ).clamped()
                         }
                     },
                     onDrag = { change, dragAmount ->
@@ -193,43 +297,63 @@ fun SpotlightCalloutOverlay(
                         val dyNorm = dragAmount.y / h
 
                         val updated = when (dragMode) {
-                            DragInteractionMode.MOVE -> {
-                                workingRect?.moveBy(dxNorm, dyNorm)
-                            }
+                            DragInteractionMode.MOVE -> workingRect?.moveBy(dxNorm, dyNorm)
                             DragInteractionMode.RESIZE_HANDLE -> {
                                 val handle = activeHandle
-                                if (handle != null) {
-                                    workingRect?.resizeHandle(handle, dxNorm, dyNorm)
-                                } else {
-                                    workingRect
-                                }
+                                if (handle != null) workingRect?.resizeHandle(handle, dxNorm, dyNorm) else workingRect
                             }
-                            DragInteractionMode.DRAW_NEW -> {
+                            DragInteractionMode.DRAW_NEW, DragInteractionMode.DRAW_NEW_ZONE -> {
                                 currentNx = (currentNx + dxNorm).coerceIn(0f, 1f)
                                 currentNy = (currentNy + dyNorm).coerceIn(0f, 1f)
                                 val minX = minOf(drawOriginNx, currentNx)
                                 val minY = minOf(drawOriginNy, currentNy)
-                                val spanW = kotlin.math.abs(currentNx - drawOriginNx)
-                                    .coerceAtLeast(NormalizedFocusRect.MIN_SIZE)
-                                val spanH = kotlin.math.abs(currentNy - drawOriginNy)
-                                    .coerceAtLeast(NormalizedFocusRect.MIN_SIZE)
+                                val spanW = abs(currentNx - drawOriginNx).coerceAtLeast(NormalizedFocusRect.MIN_SIZE)
+                                val spanH = abs(currentNy - drawOriginNy).coerceAtLeast(NormalizedFocusRect.MIN_SIZE)
                                 NormalizedFocusRect(minX, minY, spanW, spanH).clamped()
                             }
                             null -> null
                         }
                         if (updated != null) {
                             workingRect = updated
-                            latestOnPreview(updated)
+                            if (latestStyle == OverlayVisualStyle.SAFE_ZONE) {
+                                if (dragMode == DragInteractionMode.DRAW_NEW_ZONE) {
+                                    pendingDrawnRect = updated
+                                } else {
+                                    latestOnZonePreview(activeZoneIdx, updated)
+                                }
+                            } else {
+                                latestOnPreview(updated)
+                            }
                         }
                     },
                     onDragEnd = {
-                        workingRect?.let { latestOnCommit(it) }
+                        val finalRect = workingRect
+                        if (finalRect != null) {
+                            if (latestStyle == OverlayVisualStyle.SAFE_ZONE) {
+                                if (dragMode == DragInteractionMode.DRAW_NEW_ZONE) {
+                                    latestOnAddZoneByDraw(finalRect)
+                                } else {
+                                    latestOnZoneCommit(activeZoneIdx, finalRect)
+                                }
+                            } else {
+                                latestOnCommit(finalRect)
+                            }
+                        }
+                        pendingDrawnRect = null
                         dragMode = null
                         activeHandle = null
                         workingRect = null
                     },
                     onDragCancel = {
-                        workingRect?.let { latestOnCommit(it) }
+                        val finalRect = workingRect
+                        if (finalRect != null && dragMode != DragInteractionMode.DRAW_NEW_ZONE) {
+                            if (latestStyle == OverlayVisualStyle.SAFE_ZONE) {
+                                latestOnZoneCommit(activeZoneIdx, finalRect)
+                            } else {
+                                latestOnCommit(finalRect)
+                            }
+                        }
+                        pendingDrawnRect = null
                         dragMode = null
                         activeHandle = null
                         workingRect = null
@@ -247,87 +371,158 @@ fun SpotlightCalloutOverlay(
             .then(gestureModifier),
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val rect = focusRect ?: return@Canvas
             val w = size.width
             val h = size.height
             if (w <= 1f || h <= 1f) return@Canvas
 
-            val left = (rect.x * w).coerceIn(0f, w)
-            val top = (rect.y * h).coerceIn(0f, h)
-            val right = (rect.right * w).coerceIn(left, w)
-            val bottom = (rect.bottom * h).coerceIn(top, h)
-            val boxWidth = (right - left).coerceAtLeast(1f)
-            val boxHeight = (bottom - top).coerceAtLeast(1f)
-
-            if (visualStyle == OverlayVisualStyle.SPOTLIGHT && dimmedBackdrop) {
-                val scrimColor = Color.Black.copy(alpha = 0.58f)
-                if (top > 0f) {
-                    drawRect(color = scrimColor, topLeft = Offset.Zero, size = Size(w, top))
-                }
-                if (bottom < h) {
-                    drawRect(color = scrimColor, topLeft = Offset(0f, bottom), size = Size(w, h - bottom))
-                }
-                if (left > 0f) {
-                    drawRect(color = scrimColor, topLeft = Offset(0f, top), size = Size(left, boxHeight))
-                }
-                if (right < w) {
-                    drawRect(color = scrimColor, topLeft = Offset(right, top), size = Size(w - right, boxHeight))
-                }
-            }
+            val dashEffect = PathEffect.dashPathEffect(floatArrayOf(dashOnPx, dashOffPx))
 
             if (visualStyle == OverlayVisualStyle.SAFE_ZONE) {
-                // Soft translucent amber fill + dashed border so safe zone stands out from spotlight
-                drawRoundRect(
-                    color = safeZoneFillColor,
-                    topLeft = Offset(left, top),
-                    size = Size(boxWidth, boxHeight),
-                    cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
-                )
-                drawRoundRect(
-                    color = accentColor.copy(alpha = if (interactive) 0.95f else 0.7f),
-                    topLeft = Offset(left, top),
-                    size = Size(boxWidth, boxHeight),
-                    cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
-                    style = Stroke(
-                        width = strokeWidthPx,
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(dashOnPx, dashOffPx)),
-                    ),
-                )
+                allZones.forEachIndexed { idx, zoneRect ->
+                    val zLeft = (zoneRect.x * w).coerceIn(0f, w)
+                    val zTop = (zoneRect.y * h).coerceIn(0f, h)
+                    val zRight = (zoneRect.right * w).coerceIn(zLeft, w)
+                    val zBottom = (zoneRect.bottom * h).coerceIn(zTop, h)
+                    val zW = (zRight - zLeft).coerceAtLeast(1f)
+                    val zH = (zBottom - zTop).coerceAtLeast(1f)
+
+                    val isSelected = interactive && idx == clampedSelectedIndex
+                    val isOverlapping = idx in overlappingZoneIndices
+                    val baseStroke = if (isOverlapping) errorColor else zoneStrokePalette[idx % zoneStrokePalette.size]
+                    val fillColor = if (isOverlapping) errorFillColor else zoneFillPalette[idx % zoneFillPalette.size]
+
+                    drawRoundRect(
+                        color = fillColor,
+                        topLeft = Offset(zLeft, zTop),
+                        size = Size(zW, zH),
+                        cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+                    )
+                    if (isSelected) {
+                        drawRoundRect(
+                            color = baseStroke.copy(alpha = 0.28f),
+                            topLeft = Offset(zLeft, zTop),
+                            size = Size(zW, zH),
+                            cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+                            style = Stroke(width = strokeWidthPx * 2.1f),
+                        )
+                    }
+                    drawRoundRect(
+                        color = baseStroke.copy(alpha = if (isSelected) 1f else if (interactive) 0.85f else 0.76f),
+                        topLeft = Offset(zLeft, zTop),
+                        size = Size(zW, zH),
+                        cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+                        style = Stroke(
+                            width = if (isSelected) strokeWidthPx * 1.1f else strokeWidthPx * 0.9f,
+                            pathEffect = if (isSelected) null else dashEffect,
+                        ),
+                    )
+
+                    if (isSelected) {
+                        val handles = listOf(
+                            Offset(zLeft, zTop),
+                            Offset(zRight, zTop),
+                            Offset(zLeft, zBottom),
+                            Offset(zRight, zBottom),
+                        )
+                        handles.forEach { center ->
+                            drawCircle(color = Color.White, radius = handleVisualRadiusPx + 2f, center = center)
+                            drawCircle(color = baseStroke, radius = handleVisualRadiusPx, center = center)
+                        }
+                    }
+                }
+
+                // Live preview box while drawing a new free zone
+                pendingDrawnRect?.let { preview ->
+                    val pLeft = (preview.x * w).coerceIn(0f, w)
+                    val pTop = (preview.y * h).coerceIn(0f, h)
+                    val pW = ((preview.right * w).coerceIn(pLeft, w) - pLeft).coerceAtLeast(1f)
+                    val pH = ((preview.bottom * h).coerceIn(pTop, h) - pTop).coerceAtLeast(1f)
+                    val previewColor = zoneStrokePalette[allZones.size % zoneStrokePalette.size]
+                    drawRoundRect(
+                        color = previewColor.copy(alpha = 0.22f),
+                        topLeft = Offset(pLeft, pTop),
+                        size = Size(pW, pH),
+                        cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+                    )
+                    drawRoundRect(
+                        color = previewColor,
+                        topLeft = Offset(pLeft, pTop),
+                        size = Size(pW, pH),
+                        cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+                        style = Stroke(width = strokeWidthPx, pathEffect = dashEffect),
+                    )
+                }
             } else {
-                // Outer glow + crisp spotlight border
+                val rect = focusRect ?: return@Canvas
+                val left = (rect.x * w).coerceIn(0f, w)
+                val top = (rect.y * h).coerceIn(0f, h)
+                val right = (rect.right * w).coerceIn(left, w)
+                val bottom = (rect.bottom * h).coerceIn(top, h)
+                val boxWidth = (right - left).coerceAtLeast(1f)
+                val boxHeight = (bottom - top).coerceAtLeast(1f)
+
+                if (dimmedBackdrop) {
+                    val scrimColor = Color.Black.copy(alpha = 0.58f)
+                    if (top > 0f) drawRect(scrimColor, Offset.Zero, Size(w, top))
+                    if (bottom < h) drawRect(scrimColor, Offset(0f, bottom), Size(w, h - bottom))
+                    if (left > 0f) drawRect(scrimColor, Offset(0f, top), Size(left, boxHeight))
+                    if (right < w) drawRect(scrimColor, Offset(right, top), Size(w - right, boxHeight))
+                }
+
                 drawRoundRect(
-                    color = accentColor.copy(alpha = if (interactive) 0.35f else 0.22f),
+                    color = spotlightAccent.copy(alpha = if (interactive) 0.35f else 0.22f),
                     topLeft = Offset(left, top),
                     size = Size(boxWidth, boxHeight),
                     cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
                     style = Stroke(width = strokeWidthPx * 2.2f),
                 )
                 drawRoundRect(
-                    color = accentColor.copy(alpha = if (interactive) 1f else 0.72f),
+                    color = spotlightAccent.copy(alpha = if (interactive) 1f else 0.72f),
                     topLeft = Offset(left, top),
                     size = Size(boxWidth, boxHeight),
                     cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
                     style = Stroke(width = strokeWidthPx),
                 )
-            }
 
-            if (interactive) {
-                val handles = listOf(
-                    Offset(left, top),
-                    Offset(right, top),
-                    Offset(left, bottom),
-                    Offset(right, bottom),
-                )
-                handles.forEach { center ->
-                    drawCircle(
-                        color = Color.White,
-                        radius = handleVisualRadiusPx + 2f,
-                        center = center,
-                    )
-                    drawCircle(
-                        color = handleFillColor,
-                        radius = handleVisualRadiusPx,
-                        center = center,
+                if (interactive) {
+                    listOf(
+                        Offset(left, top),
+                        Offset(right, top),
+                        Offset(left, bottom),
+                        Offset(right, bottom),
+                    ).forEach { center ->
+                        drawCircle(color = Color.White, radius = handleVisualRadiusPx + 2f, center = center)
+                        drawCircle(color = spotlightAccent, radius = handleVisualRadiusPx, center = center)
+                    }
+                }
+            }
+        }
+
+        if (visualStyle == OverlayVisualStyle.SAFE_ZONE && canvasSize.width > 1 && canvasSize.height > 1) {
+            val w = canvasSize.width.toFloat()
+            val h = canvasSize.height.toFloat()
+            val badgePadPx = with(density) { 4.dp.toPx() }
+            val maxBadgeX = (canvasSize.width - with(density) { 64.dp.roundToPx() }).coerceAtLeast(0)
+            val maxBadgeY = (canvasSize.height - with(density) { 22.dp.roundToPx() }).coerceAtLeast(0)
+            allZones.forEachIndexed { idx, zoneRect ->
+                val isSelected = interactive && idx == clampedSelectedIndex
+                val isOverlapping = idx in overlappingZoneIndices
+                val bg = if (isOverlapping) errorColor else zoneStrokePalette[idx % zoneStrokePalette.size]
+                val fg = if (isOverlapping) onErrorColor else zoneBadgeContentPalette[idx % zoneBadgeContentPalette.size]
+                val areaPct = (zoneRect.width * zoneRect.height * 100f).roundToInt().coerceIn(0, 100)
+                val xPx = (zoneRect.x * w + badgePadPx).roundToInt().coerceIn(0, maxBadgeX)
+                val yPx = (zoneRect.y * h + badgePadPx).roundToInt().coerceIn(0, maxBadgeY)
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = bg.copy(alpha = if (isSelected) 1f else 0.86f),
+                    border = if (isSelected) BorderStroke(1.dp, Color.White) else null,
+                    modifier = Modifier.offset { IntOffset(xPx, yPx) },
+                ) {
+                    Text(
+                        text = "#${idx + 1} · $areaPct%",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = fg,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
                     )
                 }
             }

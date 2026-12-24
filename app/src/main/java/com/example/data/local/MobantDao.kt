@@ -115,7 +115,8 @@ interface TutorialDao {
             safeZoneY = :safeZoneY,
             safeZoneWidth = :safeZoneWidth,
             safeZoneHeight = :safeZoneHeight,
-            safeZoneStatus = :safeZoneStatus
+            safeZoneStatus = :safeZoneStatus,
+            extraSafeZonesJson = :extraSafeZonesJson
         WHERE id = :stepId
         """,
     )
@@ -126,6 +127,7 @@ interface TutorialDao {
         safeZoneWidth: Float?,
         safeZoneHeight: Float?,
         safeZoneStatus: String,
+        extraSafeZonesJson: String = "",
     )
 
     @Query(
@@ -136,6 +138,7 @@ interface TutorialDao {
             safeZoneWidth = :safeZoneWidth,
             safeZoneHeight = :safeZoneHeight,
             safeZoneStatus = :safeZoneStatus,
+            extraSafeZonesJson = :extraSafeZonesJson,
             level = :level
         WHERE id = :stepId
         """,
@@ -148,6 +151,7 @@ interface TutorialDao {
         safeZoneHeight: Float?,
         safeZoneStatus: String,
         level: Int,
+        extraSafeZonesJson: String = "",
     )
 
     @Query("UPDATE tutorial_steps SET level = :level WHERE id = :stepId")

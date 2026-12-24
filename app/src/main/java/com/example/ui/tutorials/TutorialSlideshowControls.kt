@@ -25,7 +25,10 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CropFree
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.GridView
@@ -63,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
+import com.example.capture.FreeZoneManager
 import com.example.data.local.TutorialProjectEntity
 import com.example.data.local.TutorialStepEntity
 import java.io.File
@@ -73,20 +77,27 @@ internal fun SlideshowPagerStage(
     pagerState: PagerState,
     resolveImageFile: (String) -> File,
     cacheBustToken: Long,
-    showSpotlight: Boolean,
+    overlayMode: SlideshowOverlayMode,
     isZoomed: Boolean,
     resetZoomSignal: Int,
     onZoomStateChanged: (Boolean) -> Unit,
     onTapPrev: () -> Unit,
     onTapNext: () -> Unit,
     onTapCenter: () -> Unit,
+    isEditingFreeZones: Boolean = false,
+    editingZones: List<NormalizedFocusRect> = emptyList(),
+    selectedZoneIndex: Int = 0,
+    onSelectZone: (Int) -> Unit = {},
+    onZonePreviewChange: (Int, NormalizedFocusRect) -> Unit = { _, _ -> },
+    onZoneCommit: (Int, NormalizedFocusRect) -> Unit = { _, _ -> },
+    onAddZoneByDraw: (NormalizedFocusRect) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     HorizontalPager(
         state = pagerState,
         beyondViewportPageCount = 1,
-        userScrollEnabled = !isZoomed,
+        userScrollEnabled = !isZoomed && !isEditingFreeZones,
         modifier = modifier
             .fillMaxSize()
             .testTag("slideshow_pager"),
@@ -116,11 +127,22 @@ internal fun SlideshowPagerStage(
         val focusRect = remember(step.id, step.focusX, step.focusY, step.focusWidth, step.focusHeight) {
             NormalizedFocusRect.fromStep(step)
         }
+        val safeZones = remember(
+            step.id,
+            step.safeZoneX,
+            step.safeZoneY,
+            step.safeZoneWidth,
+            step.safeZoneHeight,
+            step.extraSafeZonesJson,
+        ) {
+            NormalizedFocusRect.allSafeZonesFromStep(step)
+        }
 
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(page, includedSteps.size) {
+                .pointerInput(page, includedSteps.size, isEditingFreeZones) {
+                    if (isEditingFreeZones) return@pointerInput
                     detectTapGestures(
                         onDoubleTap = {
                             if (scale > 1.05f) {
@@ -147,7 +169,8 @@ internal fun SlideshowPagerStage(
                         },
                     )
                 }
-                .pointerInput(page) {
+                .pointerInput(page, isEditingFreeZones) {
+                    if (isEditingFreeZones) return@pointerInput
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
                         do {
@@ -208,15 +231,53 @@ internal fun SlideshowPagerStage(
                     contentScale = ContentScale.FillBounds,
                     modifier = Modifier.fillMaxSize(),
                 )
-                if (focusRect != null && showSpotlight) {
-                    SpotlightCalloutOverlay(
-                        focusRect = focusRect,
-                        dimmedBackdrop = true,
-                        interactive = false,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("slideshow_spotlight_overlay_${step.id}"),
-                    )
+                when {
+                    isEditingFreeZones && isCurrentPage -> {
+                        val overlapping = remember(editingZones) { FreeZoneManager.overlappingIndices(editingZones) }
+                        SpotlightCalloutOverlay(
+                            focusRect = editingZones.firstOrNull(),
+                            secondaryRects = if (editingZones.size > 1) editingZones.drop(1) else emptyList(),
+                            dimmedBackdrop = false,
+                            interactive = true,
+                            visualStyle = OverlayVisualStyle.SAFE_ZONE,
+                            selectedZoneIndex = selectedZoneIndex,
+                            overlappingZoneIndices = overlapping,
+                            onSelectZone = onSelectZone,
+                            onZonePreviewChange = onZonePreviewChange,
+                            onZoneCommit = onZoneCommit,
+                            onAddZoneByDraw = onAddZoneByDraw,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("slideshow_free_zones_editor_overlay_${step.id}"),
+                        )
+                    }
+                    overlayMode == SlideshowOverlayMode.FREE_ZONES -> {
+                        if (safeZones.isNotEmpty()) {
+                            SpotlightCalloutOverlay(
+                                focusRect = safeZones.first(),
+                                secondaryRects = safeZones.drop(1),
+                                dimmedBackdrop = false,
+                                interactive = false,
+                                visualStyle = OverlayVisualStyle.SAFE_ZONE,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("slideshow_free_zones_overlay_${step.id}"),
+                            )
+                        }
+                    }
+                    overlayMode == SlideshowOverlayMode.SPOTLIGHT -> {
+                        if (focusRect != null) {
+                            SpotlightCalloutOverlay(
+                                focusRect = focusRect,
+                                dimmedBackdrop = true,
+                                interactive = false,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("slideshow_spotlight_overlay_${step.id}"),
+                            )
+                        }
+                    }
+                    else -> Unit
                 }
             }
         }
@@ -230,16 +291,20 @@ internal fun SlideshowTopHud(
     totalSlides: Int,
     isCompact: Boolean,
     isFullscreen: Boolean,
+    hasFreeZonesOnCurrent: Boolean,
     hasSpotlightOnCurrent: Boolean,
-    showSpotlight: Boolean,
+    overlayMode: SlideshowOverlayMode,
     showFilmstrip: Boolean,
     canToggleFilmstrip: Boolean,
     isZoomed: Boolean,
     onResetZoom: () -> Unit,
-    onToggleSpotlight: () -> Unit,
+    onCycleOverlay: () -> Unit,
     onToggleFilmstrip: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onOpenOverview: () -> Unit,
+    canManageZones: Boolean = false,
+    isEditingFreeZones: Boolean = false,
+    onToggleManageZones: () -> Unit = {},
     onEdit: (() -> Unit)?,
     onClose: () -> Unit,
 ) {
@@ -330,15 +395,45 @@ internal fun SlideshowTopHud(
                         }
                     }
 
-                    if (hasSpotlightOnCurrent) {
+                    if (hasFreeZonesOnCurrent || hasSpotlightOnCurrent) {
                         IconButton(
-                            onClick = onToggleSpotlight,
+                            onClick = onCycleOverlay,
                             modifier = Modifier.testTag("slideshow_spotlight_toggle_button"),
                         ) {
+                            val icon = when (overlayMode) {
+                                SlideshowOverlayMode.FREE_ZONES -> Icons.Filled.CropFree
+                                SlideshowOverlayMode.SPOTLIGHT -> Icons.Filled.Visibility
+                                SlideshowOverlayMode.NONE -> Icons.Filled.VisibilityOff
+                            }
+                            val tint = when (overlayMode) {
+                                SlideshowOverlayMode.FREE_ZONES -> MaterialTheme.colorScheme.secondary
+                                SlideshowOverlayMode.SPOTLIGHT -> MaterialTheme.colorScheme.primary
+                                SlideshowOverlayMode.NONE -> Color.White.copy(alpha = 0.6f)
+                            }
                             Icon(
-                                imageVector = if (showSpotlight) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
-                                contentDescription = stringResource(R.string.slideshow_spotlight_toggle_cd),
-                                tint = if (showSpotlight) MaterialTheme.colorScheme.secondary else Color.White.copy(alpha = 0.6f),
+                                imageVector = icon,
+                                contentDescription = stringResource(R.string.slideshow_overlay_toggle_cd),
+                                tint = tint,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+
+                    if (canManageZones) {
+                        IconButton(
+                            onClick = onToggleManageZones,
+                            modifier = Modifier.testTag("slideshow_manage_zones_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (isEditingFreeZones) Icons.Filled.Check else Icons.Filled.Edit,
+                                contentDescription = stringResource(
+                                    if (isEditingFreeZones) {
+                                        R.string.slideshow_manage_zones_done_cd
+                                    } else {
+                                        R.string.slideshow_manage_zones_cd
+                                    },
+                                ),
+                                tint = if (isEditingFreeZones) MaterialTheme.colorScheme.secondary else Color.White,
                                 modifier = Modifier.size(20.dp),
                             )
                         }

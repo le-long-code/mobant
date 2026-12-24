@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
@@ -54,6 +55,7 @@ internal fun SlideshowBottomDock(
     currentIndex: Int,
     isCompact: Boolean,
     showFilmstrip: Boolean,
+    overlayMode: SlideshowOverlayMode,
     isAutoPlaying: Boolean,
     autoPlayIntervalMs: Long,
     autoPlayProgress: Float,
@@ -67,11 +69,36 @@ internal fun SlideshowBottomDock(
     onToggleAutoPlay: () -> Unit,
     onCycleSpeed: () -> Unit,
     onToggleLoop: () -> Unit,
+    isEditingFreeZones: Boolean = false,
+    editingZones: List<NormalizedFocusRect> = emptyList(),
+    selectedZoneIndex: Int = 0,
+    isDetectingSafeZones: Boolean = false,
+    isCroppingBorders: Boolean = false,
+    onStartManageZones: (() -> Unit)? = null,
+    onSelectZone: (Int) -> Unit = {},
+    onAddZone: () -> Unit = {},
+    onRemoveSelectedZone: () -> Unit = {},
+    onScaleSelectedZone: (Float) -> Unit = {},
+    onFixOverlaps: () -> Unit = {},
+    onDetectAutoZones: () -> Unit = {},
+    onCropStepBorders: () -> Unit = {},
+    onClearAllZones: () -> Unit = {},
+    onDoneEditingZones: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val totalSlides = steps.size
     val hasSpotlight = remember(currentStep.id, currentStep.focusX, currentStep.focusY, currentStep.focusWidth, currentStep.focusHeight) {
         NormalizedFocusRect.fromStep(currentStep) != null
+    }
+    val safeZoneCount = remember(
+        currentStep.id,
+        currentStep.safeZoneX,
+        currentStep.safeZoneY,
+        currentStep.safeZoneWidth,
+        currentStep.safeZoneHeight,
+        currentStep.extraSafeZonesJson,
+    ) {
+        NormalizedFocusRect.allSafeZonesFromStep(currentStep).size
     }
     val atLastSlide = currentIndex >= totalSlides - 1
 
@@ -89,6 +116,28 @@ internal fun SlideshowBottomDock(
             ),
             verticalArrangement = Arrangement.spacedBy(if (isCompact) 6.dp else 8.dp),
         ) {
+            if (isEditingFreeZones) {
+                FreeZoneManagerPanel(
+                    zones = editingZones,
+                    selectedZoneIndex = selectedZoneIndex,
+                    safeZoneStatus = currentStep.safeZoneStatus,
+                    isDetecting = isDetectingSafeZones,
+                    isCroppingBorders = isCroppingBorders,
+                    onSelectZone = onSelectZone,
+                    onAddZone = onAddZone,
+                    onRemoveSelectedZone = onRemoveSelectedZone,
+                    onScaleSelectedZone = onScaleSelectedZone,
+                    onFixOverlaps = onFixOverlaps,
+                    onDetectAuto = onDetectAutoZones,
+                    onCropBorders = onCropStepBorders,
+                    onClearAll = onClearAllZones,
+                    darkSurface = true,
+                    compact = isCompact,
+                    onDone = onDoneEditingZones,
+                )
+                return@Column
+            }
+
             if (isAutoPlaying) {
                 LinearProgressIndicator(
                     progress = { autoPlayProgress.coerceIn(0f, 1f) },
@@ -136,27 +185,57 @@ internal fun SlideshowBottomDock(
                         .weight(1f)
                         .testTag("slideshow_step_title"),
                 )
-                if (hasSpotlight && !isCompact) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                if (!isCompact) {
+                    val showFreeZonesBadge = overlayMode == SlideshowOverlayMode.FREE_ZONES && safeZoneCount > 0
+                    val showSpotlightBadge = overlayMode == SlideshowOverlayMode.SPOTLIGHT && hasSpotlight
+                    if (showFreeZonesBadge || showSpotlightBadge) {
+                        val badgeAccent = if (showFreeZonesBadge) {
+                            MaterialTheme.colorScheme.secondary
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        }
+                        val badgeClickableModifier = if (showFreeZonesBadge && onStartManageZones != null) {
+                            Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = onStartManageZones)
+                        } else {
+                            Modifier
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = badgeAccent.copy(alpha = 0.22f),
+                            modifier = badgeClickableModifier,
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.CenterFocusStrong,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Text(
-                                text = stringResource(R.string.slideshow_filter_spotlight),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.secondary,
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (showFreeZonesBadge) {
+                                        Icons.Filled.CropFree
+                                    } else {
+                                        Icons.Filled.CenterFocusStrong
+                                    },
+                                    contentDescription = null,
+                                    tint = badgeAccent,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = if (showFreeZonesBadge) {
+                                        if (safeZoneCount > 1) {
+                                            "$safeZoneCount Free Zones"
+                                        } else {
+                                            stringResource(R.string.slideshow_filter_free_zones)
+                                        }
+                                    } else {
+                                        stringResource(R.string.slideshow_filter_spotlight)
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = badgeAccent,
+                                )
+                            }
                         }
                     }
                 }

@@ -18,7 +18,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PrivacyTip
@@ -40,10 +39,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.capture.OcrAndRedactionEngine
 import com.example.capture.RedactionStyle
-import com.example.capture.SafeZoneStatus
 import com.example.data.local.TutorialStepEntity
-import com.example.ui.theme.StatusSuccess
-import com.example.ui.theme.StatusWarning
 
 @Composable
 internal fun NoStepSelectedCard(
@@ -172,111 +168,6 @@ internal fun SpotlightControlsPanel(
                     Icon(Icons.Filled.Clear, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Clear Focus")
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun SafeZoneControlsPanel(
-    safeZoneRect: NormalizedFocusRect?,
-    safeZoneStatus: String,
-    isDetecting: Boolean,
-    onDetectSafeZone: () -> Unit,
-    onAddCenterFallback: () -> Unit,
-    onClearSafeZone: () -> Unit,
-) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.28f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val areaPct = if (safeZoneRect != null) (safeZoneRect.width * safeZoneRect.height * 100).toInt() else 0
-                Text(
-                    text = when {
-                        safeZoneRect != null ->
-                            "Safe Zone: ${(safeZoneRect.x * 100).toInt()}%, ${(safeZoneRect.y * 100).toInt()}% • " +
-                                "${(safeZoneRect.width * 100).toInt()}% × ${(safeZoneRect.height * 100).toInt()}% ($areaPct% open)"
-                        safeZoneStatus == SafeZoneStatus.CROWDED ->
-                            "Safe Zone: Screen crowded — adjust manually or retry"
-                        else ->
-                            "Safe Zone: Tap Detect or drag on screenshot to reserve open space"
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                val badge = when (safeZoneStatus) {
-                    SafeZoneStatus.AUTO -> "AUTO" to StatusSuccess
-                    SafeZoneStatus.MANUAL -> "MANUAL" to MaterialTheme.colorScheme.secondary
-                    SafeZoneStatus.CROWDED -> "FULL" to StatusWarning
-                    else -> null
-                }
-                if (badge != null) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = badge.second.copy(alpha = 0.18f),
-                    ) {
-                        Text(
-                            text = badge.first,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = badge.second,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
-                }
-            }
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                FilledTonalButton(
-                    onClick = onDetectSafeZone,
-                    enabled = !isDetecting,
-                    modifier = Modifier.testTag("tutorial_detect_safe_zone_button"),
-                ) {
-                    Icon(Icons.Filled.CropFree, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        when {
-                            isDetecting -> "Detecting…"
-                            safeZoneRect != null -> "Re-detect"
-                            else -> "Detect Safe Zone"
-                        },
-                    )
-                }
-
-                if (safeZoneRect == null) {
-                    OutlinedButton(
-                        onClick = onAddCenterFallback,
-                        enabled = !isDetecting,
-                        modifier = Modifier.testTag("tutorial_add_safe_zone_button"),
-                    ) {
-                        Text("Center Fallback")
-                    }
-                }
-
-                OutlinedButton(
-                    onClick = onClearSafeZone,
-                    enabled = !isDetecting && (safeZoneRect != null || safeZoneStatus.isNotEmpty()),
-                    modifier = Modifier.testTag("tutorial_clear_safe_zone_button"),
-                ) {
-                    Icon(Icons.Filled.Clear, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Clear Safe Zone")
                 }
             }
         }

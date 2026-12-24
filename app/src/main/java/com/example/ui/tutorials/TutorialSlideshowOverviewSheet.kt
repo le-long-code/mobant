@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Search
@@ -66,6 +67,7 @@ import java.io.File
 
 enum class SlideshowOverviewFilter {
     ALL,
+    FREE_ZONES,
     SPOTLIGHT,
     NOTES,
     OCR,
@@ -97,6 +99,7 @@ fun SlideshowOverviewGridSheet(
         indexedSteps.filter { (index, step) ->
             val matchesFilter = when (activeFilter) {
                 SlideshowOverviewFilter.ALL -> true
+                SlideshowOverviewFilter.FREE_ZONES -> NormalizedFocusRect.fromStepSafeZone(step) != null
                 SlideshowOverviewFilter.SPOTLIGHT -> NormalizedFocusRect.fromStep(step) != null
                 SlideshowOverviewFilter.NOTES -> step.actionInstruction.isNotBlank()
                 SlideshowOverviewFilter.OCR -> step.ocrText.isNotBlank()
@@ -225,6 +228,7 @@ fun SlideshowOverviewGridSheet(
             ) {
                 val filterItems = listOf(
                     SlideshowOverviewFilter.ALL to stringResource(R.string.slideshow_filter_all),
+                    SlideshowOverviewFilter.FREE_ZONES to stringResource(R.string.slideshow_filter_free_zones),
                     SlideshowOverviewFilter.SPOTLIGHT to stringResource(R.string.slideshow_filter_spotlight),
                     SlideshowOverviewFilter.NOTES to stringResource(R.string.slideshow_filter_notes),
                     SlideshowOverviewFilter.OCR to stringResource(R.string.slideshow_filter_ocr),
@@ -343,6 +347,9 @@ fun SlideshowOverviewGridSheet(
                 ) {
                     items(filteredSteps, key = { (_, step) -> step.id }) { (index, step) ->
                         val isCurrent = index == currentIndex
+                        val hasFreeZones = remember(step.id, step.safeZoneX, step.safeZoneY, step.safeZoneWidth, step.safeZoneHeight) {
+                            NormalizedFocusRect.fromStepSafeZone(step) != null
+                        }
                         val hasSpotlight = remember(step.id, step.focusX, step.focusY, step.focusWidth, step.focusHeight) {
                             NormalizedFocusRect.fromStep(step) != null
                         }
@@ -415,10 +422,16 @@ fun SlideshowOverviewGridSheet(
                                             .padding(6.dp),
                                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                                     ) {
+                                        if (hasFreeZones) {
+                                            MicroBadgeIcon(
+                                                imageVector = Icons.Filled.CropFree,
+                                                tint = MaterialTheme.colorScheme.secondary,
+                                            )
+                                        }
                                         if (hasSpotlight) {
                                             MicroBadgeIcon(
                                                 imageVector = Icons.Filled.CenterFocusStrong,
-                                                tint = MaterialTheme.colorScheme.secondary,
+                                                tint = MaterialTheme.colorScheme.primary,
                                             )
                                         }
                                         if (hasNotes) {

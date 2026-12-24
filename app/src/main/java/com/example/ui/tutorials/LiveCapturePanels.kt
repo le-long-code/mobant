@@ -223,7 +223,18 @@ fun SmartCaptureFiltersPanel(
                 label = { Text("Auto-Spotlight") },
                 modifier = Modifier.testTag("smart_filter_auto_spotlight"),
             )
+            FilterChip(
+                selected = config.recursiveCropBorders,
+                onClick = { onConfigChange(config.copy(recursiveCropBorders = !config.recursiveCropBorders)) },
+                label = { Text("Crop Borders") },
+                modifier = Modifier.testTag("smart_filter_crop_borders"),
+            )
         }
+        Text(
+            text = "Crop Borders recursively trims solid white or black outer margins.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
 
         Text("Soft Step Cap", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         FlowRow(

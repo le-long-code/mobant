@@ -314,6 +314,13 @@ fun MobantApp(
                     onEditStep = { step ->
                         viewModel.handoffEditTutorialStepImage(step, fromMiniApp = "Slideshow Player")
                     },
+                    isDetectingSafeZones = uiState.tutorials.isDetectingSafeZones,
+                    isCroppingBorders = uiState.tutorials.isCroppingBorders,
+                    onUpdateStepSafeZones = { step, primary, extras ->
+                        viewModel.updateTutorialStepSafeZone(step, primary, extras, filterOverlaps = false)
+                    },
+                    onDetectStepSafeZones = viewModel::detectSafeZoneForStep,
+                    onCropStepBorders = viewModel::cropBordersForStep,
                     onClose = viewModel::closeSlideshow,
                 )
             }

@@ -104,6 +104,15 @@ data class NormalizedFocusRect(
             return NormalizedFocusRect(sx, sy, sw, sh).clamped()
         }
 
+        fun extraSafeZonesFromStep(step: TutorialStepEntity): List<NormalizedFocusRect> {
+            return com.example.capture.TextFreeSafeZoneSolver.decodeExtraZones(step.extraSafeZonesJson)
+        }
+
+        fun allSafeZonesFromStep(step: TutorialStepEntity): List<NormalizedFocusRect> {
+            val primary = fromStepSafeZone(step) ?: return emptyList()
+            return listOf(primary) + extraSafeZonesFromStep(step)
+        }
+
         fun centeredAt(nx: Float, ny: Float): NormalizedFocusRect {
             val w = DEFAULT_WIDTH
             val h = DEFAULT_HEIGHT

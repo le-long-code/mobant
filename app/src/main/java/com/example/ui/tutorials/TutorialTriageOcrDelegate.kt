@@ -12,6 +12,7 @@ import com.example.capture.TutorialCaptureController
 import com.example.capture.TutorialSlideTriage
 import com.example.capture.TutorialTriageReport
 import com.example.data.local.TutorialStepEntity
+import com.example.data.repository.BorderCropStepOutcome
 import com.example.data.repository.TutorialRepository
 import com.example.ui.viewmodel.UiMessage
 import kotlinx.coroutines.CancellationException
@@ -38,6 +39,8 @@ internal data class SmartOcrUndoMeta(
     val ocrProgressText: String,
     val lastExcludedIds: List<Long>,
     val isRedactingStep: Boolean,
+    val isCroppingBorders: Boolean,
+    val cropBordersProgressText: String,
 )
 
 internal data class SmartTriageMeta(
@@ -51,6 +54,8 @@ internal data class SmartTriageMeta(
     val ocrProgressText: String,
     val lastExcludedIds: List<Long>,
     val isRedactingStep: Boolean,
+    val isCroppingBorders: Boolean,
+    val cropBordersProgressText: String,
     val safeZone: SmartSafeZoneMeta,
 )
 
@@ -75,6 +80,8 @@ internal class TutorialTriageOcrDelegate(
     private val _ocrProgressText = MutableStateFlow("")
     private val _lastExcludedStepIdsForUndo = MutableStateFlow<List<Long>>(emptyList())
     private val _isRedactingStep = MutableStateFlow(false)
+    private val _isCroppingBorders = MutableStateFlow(false)
+    private val _cropBordersProgressText = MutableStateFlow("")
     private val _isDetectingSafeZones = MutableStateFlow(false)
     private val _safeZoneProgressDone = MutableStateFlow(0)
     private val _safeZoneProgressTotal = MutableStateFlow(0)
@@ -105,12 +112,27 @@ internal class TutorialTriageOcrDelegate(
         _triageReport,
         combine(
             combine(
-                _isIndexingOcr,
-                _ocrProgressText,
-                _lastExcludedStepIdsForUndo,
-                _isRedactingStep,
-            ) { isIndexing, ocrText, undoIds, isRedacting ->
-                SmartOcrUndoMeta(isIndexing, ocrText, undoIds, isRedacting)
+                combine(
+                    _isIndexingOcr,
+                    _ocrProgressText,
+                    _lastExcludedStepIdsForUndo,
+                    _isRedactingStep,
+                ) { isIndexing, ocrText, undoIds, isRedacting ->
+                    arrayOf<Any?>(isIndexing, ocrText, undoIds, isRedacting)
+                },
+                combine(_isCroppingBorders, _cropBordersProgressText) { cropping, cropText ->
+                    cropping to cropText
+                },
+            ) { ocrParts, (cropping, cropText) ->
+                @Suppress("UNCHECKED_CAST")
+                SmartOcrUndoMeta(
+                    isIndexingOcr = ocrParts[0] as Boolean,
+                    ocrProgressText = ocrParts[1] as String,
+                    lastExcludedIds = ocrParts[2] as List<Long>,
+                    isRedactingStep = ocrParts[3] as Boolean,
+                    isCroppingBorders = cropping,
+                    cropBordersProgressText = cropText,
+                )
             },
             safeZoneStateFlow,
         ) { ocrUndo, sz -> ocrUndo to sz },
@@ -128,6 +150,8 @@ internal class TutorialTriageOcrDelegate(
             ocrProgressText = ocrUndo.ocrProgressText,
             lastExcludedIds = ocrUndo.lastExcludedIds,
             isRedactingStep = ocrUndo.isRedactingStep,
+            isCroppingBorders = ocrUndo.isCroppingBorders,
+            cropBordersProgressText = ocrUndo.cropBordersProgressText,
             safeZone = sz,
         )
     }
@@ -482,7 +506,7 @@ internal class TutorialTriageOcrDelegate(
                             }
                         ) {
                             is SafeZoneSolveOutcome.Found -> {
-                                val pctLevel = SlideLevel.fromAreaFraction(outcome.areaFraction)
+                                val pctLevel = SlideLevel.fromAreaFraction(outcome.largestAreaFraction)
                                 tutorialRepository.updateStepSafeZoneAndLevel(
                                     tutorialId = tutorialId,
                                     stepId = step.id,
@@ -490,6 +514,7 @@ internal class TutorialTriageOcrDelegate(
                                     status = SafeZoneStatus.AUTO,
                                     level = pctLevel,
                                     touchParentProject = false,
+                                    extraSafeZones = outcome.additionalRects,
                                 )
                                 saved++
                                 savedLevelSum += pctLevel
@@ -502,6 +527,7 @@ internal class TutorialTriageOcrDelegate(
                                     status = SafeZoneStatus.CROWDED,
                                     level = SlideLevel.DEFAULT,
                                     touchParentProject = false,
+                                    extraSafeZones = emptyList(),
                                 )
                                 crowded++
                             }
@@ -568,16 +594,19 @@ internal class TutorialTriageOcrDelegate(
                 }
                 when (outcome) {
                     is SafeZoneSolveOutcome.Found -> {
-                        val pctLevel = SlideLevel.fromAreaFraction(outcome.areaFraction)
+                        val pctLevel = SlideLevel.fromAreaFraction(outcome.largestAreaFraction)
                         tutorialRepository.updateStepSafeZoneAndLevel(
                             tutorialId = step.tutorialId,
                             stepId = step.id,
                             safeZone = outcome.rect,
                             status = SafeZoneStatus.AUTO,
                             level = pctLevel,
+                            extraSafeZones = outcome.additionalRects,
                         )
+                        val zoneCount = outcome.allRects.size
+                        val zoneLabel = if (zoneCount == 1) "1 free zone" else "$zoneCount free zones"
                         val padNote = if (outcome.usedTightPadding) " (tight fit)" else ""
-                        emitMessage(UiMessage.Snackbar("Safe zone saved: ${pctLevel}% open area (L$pctLevel)$padNote"))
+                        emitMessage(UiMessage.Snackbar("Saved $zoneLabel: ${pctLevel}% largest area (L$pctLevel)$padNote"))
                     }
                     is SafeZoneSolveOutcome.Crowded -> {
                         tutorialRepository.updateStepSafeZoneAndLevel(
@@ -586,6 +615,7 @@ internal class TutorialTriageOcrDelegate(
                             safeZone = null,
                             status = SafeZoneStatus.CROWDED,
                             level = SlideLevel.DEFAULT,
+                            extraSafeZones = emptyList(),
                         )
                         emitMessage(UiMessage.Snackbar("Screen too crowded — level set to 0, place zone manually"))
                     }
@@ -597,16 +627,88 @@ internal class TutorialTriageOcrDelegate(
         }
     }
 
+    fun cropBordersForProject(tutorialId: Long) {
+        if (_isCroppingBorders.value) return
+        val projectSteps = allStepsProvider()
+            .filter { it.tutorialId == tutorialId && it.isIncluded }
+            .sortedBy { it.orderIndex }
+        if (projectSteps.isEmpty()) {
+            emitMessage(UiMessage.Snackbar("Add slides before cropping borders"))
+            return
+        }
+        scope.launch {
+            _isCroppingBorders.value = true
+            var cropped = 0
+            var unchanged = 0
+            var skippedCards = 0
+            var failed = 0
+            try {
+                projectSteps.forEachIndexed { idx, step ->
+                    _cropBordersProgressText.value = "Cropping borders ${idx + 1}/${projectSteps.size}…"
+                    when (tutorialRepository.cropStepBordersIfNeeded(step, touchParentProject = false)) {
+                        BorderCropStepOutcome.CROPPED -> cropped++
+                        BorderCropStepOutcome.UNCHANGED -> unchanged++
+                        BorderCropStepOutcome.SKIPPED_TITLE_CARD -> skippedCards++
+                        BorderCropStepOutcome.FAILED -> failed++
+                    }
+                }
+                val summary = buildString {
+                    append("Border crop done: $cropped trimmed")
+                    if (unchanged > 0) append(" • $unchanged unchanged")
+                    if (skippedCards > 0) append(" • $skippedCards card(s) skipped")
+                    if (failed > 0) append(" • $failed failed")
+                }
+                emitMessage(UiMessage.Snackbar(summary))
+            } finally {
+                _isCroppingBorders.value = false
+                _cropBordersProgressText.value = ""
+            }
+        }
+    }
+
+    fun cropBordersForStep(step: TutorialStepEntity) {
+        if (_isCroppingBorders.value) return
+        scope.launch {
+            _isCroppingBorders.value = true
+            _cropBordersProgressText.value = "Cropping borders on Step ${step.orderIndex + 1}…"
+            try {
+                val message = when (tutorialRepository.cropStepBordersIfNeeded(step, touchParentProject = true)) {
+                    BorderCropStepOutcome.CROPPED -> "Cropped white/black borders on Step ${step.orderIndex + 1}"
+                    BorderCropStepOutcome.UNCHANGED -> "No outer white or black borders found"
+                    BorderCropStepOutcome.SKIPPED_TITLE_CARD -> "Skipped title card to keep background intact"
+                    BorderCropStepOutcome.FAILED -> "Could not crop borders for this slide"
+                }
+                emitMessage(UiMessage.Snackbar(message))
+            } finally {
+                _isCroppingBorders.value = false
+                _cropBordersProgressText.value = ""
+            }
+        }
+    }
+
     fun updateStepSafeZoneManual(
         step: TutorialStepEntity,
         safeZone: NormalizedFocusRect?,
+        extraSafeZones: List<NormalizedFocusRect>? = null,
+        filterOverlaps: Boolean = (extraSafeZones == null),
     ) {
+        val keptExtras = if (safeZone == null) {
+            emptyList()
+        } else {
+            val baseExtras = extraSafeZones ?: NormalizedFocusRect.extraSafeZonesFromStep(step)
+            if (filterOverlaps) {
+                baseExtras.filterNot { TextFreeSafeZoneSolver.hasOverlap(safeZone, it) }
+            } else {
+                baseExtras
+            }
+        }
         scope.launch {
             tutorialRepository.updateStepSafeZone(
                 tutorialId = step.tutorialId,
                 stepId = step.id,
                 safeZone = safeZone,
                 status = if (safeZone != null) SafeZoneStatus.MANUAL else SafeZoneStatus.NONE,
+                extraSafeZones = keptExtras,
             )
         }
     }

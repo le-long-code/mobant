@@ -36,7 +36,12 @@ data class SafeZoneSolverConfig(
     val maxAspectRatio: Float = 3.2f,
     val centerBiasStrength: Float = 0.65f,
     val aspectBalanceStrength: Float = 0.20f,
-)
+    val maxZones: Int = DEFAULT_MAX_ZONES,
+) {
+    companion object {
+        const val DEFAULT_MAX_ZONES = 3
+    }
+}
 
 sealed interface SafeZoneSolveOutcome {
     data class Found(
@@ -45,7 +50,16 @@ sealed interface SafeZoneSolveOutcome {
         val containsCenter: Boolean,
         val usedTightPadding: Boolean,
         val score: Float,
-    ) : SafeZoneSolveOutcome
+        val additionalRects: List<NormalizedFocusRect> = emptyList(),
+    ) : SafeZoneSolveOutcome {
+        /** All detected non-overlapping zones ordered largest-first (`rect` is always biggest). */
+        val allRects: List<NormalizedFocusRect>
+            get() = if (additionalRects.isEmpty()) listOf(rect) else listOf(rect) + additionalRects
+
+        /** Largest individual zone area fraction, used for slide level calculation. */
+        val largestAreaFraction: Float
+            get() = allRects.maxOf { TextFreeSafeZoneSolver.computeAreaFraction(it) }
+    }
 
     data class Crowded(
         val reason: String,
@@ -63,11 +77,13 @@ data class SafeZoneBatchSummary(
 )
 
 /**
- * Pure-Kotlin geometry solver that finds the largest open, text-free rectangle
- * biased toward the screenshot center `(0.5, 0.5)`.
+ * Pure-Kotlin geometry solver that finds up to 3 largest non-overlapping open,
+ * text-free rectangles. The primary rectangle (used for slide level calculation)
+ * is the largest zone, biased toward the screenshot center `(0.5, 0.5)` on tie/near-tie.
  *
  * Uses padded word-level OCR boxes rasterized onto an aspect-corrected occupancy grid,
- * then runs an O(W * H) monotonic-stack largest-rectangle-in-histogram pass.
+ * then runs iterative O(W * H) monotonic-stack largest-rectangle-in-histogram passes,
+ * masking each chosen zone before extracting the next non-overlapping rectangle.
  */
 object TextFreeSafeZoneSolver {
 
@@ -172,6 +188,47 @@ object TextFreeSafeZoneSolver {
             }
         }
 
+        val maxZones = config.maxZones.coerceIn(1, 10)
+        val selected = mutableListOf<SafeZoneSolveOutcome.Found>()
+
+        for (zoneIdx in 0 until maxZones) {
+            val candidate = findBestInGrid(
+                blocked = blocked,
+                cols = cols,
+                rows = rows,
+                imageAspectRatio = imageAspectRatio,
+                config = config,
+                useCenterBias = (zoneIdx == 0),
+                existing = selected.map { it.rect },
+            ) ?: break
+
+            selected.add(candidate)
+            markRectBlocked(
+                blocked = blocked,
+                cols = cols,
+                rows = rows,
+                rect = candidate.rect,
+            )
+        }
+
+        if (selected.isEmpty()) return null
+
+        // Guarantee the biggest rectangle is first so level calculation and primary zone stay aligned.
+        val ranked = selected.sortedByDescending { it.areaFraction }
+        val primary = ranked.first()
+        val extras = ranked.drop(1).map { it.rect }
+        return primary.copy(additionalRects = extras)
+    }
+
+    private fun findBestInGrid(
+        blocked: BooleanArray,
+        cols: Int,
+        rows: Int,
+        imageAspectRatio: Float,
+        config: SafeZoneSolverConfig,
+        useCenterBias: Boolean,
+        existing: List<NormalizedFocusRect>,
+    ): SafeZoneSolveOutcome.Found? {
         val heights = IntArray(cols)
         val stack = IntArray(cols + 1)
         var best: SafeZoneSolveOutcome.Found? = null
@@ -197,7 +254,6 @@ object TextFreeSafeZoneSolver {
                     if (wCells <= 0) continue
 
                     val topCell = r - hCells + 1
-                    val bottomCellExclusive = r + 1
 
                     val candidate = evaluateCandidate(
                         rawX = leftCell.toFloat() / cols,
@@ -206,8 +262,12 @@ object TextFreeSafeZoneSolver {
                         rawH = hCells.toFloat() / rows,
                         imageAspectRatio = imageAspectRatio,
                         config = config,
+                        useCenterBias = useCenterBias,
                     )
-                    if (candidate != null && (best == null || candidate.score > best.score)) {
+                    if (candidate != null &&
+                        existing.none { hasOverlap(candidate.rect, it) } &&
+                        (best == null || candidate.score > best.score)
+                    ) {
                         best = candidate
                     }
                 }
@@ -218,6 +278,24 @@ object TextFreeSafeZoneSolver {
         return best
     }
 
+    private fun markRectBlocked(
+        blocked: BooleanArray,
+        cols: Int,
+        rows: Int,
+        rect: NormalizedFocusRect,
+    ) {
+        val cStart = (rect.x * cols).toInt().coerceIn(0, cols - 1)
+        val cEnd = (kotlin.math.ceil(rect.right * cols).toInt() - 1).coerceIn(cStart, cols - 1)
+        val rStart = (rect.y * rows).toInt().coerceIn(0, rows - 1)
+        val rEnd = (kotlin.math.ceil(rect.bottom * rows).toInt() - 1).coerceIn(rStart, rows - 1)
+        for (r in rStart..rEnd) {
+            val rowBase = r * cols
+            for (c in cStart..cEnd) {
+                blocked[rowBase + c] = true
+            }
+        }
+    }
+
     private fun evaluateCandidate(
         rawX: Float,
         rawY: Float,
@@ -225,6 +303,7 @@ object TextFreeSafeZoneSolver {
         rawH: Float,
         imageAspectRatio: Float,
         config: SafeZoneSolverConfig,
+        useCenterBias: Boolean = true,
     ): SafeZoneSolveOutcome.Found? {
         val minSide = config.minSideNormalized.coerceAtLeast(NormalizedFocusRect.MIN_SIZE)
         if (rawW < minSide || rawH < minSide) return null
@@ -268,8 +347,12 @@ object TextFreeSafeZoneSolver {
         val normalizedDist = (distToCenter / maxScaledDist).coerceIn(0f, 1f)
 
         val containsCenter = CENTER_X in x..(x + w) && CENTER_Y in y..(y + h)
-        val centerBonus = if (containsCenter) 1.08f else 1.0f
-        val centerWeight = (1f - config.centerBiasStrength.coerceIn(0f, 0.9f) * normalizedDist) * centerBonus
+        val centerWeight = if (useCenterBias) {
+            val centerBonus = if (containsCenter) 1.08f else 1.0f
+            (1f - config.centerBiasStrength.coerceIn(0f, 0.9f) * normalizedDist) * centerBonus
+        } else {
+            1.0f
+        }
 
         // Gentle preference for balanced shapes over extreme aspect ratios
         val logDist = abs(kotlin.math.ln(finalRealAspect.coerceIn(0.1f, 10f)))
@@ -331,5 +414,42 @@ object TextFreeSafeZoneSolver {
         val ix = min(a.right, b.right) - max(a.x, b.left)
         val iy = min(a.bottom, b.bottom) - max(a.y, b.top)
         return ix > 0.0001f && iy > 0.0001f
+    }
+
+    fun hasOverlap(a: NormalizedFocusRect, b: NormalizedFocusRect): Boolean {
+        val ix = min(a.right, b.right) - max(a.x, b.x)
+        val iy = min(a.bottom, b.bottom) - max(a.y, b.y)
+        return ix > 0.0001f && iy > 0.0001f
+    }
+
+    /**
+     * Serializes secondary safe-zone rectangles (`#2`, `#3`, ...) into a compact,
+     * locale-independent string suitable for Room storage without external JSON deps.
+     */
+    fun encodeExtraZones(rects: List<NormalizedFocusRect>): String {
+        if (rects.isEmpty()) return ""
+        return rects.joinToString(separator = ";") { r ->
+            val c = r.clamped()
+            String.format(java.util.Locale.US, "%.5f,%.5f,%.5f,%.5f", c.x, c.y, c.width, c.height)
+        }
+    }
+
+    /**
+     * Parses secondary safe-zone rectangles previously produced by [encodeExtraZones].
+     */
+    fun decodeExtraZones(raw: String?): List<NormalizedFocusRect> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return raw.split(';')
+            .mapNotNull { token ->
+                val parts = token.trim().split(',')
+                if (parts.size != 4) return@mapNotNull null
+                val x = parts[0].toFloatOrNull() ?: return@mapNotNull null
+                val y = parts[1].toFloatOrNull() ?: return@mapNotNull null
+                val w = parts[2].toFloatOrNull() ?: return@mapNotNull null
+                val h = parts[3].toFloatOrNull() ?: return@mapNotNull null
+                if (!x.isFinite() || !y.isFinite() || !w.isFinite() || !h.isFinite()) return@mapNotNull null
+                if (w <= 0f || h <= 0f) return@mapNotNull null
+                NormalizedFocusRect(x, y, w, h).clamped()
+            }
     }
 }

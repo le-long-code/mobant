@@ -88,11 +88,16 @@ fun TutorialExportOptionsDialog(
     val matchingWithZoneCount = remember(matchingSteps) {
         matchingSteps.count { NormalizedFocusRect.fromStepSafeZone(it) != null }
     }
+    val matchingZoneCropCount = remember(matchingSteps) {
+        matchingSteps.sumOf { NormalizedFocusRect.allSafeZonesFromStep(it).size }
+    }
+    val matchingUnzonedCount = (matchingSteps.size - matchingWithZoneCount).coerceAtLeast(0)
     val effectiveTotalActive = if (steps.isNotEmpty()) activeSteps.size else slideCount
     val matchingCount = if (steps.isNotEmpty()) matchingSteps.size else slideCount
     val qualifyingCount = when {
         steps.isEmpty() -> slideCount
-        isCroppedZip && !includeUnzonedFallback -> matchingWithZoneCount
+        isCroppedZip && !includeUnzonedFallback -> matchingZoneCropCount
+        isCroppedZip && includeUnzonedFallback -> matchingZoneCropCount + matchingUnzonedCount
         else -> matchingCount
     }
     val filmstripFilterActive = SlideLevel.isRangeActive(filmstripLevelMin, filmstripLevelMax)
@@ -217,7 +222,7 @@ fun TutorialExportOptionsDialog(
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (isCroppedZip && steps.isNotEmpty()) {
                                 Text(
-                                    text = "$matchingWithZoneCount of $matchingCount matching slide(s) have a saved free-zone rectangle.",
+                                    text = "$matchingWithZoneCount of $matchingCount matching slide(s) have $matchingZoneCropCount free-zone crop(s).",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (matchingWithZoneCount == 0 && !includeUnzonedFallback) {
                                         MaterialTheme.colorScheme.error

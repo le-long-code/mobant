@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -58,9 +59,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.capture.FreeZoneManager
 import com.example.capture.RedactionStyle
 import com.example.capture.SlideLevel
-import com.example.capture.TextFreeSafeZoneSolver
 import com.example.data.local.TutorialStepEntity
 import com.example.ui.viewmodel.MobantViewModel
 
@@ -89,21 +90,52 @@ fun TutorialStepEditorPane(
     var focusRectDraft by remember(step.id, step.focusX, step.focusY, step.focusWidth, step.focusHeight) {
         mutableStateOf(NormalizedFocusRect.fromStep(step))
     }
-    var safeZoneDraft by remember(step.id, step.safeZoneX, step.safeZoneY, step.safeZoneWidth, step.safeZoneHeight) {
-        mutableStateOf(NormalizedFocusRect.fromStepSafeZone(step))
+    var freeZonesDraft by remember(
+        step.id,
+        step.safeZoneX,
+        step.safeZoneY,
+        step.safeZoneWidth,
+        step.safeZoneHeight,
+        step.extraSafeZonesJson,
+    ) {
+        mutableStateOf(NormalizedFocusRect.allSafeZonesFromStep(step))
     }
+    var selectedZoneIndex by remember(step.id) { mutableIntStateOf(0) }
     var levelDraft by remember(step.id, step.level) { mutableStateOf(SlideLevel.clamp(step.level)) }
-    var activeOverlayLayer by remember(step.id) { mutableStateOf(OverlayVisualStyle.SPOTLIGHT) }
+    var activeOverlayLayer by remember(step.id) { mutableStateOf(OverlayVisualStyle.SAFE_ZONE) }
     var dimmedBackdropPreview by remember(step.id) { mutableStateOf(true) }
     val tutorialUiState by viewModel.tutorialsController.uiState.collectAsStateWithLifecycle()
+    val overlappingIndices = remember(freeZonesDraft) { FreeZoneManager.overlappingIndices(freeZonesDraft) }
+    val clampedSelectedZoneIndex = if (freeZonesDraft.isEmpty()) 0 else selectedZoneIndex.coerceIn(0, freeZonesDraft.lastIndex)
 
     LaunchedEffect(step.id) {
         titleDraft = step.stepTitle
         instructionDraft = step.actionInstruction
         includedDraft = step.isIncluded
         focusRectDraft = NormalizedFocusRect.fromStep(step)
-        safeZoneDraft = NormalizedFocusRect.fromStepSafeZone(step)
+        freeZonesDraft = NormalizedFocusRect.allSafeZonesFromStep(step)
+        selectedZoneIndex = 0
         levelDraft = SlideLevel.clamp(step.level)
+    }
+
+    LaunchedEffect(freeZonesDraft.size) {
+        if (freeZonesDraft.isEmpty()) {
+            selectedZoneIndex = 0
+        } else if (selectedZoneIndex > freeZonesDraft.lastIndex) {
+            selectedZoneIndex = freeZonesDraft.lastIndex
+        }
+    }
+
+    fun commitZones(updatedZones: List<NormalizedFocusRect>, activeIdx: Int) {
+        val (sorted, newActive) = FreeZoneManager.sortByAreaDescending(updatedZones, activeIdx)
+        freeZonesDraft = sorted
+        selectedZoneIndex = newActive
+        viewModel.updateTutorialStepSafeZone(
+            step = step,
+            safeZone = sorted.firstOrNull(),
+            extraSafeZones = if (sorted.size > 1) sorted.drop(1) else emptyList(),
+            filterOverlaps = false,
+        )
     }
 
     val context = LocalContext.current
@@ -277,25 +309,54 @@ fun TutorialStepEditorPane(
                         modifier = Modifier.fillMaxSize(),
                     )
                     SpotlightCalloutOverlay(
-                        focusRect = safeZoneDraft,
+                        focusRect = freeZonesDraft.firstOrNull(),
+                        secondaryRects = if (freeZonesDraft.size > 1) freeZonesDraft.drop(1) else emptyList(),
                         dimmedBackdrop = false,
                         interactive = activeOverlayLayer == OverlayVisualStyle.SAFE_ZONE,
                         visualStyle = OverlayVisualStyle.SAFE_ZONE,
-                        onFocusPreviewChange = { updated -> safeZoneDraft = updated },
-                        onFocusCommit = { committed ->
-                            safeZoneDraft = committed
-                            viewModel.updateTutorialStepSafeZone(step, committed)
+                        selectedZoneIndex = clampedSelectedZoneIndex,
+                        overlappingZoneIndices = overlappingIndices,
+                        onSelectZone = { idx -> selectedZoneIndex = idx },
+                        onZonePreviewChange = { idx, updated ->
+                            if (idx in freeZonesDraft.indices) {
+                                freeZonesDraft = freeZonesDraft.toMutableList().apply { set(idx, updated) }
+                            }
+                        },
+                        onZoneCommit = { idx, committed ->
+                            if (idx in freeZonesDraft.indices) {
+                                val nextList = freeZonesDraft.toMutableList().apply { set(idx, committed) }
+                                commitZones(nextList, idx)
+                            } else {
+                                commitZones(freeZonesDraft + committed, freeZonesDraft.size)
+                            }
+                        },
+                        onAddZoneByDraw = { drawn ->
+                            if (freeZonesDraft.size < FreeZoneManager.MAX_MANUAL_ZONES) {
+                                commitZones(freeZonesDraft + drawn, freeZonesDraft.size)
+                            } else {
+                                viewModel.emitTutorialSnackbar("Max ${FreeZoneManager.MAX_MANUAL_ZONES} free zones per slide")
+                            }
                         },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
             }
 
-            // Overlay Layer Switcher (keeps Spotlight & Safe Zone gestures non-conflicting)
+            // Overlay Layer Switcher (Free Zones shown first and active by default)
+            val zoneCount = freeZonesDraft.size
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                FilterChip(
+                    selected = activeOverlayLayer == OverlayVisualStyle.SAFE_ZONE,
+                    onClick = { activeOverlayLayer = OverlayVisualStyle.SAFE_ZONE },
+                    label = { Text(if (zoneCount > 0) "Free Zones ($zoneCount)" else "Free Zones") },
+                    leadingIcon = {
+                        Icon(Icons.Filled.CropFree, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    modifier = Modifier.testTag("tutorial_layer_safe_zone_chip"),
+                )
                 FilterChip(
                     selected = activeOverlayLayer == OverlayVisualStyle.SPOTLIGHT,
                     onClick = { activeOverlayLayer = OverlayVisualStyle.SPOTLIGHT },
@@ -304,15 +365,6 @@ fun TutorialStepEditorPane(
                         Icon(Icons.Filled.CenterFocusStrong, contentDescription = null, modifier = Modifier.size(16.dp))
                     },
                     modifier = Modifier.testTag("tutorial_layer_spotlight_chip"),
-                )
-                FilterChip(
-                    selected = activeOverlayLayer == OverlayVisualStyle.SAFE_ZONE,
-                    onClick = { activeOverlayLayer = OverlayVisualStyle.SAFE_ZONE },
-                    label = { Text("Safe Zone") },
-                    leadingIcon = {
-                        Icon(Icons.Filled.CropFree, contentDescription = null, modifier = Modifier.size(16.dp))
-                    },
-                    modifier = Modifier.testTag("tutorial_layer_safe_zone_chip"),
                 )
             }
 
@@ -334,27 +386,51 @@ fun TutorialStepEditorPane(
                     },
                 )
             } else {
-                SafeZoneControlsPanel(
-                    safeZoneRect = safeZoneDraft,
+                FreeZoneManagerPanel(
+                    zones = freeZonesDraft,
+                    selectedZoneIndex = clampedSelectedZoneIndex,
                     safeZoneStatus = step.safeZoneStatus,
                     isDetecting = tutorialUiState.isDetectingSafeZones,
-                    onDetectSafeZone = { viewModel.detectSafeZoneForStep(step) },
-                    onAddCenterFallback = {
-                        val fallback = TextFreeSafeZoneSolver.clampedSafeZoneCenter()
-                        safeZoneDraft = fallback
-                        viewModel.updateTutorialStepSafeZone(step, fallback)
+                    isCroppingBorders = tutorialUiState.isCroppingBorders,
+                    onSelectZone = { idx -> selectedZoneIndex = idx },
+                    onAddZone = {
+                        val candidate = FreeZoneManager.findNextNonOverlappingZone(freeZonesDraft)
+                        if (candidate != null) {
+                            commitZones(freeZonesDraft + candidate, freeZonesDraft.size)
+                        } else {
+                            viewModel.emitTutorialSnackbar(
+                                if (freeZonesDraft.size >= FreeZoneManager.MAX_MANUAL_ZONES) {
+                                    "Max ${FreeZoneManager.MAX_MANUAL_ZONES} free zones reached"
+                                } else {
+                                    "No open space left — remove or shrink a zone first"
+                                },
+                            )
+                        }
                     },
-                    onClearSafeZone = {
-                        safeZoneDraft = null
-                        viewModel.updateTutorialStepSafeZone(step, null)
+                    onRemoveSelectedZone = {
+                        val (remaining, nextActive) = FreeZoneManager.removeZoneAt(freeZonesDraft, clampedSelectedZoneIndex)
+                        commitZones(remaining, nextActive)
                     },
+                    onScaleSelectedZone = { factor ->
+                        val current = freeZonesDraft.getOrNull(clampedSelectedZoneIndex) ?: return@FreeZoneManagerPanel
+                        val scaled = FreeZoneManager.scaleAroundCenter(current, factor)
+                        val nextList = freeZonesDraft.toMutableList().apply { set(clampedSelectedZoneIndex, scaled) }
+                        commitZones(nextList, clampedSelectedZoneIndex)
+                    },
+                    onFixOverlaps = {
+                        val fixed = FreeZoneManager.removeOverlapsKeepingLargest(freeZonesDraft)
+                        commitZones(fixed, 0)
+                    },
+                    onDetectAuto = { viewModel.detectSafeZoneForStep(step) },
+                    onCropBorders = { viewModel.cropBordersForStep(step) },
+                    onClearAll = { commitZones(emptyList(), 0) },
                 )
             }
 
             StepLevelEditorPanel(
                 level = levelDraft,
-                safeZoneAreaPct = safeZoneDraft?.let {
-                    SlideLevel.fromAreaFraction(TextFreeSafeZoneSolver.computeAreaFraction(it))
+                safeZoneAreaPct = FreeZoneManager.largestAreaFraction(freeZonesDraft)?.let {
+                    SlideLevel.fromAreaFraction(it)
                 },
                 onLevelCommit = { updatedLevel ->
                     levelDraft = updatedLevel

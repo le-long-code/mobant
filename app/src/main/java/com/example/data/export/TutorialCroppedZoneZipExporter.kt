@@ -29,6 +29,8 @@ data class CroppedZoneExportEntry(
     val sourceHeight: Int,
     val cropRectPx: PixelCropRect,
     val cropRectNormalized: NormalizedFocusRect,
+    val zoneIndex: Int = 1,
+    val totalZonesForStep: Int = 1,
 )
 
 data class CroppedZoneZipSummary(
@@ -81,8 +83,8 @@ object TutorialCroppedZoneZipExporter {
             zos.closeEntry()
 
             filteredSteps.forEachIndexed { idx, step ->
-                val zoneRect = NormalizedFocusRect.fromStepSafeZone(step)
-                if (zoneRect == null && !options.includeUnzonedFallback) {
+                val allZones = NormalizedFocusRect.allSafeZonesFromStep(step)
+                if (allZones.isEmpty() && !options.includeUnzonedFallback) {
                     skippedNoZoneCount++
                     return@forEachIndexed
                 }
@@ -99,83 +101,116 @@ object TutorialCroppedZoneZipExporter {
                     return@forEachIndexed
                 }
 
-                var cropBitmap: Bitmap? = null
                 try {
                     val srcW = sourceBitmap.width
                     val srcH = sourceBitmap.height
-                    val pixelCrop: PixelCropRect
-                    val isCropped: Boolean
-                    val recordedNorm: NormalizedFocusRect
 
-                    if (zoneRect != null) {
-                        val computed = FreeZoneCropMath.computeSafePixelCropRect(
-                            normX = zoneRect.x,
-                            normY = zoneRect.y,
-                            normWidth = zoneRect.width,
-                            normHeight = zoneRect.height,
-                            bitmapWidth = srcW,
-                            bitmapHeight = srcH,
-                        )
-                        if (computed == null) {
-                            failedCount++
-                            return@forEachIndexed
+                    if (allZones.isNotEmpty()) {
+                        allZones.forEachIndexed { zIdx, zoneRect ->
+                            val pixelCrop = FreeZoneCropMath.computeSafePixelCropRect(
+                                normX = zoneRect.x,
+                                normY = zoneRect.y,
+                                normWidth = zoneRect.width,
+                                normHeight = zoneRect.height,
+                                bitmapWidth = srcW,
+                                bitmapHeight = srcH,
+                            )
+                            if (pixelCrop == null) {
+                                failedCount++
+                                return@forEachIndexed
+                            }
+
+                            var cropBitmap: Bitmap? = null
+                            try {
+                                cropBitmap = Bitmap.createBitmap(
+                                    sourceBitmap,
+                                    pixelCrop.left,
+                                    pixelCrop.top,
+                                    pixelCrop.width,
+                                    pixelCrop.height,
+                                )
+                                val encodedBytes = ByteArrayOutputStream().use { out ->
+                                    if (!cropBitmap.compress(compressFormat, format.quality, out)) {
+                                        failedCount++
+                                        return@forEachIndexed
+                                    }
+                                    out.toByteArray()
+                                }
+                                val entryPath = FreeZoneCropMath.sanitizeCropEntryName(
+                                    displayNumber = idx + 1,
+                                    sourceNameWithoutExtension = sourceFile.nameWithoutExtension,
+                                    extension = format.extension,
+                                    isCropped = true,
+                                    zoneIndex = zIdx + 1,
+                                )
+                                zos.putNextEntry(ZipEntry("$rootFolderName/$entryPath"))
+                                zos.write(encodedBytes)
+                                zos.closeEntry()
+
+                                entries.add(
+                                    CroppedZoneExportEntry(
+                                        entryPath = entryPath,
+                                        stepUid = step.stepUid,
+                                        orderIndex = step.orderIndex,
+                                        stepTitle = step.stepTitle,
+                                        level = SlideLevel.clamp(step.level),
+                                        safeZoneStatus = step.safeZoneStatus,
+                                        cropped = true,
+                                        sourceWidth = srcW,
+                                        sourceHeight = srcH,
+                                        cropRectPx = pixelCrop,
+                                        cropRectNormalized = zoneRect,
+                                        zoneIndex = zIdx + 1,
+                                        totalZonesForStep = allZones.size,
+                                    ),
+                                )
+                                croppedCount++
+                            } finally {
+                                if (cropBitmap != null && cropBitmap !== sourceBitmap && !cropBitmap.isRecycled) {
+                                    cropBitmap.recycle()
+                                }
+                            }
                         }
-                        pixelCrop = computed
-                        isCropped = true
-                        recordedNorm = zoneRect
-                        cropBitmap = Bitmap.createBitmap(
-                            sourceBitmap,
-                            pixelCrop.left,
-                            pixelCrop.top,
-                            pixelCrop.width,
-                            pixelCrop.height,
-                        )
                     } else {
-                        pixelCrop = PixelCropRect(0, 0, srcW, srcH)
-                        isCropped = false
-                        recordedNorm = NormalizedFocusRect(0f, 0f, 1f, 1f)
-                        cropBitmap = sourceBitmap
-                    }
-
-                    val targetBitmap = cropBitmap ?: sourceBitmap
-                    val encodedBytes = ByteArrayOutputStream().use { out ->
-                        if (!targetBitmap.compress(compressFormat, format.quality, out)) {
-                            failedCount++
-                            return@forEachIndexed
+                        val pixelCrop = PixelCropRect(0, 0, srcW, srcH)
+                        val recordedNorm = NormalizedFocusRect(0f, 0f, 1f, 1f)
+                        val encodedBytes = ByteArrayOutputStream().use { out ->
+                            if (!sourceBitmap.compress(compressFormat, format.quality, out)) {
+                                failedCount++
+                                return@forEachIndexed
+                            }
+                            out.toByteArray()
                         }
-                        out.toByteArray()
+                        val entryPath = FreeZoneCropMath.sanitizeCropEntryName(
+                            displayNumber = idx + 1,
+                            sourceNameWithoutExtension = sourceFile.nameWithoutExtension,
+                            extension = format.extension,
+                            isCropped = false,
+                        )
+                        zos.putNextEntry(ZipEntry("$rootFolderName/$entryPath"))
+                        zos.write(encodedBytes)
+                        zos.closeEntry()
+
+                        entries.add(
+                            CroppedZoneExportEntry(
+                                entryPath = entryPath,
+                                stepUid = step.stepUid,
+                                orderIndex = step.orderIndex,
+                                stepTitle = step.stepTitle,
+                                level = SlideLevel.clamp(step.level),
+                                safeZoneStatus = step.safeZoneStatus,
+                                cropped = false,
+                                sourceWidth = srcW,
+                                sourceHeight = srcH,
+                                cropRectPx = pixelCrop,
+                                cropRectNormalized = recordedNorm,
+                                zoneIndex = 0,
+                                totalZonesForStep = 0,
+                            ),
+                        )
+                        fallbackCount++
                     }
-
-                    val entryPath = FreeZoneCropMath.sanitizeCropEntryName(
-                        displayNumber = idx + 1,
-                        sourceNameWithoutExtension = sourceFile.nameWithoutExtension,
-                        extension = format.extension,
-                        isCropped = isCropped,
-                    )
-                    zos.putNextEntry(ZipEntry("$rootFolderName/$entryPath"))
-                    zos.write(encodedBytes)
-                    zos.closeEntry()
-
-                    entries.add(
-                        CroppedZoneExportEntry(
-                            entryPath = entryPath,
-                            stepUid = step.stepUid,
-                            orderIndex = step.orderIndex,
-                            stepTitle = step.stepTitle,
-                            level = SlideLevel.clamp(step.level),
-                            safeZoneStatus = step.safeZoneStatus,
-                            cropped = isCropped,
-                            sourceWidth = srcW,
-                            sourceHeight = srcH,
-                            cropRectPx = pixelCrop,
-                            cropRectNormalized = recordedNorm,
-                        ),
-                    )
-                    if (isCropped) croppedCount++ else fallbackCount++
                 } finally {
-                    if (cropBitmap != null && cropBitmap !== sourceBitmap && !cropBitmap.isRecycled) {
-                        cropBitmap.recycle()
-                    }
                     if (!sourceBitmap.isRecycled) {
                         sourceBitmap.recycle()
                     }
@@ -244,6 +279,8 @@ object TutorialCroppedZoneZipExporter {
                         put("stepTitle", entry.stepTitle)
                         put("level", SlideLevel.clamp(entry.level))
                         put("safeZoneStatus", entry.safeZoneStatus)
+                        put("zoneIndex", entry.zoneIndex)
+                        put("totalZonesForStep", entry.totalZonesForStep)
                         put("cropped", entry.cropped)
                         put("sourceWidth", entry.sourceWidth)
                         put("sourceHeight", entry.sourceHeight)

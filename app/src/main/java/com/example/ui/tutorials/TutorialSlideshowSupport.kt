@@ -37,6 +37,19 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.example.R
 
+enum class SlideshowOverlayMode {
+    FREE_ZONES,
+    SPOTLIGHT,
+    NONE,
+    ;
+
+    fun next(): SlideshowOverlayMode = when (this) {
+        FREE_ZONES -> SPOTLIGHT
+        SPOTLIGHT -> NONE
+        NONE -> FREE_ZONES
+    }
+}
+
 @Composable
 internal fun SlideshowEmptyState(
     onClose: () -> Unit,

@@ -58,6 +58,7 @@
     <string name="slideshow_overview_title">All Slides (%1$d)</string>
     <string name="slideshow_search_placeholder">Search title, note, OCR, or #number…</string>
     <string name="slideshow_filter_all">All</string>
+    <string name="slideshow_filter_free_zones">Free Zones</string>
     <string name="slideshow_filter_spotlight">Spotlight</string>
     <string name="slideshow_filter_notes">Notes</string>
     <string name="slideshow_filter_ocr">OCR</string>
@@ -70,6 +71,7 @@
     <string name="slideshow_grid_cd">Open slide overview grid</string>
     <string name="slideshow_filmstrip_cd">Toggle thumbnail filmstrip</string>
     <string name="slideshow_spotlight_toggle_cd">Toggle spotlight overlay</string>
+    <string name="slideshow_overlay_toggle_cd">Cycle slide overlay: free zones, spotlight, or off</string>
     <string name="slideshow_reset_zoom">Reset zoom</string>
     <string name="slideshow_previous">Previous</string>
     <string name="slideshow_next">Next</string>
@@ -92,4 +94,19 @@
     <string name="all_apps_unpin_cd">Unpin from navigation bar</string>
     <string name="all_apps_clear_search_cd">Clear search</string>
     <string name="all_apps_open_settings">Profile &amp; Customization</string>
+    <string name="slideshow_manage_zones_cd">Manage free zones on this slide</string>
+    <string name="slideshow_manage_zones_done_cd">Done editing free zones</string>
+    <string name="free_zone_add">Add Zone</string>
+    <string name="free_zone_auto_top3">Auto Top 3</string>
+    <string name="free_zone_redetect">Re-detect</string>
+    <string name="free_zone_detecting">Detecting…</string>
+    <string name="free_zone_crop_borders">Crop Borders</string>
+    <string name="free_zone_cropping">Cropping…</string>
+    <string name="free_zone_clear_all">Clear All</string>
+    <string name="free_zone_done">Done</string>
+    <string name="free_zone_overlap_warning">Some zones overlap.</string>
+    <string name="free_zone_fix_overlaps">Fix Overlaps</string>
+    <string name="free_zone_shrink_cd">Shrink free zone %1$d</string>
+    <string name="free_zone_grow_cd">Enlarge free zone %1$d</string>
+    <string name="free_zone_remove_cd">Remove free zone %1$d</string>
 </resources>

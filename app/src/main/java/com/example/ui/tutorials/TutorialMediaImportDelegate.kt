@@ -66,16 +66,25 @@ internal class TutorialMediaImportDelegate(
         note: String,
         outputFormat: FrameOutputFormat = FrameOutputFormat.PNG,
     ): TutorialStepEntity? {
-        val added = tutorialRepository.addCapturedFrameStep(
-            tutorialId = tutorialId,
-            bitmap = bitmap,
-            captureNote = note,
-            sourceMiniApp = "CAMERA_STREAM",
-            sourceTag = "camera_video_frame",
-            metadataLabel = "CameraX live stream frame (${outputFormat.extension.uppercase()})",
-            filePrefix = "cam",
-            outputFormat = outputFormat,
-        )
+        val cropped = if (com.example.capture.TutorialCaptureController.state.value.smartConfig.recursiveCropBorders) {
+            com.example.capture.BorderCropFilter.cropBordersOrNull(bitmap)
+        } else {
+            null
+        }
+        val added = try {
+            tutorialRepository.addCapturedFrameStep(
+                tutorialId = tutorialId,
+                bitmap = cropped ?: bitmap,
+                captureNote = if (cropped != null) "$note • border-cropped" else note,
+                sourceMiniApp = "CAMERA_STREAM",
+                sourceTag = "camera_video_frame",
+                metadataLabel = "CameraX live stream frame (${outputFormat.extension.uppercase()})",
+                filePrefix = "cam",
+                outputFormat = outputFormat,
+            )
+        } finally {
+            if (cropped != null && !cropped.isRecycled) cropped.recycle()
+        }
         if (added != null) {
             onSelectedStepIdChanged(added.id)
         }
@@ -90,16 +99,26 @@ internal class TutorialMediaImportDelegate(
         outputFormat: FrameOutputFormat = FrameOutputFormat.PNG,
     ): TutorialStepEntity? {
         val timestampLabel = formatVideoTimestamp(timestampMs)
-        val added = tutorialRepository.addCapturedFrameStep(
-            tutorialId = tutorialId,
-            bitmap = bitmap,
-            captureNote = "Extracted from $videoName at $timestampLabel",
-            sourceMiniApp = "VIDEO_FRAME",
-            sourceTag = "video_frame",
-            metadataLabel = "Video frame ($timestampLabel, ${outputFormat.extension.uppercase()})",
-            filePrefix = "vframe",
-            outputFormat = outputFormat,
-        )
+        val cropped = if (com.example.capture.TutorialCaptureController.state.value.smartConfig.recursiveCropBorders) {
+            com.example.capture.BorderCropFilter.cropBordersOrNull(bitmap)
+        } else {
+            null
+        }
+        val added = try {
+            val baseNote = "Extracted from $videoName at $timestampLabel"
+            tutorialRepository.addCapturedFrameStep(
+                tutorialId = tutorialId,
+                bitmap = cropped ?: bitmap,
+                captureNote = if (cropped != null) "$baseNote • border-cropped" else baseNote,
+                sourceMiniApp = "VIDEO_FRAME",
+                sourceTag = "video_frame",
+                metadataLabel = "Video frame ($timestampLabel, ${outputFormat.extension.uppercase()})",
+                filePrefix = "vframe",
+                outputFormat = outputFormat,
+            )
+        } finally {
+            if (cropped != null && !cropped.isRecycled) cropped.recycle()
+        }
         if (added != null) {
             onSelectedStepIdChanged(added.id)
         }

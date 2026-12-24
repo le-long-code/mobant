@@ -169,6 +169,8 @@ class TutorialsController(
             lastSafeZoneSummary = smartMeta.safeZone.lastSummary,
             lastExcludedStepIdsForUndo = smartMeta.lastExcludedIds,
             isRedactingStep = smartMeta.isRedactingStep,
+            isCroppingBorders = smartMeta.isCroppingBorders,
+            cropBordersProgressText = smartMeta.cropBordersProgressText,
             repoEntries = repoMeta.entries,
             isScanningRepo = repoMeta.isScanning,
             repoScanError = repoMeta.scanError,
@@ -443,8 +445,14 @@ class TutorialsController(
     fun cancelSafeZoneBatch() = triageOcrDelegate.cancelSafeZoneBatch()
     fun clearSafeZoneSummary() = triageOcrDelegate.clearSafeZoneSummary()
     fun detectSafeZoneForStep(step: TutorialStepEntity) = triageOcrDelegate.detectSafeZoneForStep(step)
-    fun updateTutorialStepSafeZone(step: TutorialStepEntity, safeZone: NormalizedFocusRect?) =
-        triageOcrDelegate.updateStepSafeZoneManual(step, safeZone)
+    fun cropBordersForProject(tutorialId: Long) = triageOcrDelegate.cropBordersForProject(tutorialId)
+    fun cropBordersForStep(step: TutorialStepEntity) = triageOcrDelegate.cropBordersForStep(step)
+    fun updateTutorialStepSafeZone(
+        step: TutorialStepEntity,
+        safeZone: NormalizedFocusRect?,
+        extraSafeZones: List<NormalizedFocusRect>? = null,
+        filterOverlaps: Boolean = (extraSafeZones == null),
+    ) = triageOcrDelegate.updateStepSafeZoneManual(step, safeZone, extraSafeZones, filterOverlaps)
     fun updateTutorialStepLevel(step: TutorialStepEntity, level: Int) =
         triageOcrDelegate.updateStepLevel(step, level)
     fun redactSensitiveTextOnStep(step: TutorialStepEntity, style: RedactionStyle = RedactionStyle.PIXELATE) =

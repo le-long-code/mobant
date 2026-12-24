@@ -125,4 +125,72 @@ class TextFreeSafeZoneSolverTest {
         assertTrue(found.containsCenter)
         assertTrue(found.rect.y >= 0.27f && found.rect.bottom <= 0.73f)
     }
+
+    @Test
+    fun multiBandSlide_findsThreeLargestNonOverlappingZonesOrderedLargestFirst() {
+        // Two horizontal text bands divide the screen into 3 clean horizontal bands:
+        // top (small), middle (largest), bottom (medium).
+        val words = listOf(
+            NormalizedRect(0.0f, 0.22f, 1.0f, 0.26f),
+            NormalizedRect(0.0f, 0.64f, 1.0f, 0.68f),
+        )
+        val outcome = TextFreeSafeZoneSolver.solve(
+            wordRects = words,
+            imageAspectRatio = 9f / 16f,
+            ignoreSystemBars = true,
+        )
+        assertTrue(outcome is SafeZoneSolveOutcome.Found)
+        val found = outcome as SafeZoneSolveOutcome.Found
+        assertTrue("Expected 3 zones, got ${found.allRects.size}", found.allRects.size == 3)
+        assertTrue("Expected 2 additional rects, got ${found.additionalRects.size}", found.additionalRects.size == 2)
+
+        val areas = found.allRects.map { TextFreeSafeZoneSolver.computeAreaFraction(it) }
+        assertTrue("Zones should be sorted largest-first: $areas", areas[0] >= areas[1] && areas[1] >= areas[2])
+        assertTrue(
+            "largestAreaFraction must equal biggest zone area",
+            kotlin.math.abs(found.largestAreaFraction - areas[0]) < 1e-4f,
+        )
+        assertTrue(
+            "areaFraction must match primary rect area",
+            kotlin.math.abs(found.areaFraction - areas[0]) < 1e-4f,
+        )
+
+        // Strict pairwise non-overlap across all 3 zones and all OCR words.
+        for (i in found.allRects.indices) {
+            for (j in i + 1 until found.allRects.size) {
+                assertFalse(
+                    "Zones $i (${found.allRects[i]}) and $j (${found.allRects[j]}) must not overlap",
+                    TextFreeSafeZoneSolver.hasOverlap(found.allRects[i], found.allRects[j]),
+                )
+            }
+            for (word in words) {
+                assertFalse(
+                    "Zone $i (${found.allRects[i]}) must not overlap word $word",
+                    TextFreeSafeZoneSolver.hasOverlap(found.allRects[i], word),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun encodeAndDecodeExtraZones_roundTripsAndSkipsMalformedEntries() {
+        val extras = listOf(
+            com.example.ui.tutorials.NormalizedFocusRect(0.05f, 0.08f, 0.40f, 0.16f),
+            com.example.ui.tutorials.NormalizedFocusRect(0.10f, 0.72f, 0.80f, 0.20f),
+        )
+        val encoded = TextFreeSafeZoneSolver.encodeExtraZones(extras)
+        val decoded = TextFreeSafeZoneSolver.decodeExtraZones(encoded)
+        assertTrue("Expected 2 decoded zones, got ${decoded.size}", decoded.size == 2)
+        for (i in extras.indices) {
+            assertTrue(kotlin.math.abs(extras[i].x - decoded[i].x) < 1e-4f)
+            assertTrue(kotlin.math.abs(extras[i].y - decoded[i].y) < 1e-4f)
+            assertTrue(kotlin.math.abs(extras[i].width - decoded[i].width) < 1e-4f)
+            assertTrue(kotlin.math.abs(extras[i].height - decoded[i].height) < 1e-4f)
+        }
+
+        val mixedMalformed = "bad;0.1,0.2;NaN,0.1,0.2,0.2;0.20,0.30,0.40,0.25;"
+        val parsed = TextFreeSafeZoneSolver.decodeExtraZones(mixedMalformed)
+        assertTrue("Expected only 1 valid entry, got ${parsed.size}", parsed.size == 1)
+        assertTrue(TextFreeSafeZoneSolver.decodeExtraZones("").isEmpty())
+    }
 }

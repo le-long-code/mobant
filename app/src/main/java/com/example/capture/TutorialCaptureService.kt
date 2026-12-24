@@ -465,6 +465,7 @@ class TutorialCaptureService : Service() {
         const val EXTRA_REQUIRE_SETTLE = "extra_require_settle"
         const val EXTRA_SKIP_BLANK = "extra_skip_blank"
         const val EXTRA_AUTO_SPOTLIGHT = "extra_auto_spotlight"
+        const val EXTRA_RECURSIVE_CROP_BORDERS = "extra_recursive_crop_borders"
         const val EXTRA_MAX_SESSION_STEPS = "extra_max_session_steps"
         const val EXTRA_IDLE_AUTO_PAUSE_MS = "extra_idle_auto_pause_ms"
 

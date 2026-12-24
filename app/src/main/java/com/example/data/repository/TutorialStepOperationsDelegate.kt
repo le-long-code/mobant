@@ -92,7 +92,13 @@ internal class TutorialStepOperationsDelegate(
         safeZone: NormalizedFocusRect?,
         status: String,
         touchParentProject: Boolean = true,
+        extraSafeZones: List<NormalizedFocusRect> = emptyList(),
     ) = withContext(Dispatchers.IO) {
+        val encodedExtras = if (safeZone != null) {
+            com.example.capture.TextFreeSafeZoneSolver.encodeExtraZones(extraSafeZones)
+        } else {
+            ""
+        }
         tutorialDao.updateStepSafeZone(
             stepId = stepId,
             safeZoneX = safeZone?.x,
@@ -100,6 +106,7 @@ internal class TutorialStepOperationsDelegate(
             safeZoneWidth = safeZone?.width,
             safeZoneHeight = safeZone?.height,
             safeZoneStatus = status,
+            extraSafeZonesJson = encodedExtras,
         )
         if (touchParentProject) {
             touchProject(tutorialId)
@@ -113,7 +120,13 @@ internal class TutorialStepOperationsDelegate(
         status: String,
         level: Int,
         touchParentProject: Boolean = true,
+        extraSafeZones: List<NormalizedFocusRect> = emptyList(),
     ) = withContext(Dispatchers.IO) {
+        val encodedExtras = if (safeZone != null) {
+            com.example.capture.TextFreeSafeZoneSolver.encodeExtraZones(extraSafeZones)
+        } else {
+            ""
+        }
         tutorialDao.updateStepSafeZoneAndLevel(
             stepId = stepId,
             safeZoneX = safeZone?.x,
@@ -122,6 +135,7 @@ internal class TutorialStepOperationsDelegate(
             safeZoneHeight = safeZone?.height,
             safeZoneStatus = status,
             level = SlideLevel.clamp(level),
+            extraSafeZonesJson = encodedExtras,
         )
         if (touchParentProject) {
             touchProject(tutorialId)
@@ -202,6 +216,7 @@ internal class TutorialStepOperationsDelegate(
             safeZoneWidth = null,
             safeZoneHeight = null,
             safeZoneStatus = "",
+            extraSafeZonesJson = "",
             level = SlideLevel.DEFAULT,
         )
         tutorialDao.updateStep(updated)
@@ -209,9 +224,118 @@ internal class TutorialStepOperationsDelegate(
         updated
     }
 
+    suspend fun cropStepBordersIfNeeded(
+        step: TutorialStepEntity,
+        touchParentProject: Boolean = true,
+    ): BorderCropStepOutcome = withContext(Dispatchers.IO) {
+        val existingArtifact = step.artifactId?.let { artifactDao.getById(it) }
+        if (existingArtifact?.sourceMiniApp == "TITLE_CARD") {
+            return@withContext BorderCropStepOutcome.SKIPPED_TITLE_CARD
+        }
+
+        val sourceFile = runCatching { storageEngine.resolveFile(step.imageRelativePath) }.getOrNull()
+            ?: return@withContext BorderCropStepOutcome.FAILED
+        if (!sourceFile.exists() || !sourceFile.isFile) {
+            return@withContext BorderCropStepOutcome.FAILED
+        }
+
+        val sourceBitmap = runCatching { android.graphics.BitmapFactory.decodeFile(sourceFile.absolutePath) }.getOrNull()
+            ?: return@withContext BorderCropStepOutcome.FAILED
+        var croppedBitmap: Bitmap? = null
+        try {
+            val w = sourceBitmap.width
+            val h = sourceBitmap.height
+            if (w <= 0 || h <= 0) return@withContext BorderCropStepOutcome.FAILED
+
+            val pixels = IntArray(w * h)
+            sourceBitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+            val bounds = com.example.capture.BorderCropFilter.findContentBounds(pixels, w, h)
+                ?: return@withContext BorderCropStepOutcome.UNCHANGED
+
+            croppedBitmap = Bitmap.createBitmap(sourceBitmap, bounds.left, bounds.top, bounds.width, bounds.height)
+            val project = tutorialDao.getProjectById(step.tutorialId)
+                ?: return@withContext BorderCropStepOutcome.FAILED
+            val saved = storageEngine.saveBitmapToTutorialSession(
+                bitmap = croppedBitmap,
+                sessionSlug = project.sessionFolder,
+                desiredName = "bordercrop_${step.id}_${System.currentTimeMillis()}.png",
+                compressFormat = Bitmap.CompressFormat.PNG,
+                quality = 100,
+                mimeType = "image/png",
+            ) ?: return@withContext BorderCropStepOutcome.FAILED
+
+            val artifactId = artifactDao.insert(
+                WorkspaceArtifactEntity(
+                    name = saved.displayName,
+                    folderName = WorkspaceStorageEngine.FOLDER_TUTORIALS,
+                    relativePath = saved.relativePath,
+                    kind = ArtifactKind.PHOTO.name,
+                    mimeType = saved.mimeType,
+                    sizeBytes = saved.sizeBytes,
+                    sourceMiniApp = existingArtifact?.sourceMiniApp ?: "TUTORIALS",
+                    metadataSummary = "Border-cropped ${w}x$h → ${bounds.width}x${bounds.height} (${step.stepTitle})",
+                    tags = "tutorial,border_cropped",
+                ),
+            )
+
+            val remappedFocus = NormalizedFocusRect.fromStep(step)?.let {
+                com.example.capture.BorderCropFilter.remapNormalizedRect(it, bounds, w, h)
+            }
+            val remappedZonesRaw = NormalizedFocusRect.allSafeZonesFromStep(step).mapNotNull {
+                com.example.capture.BorderCropFilter.remapNormalizedRect(it, bounds, w, h)
+            }
+            val remappedZones = com.example.capture.FreeZoneManager.removeOverlapsKeepingLargest(remappedZonesRaw)
+            val newPrimary = remappedZones.firstOrNull()
+            val newExtras = if (remappedZones.size > 1) remappedZones.drop(1) else emptyList()
+            val newStatus = if (newPrimary != null) step.safeZoneStatus else ""
+            val newLevel = if (newPrimary != null) {
+                SlideLevel.fromAreaFraction(com.example.capture.TextFreeSafeZoneSolver.computeAreaFraction(newPrimary))
+            } else {
+                SlideLevel.DEFAULT
+            }
+
+            val updated = step.copy(
+                artifactId = artifactId,
+                imageRelativePath = saved.relativePath,
+                focusX = remappedFocus?.x,
+                focusY = remappedFocus?.y,
+                focusWidth = remappedFocus?.width,
+                focusHeight = remappedFocus?.height,
+                safeZoneX = newPrimary?.x,
+                safeZoneY = newPrimary?.y,
+                safeZoneWidth = newPrimary?.width,
+                safeZoneHeight = newPrimary?.height,
+                safeZoneStatus = newStatus,
+                extraSafeZonesJson = com.example.capture.TextFreeSafeZoneSolver.encodeExtraZones(newExtras),
+                level = if (step.safeZoneX != null) newLevel else step.level,
+            )
+            tutorialDao.updateStep(updated)
+            if (touchParentProject) {
+                tutorialDao.updateProject(project.copy(updatedAtEpochMs = System.currentTimeMillis()))
+            }
+            BorderCropStepOutcome.CROPPED
+        } catch (_: Throwable) {
+            BorderCropStepOutcome.FAILED
+        } finally {
+            if (croppedBitmap != null && croppedBitmap !== sourceBitmap && !croppedBitmap.isRecycled) {
+                croppedBitmap.recycle()
+            }
+            if (!sourceBitmap.isRecycled) {
+                sourceBitmap.recycle()
+            }
+        }
+    }
+
     private suspend fun touchProject(tutorialId: Long) {
         tutorialDao.getProjectById(tutorialId)?.let { project ->
             tutorialDao.updateProject(project.copy(updatedAtEpochMs = System.currentTimeMillis()))
         }
     }
+}
+
+enum class BorderCropStepOutcome {
+    CROPPED,
+    UNCHANGED,
+    SKIPPED_TITLE_CARD,
+    FAILED,
 }

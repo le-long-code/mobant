@@ -289,6 +289,8 @@ internal fun TutorialsDialogsHost(
             safeZoneProgressTotal = tutorialState.safeZoneProgressTotal,
             safeZoneProgressText = tutorialState.safeZoneProgressText,
             lastSafeZoneSummary = tutorialState.lastSafeZoneSummary,
+            isCroppingBorders = tutorialState.isCroppingBorders,
+            cropBordersProgressText = tutorialState.cropBordersProgressText,
             resolveFile = viewModel.tutorialRepository.storageEngine::resolveFile,
             onRunTriage = { viewModel.runTutorialTriage(selectedProject.id) },
             onIndexOcr = { viewModel.indexOcrForProject(selectedProject.id) },
@@ -299,6 +301,7 @@ internal fun TutorialsDialogsHost(
                     overwriteManual = overwriteManual,
                 )
             },
+            onCropBorders = { viewModel.cropBordersForProject(selectedProject.id) },
             onCancelSafeZones = viewModel::cancelSafeZoneBatch,
             onExcludeSelected = { ids -> viewModel.excludeTutorialSteps(selectedProject.id, ids) },
             onRestoreAllExcluded = { viewModel.restoreAllExcludedSteps(selectedProject.id) },

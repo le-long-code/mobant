@@ -23,7 +23,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         HttpsPresetEntity::class,
         RemoteActivityLogEntity::class,
     ],
-    version = 11,
+    version = 12,
     exportSchema = false,
 )
 abstract class MobantDatabase : RoomDatabase() {
@@ -321,6 +321,12 @@ abstract class MobantDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `tutorial_steps` ADD COLUMN `extraSafeZonesJson` TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         @Volatile
         private var INSTANCE: MobantDatabase? = null
 
@@ -342,6 +348,7 @@ abstract class MobantDatabase : RoomDatabase() {
                         MIGRATION_8_9,
                         MIGRATION_9_10,
                         MIGRATION_10_11,
+                        MIGRATION_11_12,
                     )
                     .build()
                     .also { INSTANCE = it }
