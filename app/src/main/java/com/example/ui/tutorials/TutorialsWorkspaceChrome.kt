@@ -103,6 +103,8 @@ internal fun TutorialsEmptyZeroState(
                 Text(
                     if (isSimplified) {
                         "Create a step-by-step guide from photos or camera shots, then present or export as PDF."
+                    } else if (!features.tutorialAdvancedExport) {
+                        "Create a step-by-step guide from live screen capture, camera stream, video frames, or photos, then present or export as PDF."
                     } else {
                         "Capture live screen walkthroughs, snap frames from a CameraX video stream, extract video frames, import photos/documents, paste clipboard images, or generate section title cards."
                     },
