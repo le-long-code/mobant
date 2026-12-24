@@ -125,4 +125,8 @@
     <string name="slide_zoom_collapse_cd">Collapse zoom controls</string>
     <string name="free_zone_undo_cd">Undo free zone change</string>
     <string name="free_zone_redo_cd">Redo free zone change</string>
+    <string name="nav_drawer_open_cd">Open mini-apps menu</string>
+    <string name="nav_drawer_close_cd">Close mini-apps menu</string>
+    <string name="nav_drawer_subtitle">Quick Mini-App Switcher</string>
+    <string name="nav_drawer_all_apps_action">Browse All Mini-Apps…</string>
 </resources>

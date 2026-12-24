@@ -12,13 +12,16 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -26,20 +29,25 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.designsystem.MobantBreakpoints
+import com.example.core.designsystem.MobantLayoutClass
 import com.example.core.miniapp.MiniAppHostContext
 import com.example.core.miniapp.MiniAppId
 import com.example.core.miniapp.MiniAppNavigationPolicy
@@ -47,12 +55,15 @@ import com.example.core.miniapp.MiniAppRegistry
 import com.example.data.remote.BiometricAuthHelper
 import com.example.data.remote.BiometricGateResult
 import com.example.ui.hub.AllAppsSwitcherSheet
+import com.example.ui.hub.CollapsibleDrawerEdgeHandle
+import com.example.ui.hub.MiniAppDrawerSheetContent
 import com.example.ui.profile.MiniAppStarterTopBar
 import com.example.ui.remote.SendToServerDialog
 import com.example.ui.remote.TofuHostKeyDialog
 import com.example.ui.tutorials.TutorialSlideshowPlayer
 import com.example.ui.viewmodel.MobantViewModel
 import com.example.ui.viewmodel.UiMessage
+import kotlinx.coroutines.launch
 
 @Composable
 fun MobantApp(
@@ -86,14 +97,20 @@ fun MobantApp(
         }
     }
 
-    if (uiState.currentMiniApp != MiniAppId.HUB && !uiState.tutorials.isSlideshowOpen) {
+    val showNavShell = uiState.profile.features.showNavShell
+    var showAllAppsSheet by remember { mutableStateOf(false) }
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val drawerScope = rememberCoroutineScope()
+
+    if (drawerState.isOpen && !uiState.tutorials.isSlideshowOpen) {
+        BackHandler {
+            drawerScope.launch { drawerState.close() }
+        }
+    } else if (uiState.currentMiniApp != MiniAppId.HUB && !uiState.tutorials.isSlideshowOpen) {
         BackHandler {
             viewModel.navigateTo(MiniAppId.HUB)
         }
     }
-
-    val showNavShell = uiState.profile.features.showNavShell
-    var showAllAppsSheet by remember { mutableStateOf(false) }
 
     val hubModule = remember { MiniAppRegistry.moduleFor(MiniAppId.HUB) }
     val profileSettingsModule = remember { MiniAppRegistry.moduleFor(MiniAppId.PROFILE_SETTINGS) }
@@ -154,126 +171,175 @@ fun MobantApp(
         if (showNavShell) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val layoutClass = MobantBreakpoints.layoutClassFor(maxWidth)
-                val allocation = MiniAppNavigationPolicy.allocateSlots(
-                    orderedMiddleModules = middleModules,
-                    layoutClass = layoutClass,
-                    activeMiniApp = uiState.currentMiniApp,
-                    badgeCheck = { it.hasBadge(uiState) },
-                )
-
-                NavigationSuiteScaffold(
-                    navigationSuiteItems = {
-                        // Hub anchor
-                        run {
-                            val selected = uiState.currentMiniApp == hubModule.id
-                            item(
-                                selected = selected,
-                                onClick = { viewModel.navigateTo(hubModule.id) },
-                                icon = {
-                                    val showBadge = hubModule.hasBadge(uiState)
-                                    BadgedBox(
-                                        badge = {
-                                            if (showBadge) {
-                                                Badge()
-                                            }
-                                        },
-                                    ) {
-                                        Icon(
-                                            imageVector = if (selected) hubModule.selectedIcon else hubModule.unselectedIcon,
-                                            contentDescription = stringResource(hubModule.navLabelRes),
-                                        )
-                                    }
+                if (layoutClass != MobantLayoutClass.Compact) {
+                    val hasAnyNavBadge = remember(uiState, hubModule, middleModules, profileSettingsModule) {
+                        hubModule.hasBadge(uiState) ||
+                            profileSettingsModule.hasBadge(uiState) ||
+                            middleModules.any { it.hasBadge(uiState) }
+                    }
+                    ModalNavigationDrawer(
+                        drawerState = drawerState,
+                        gesturesEnabled = drawerState.isOpen || uiState.currentMiniApp == MiniAppId.HUB,
+                        drawerContent = {
+                            MiniAppDrawerSheetContent(
+                                uiState = uiState,
+                                isDarkTheme = isDarkTheme,
+                                hubModule = hubModule,
+                                middleModules = middleModules,
+                                profileSettingsModule = profileSettingsModule,
+                                onSelectMiniApp = { id ->
+                                    drawerScope.launch { drawerState.close() }
+                                    viewModel.navigateTo(id)
                                 },
-                                label = { Text(stringResource(hubModule.navLabelRes), maxLines = 1) },
-                                modifier = Modifier.testTag("nav_${hubModule.id.route}"),
-                            )
-                        }
-
-                        // Pinned/top middle mini-apps capped by layout class
-                        allocation.visibleMiddleModules.forEach { module ->
-                            val selected = uiState.currentMiniApp == module.id
-                            item(
-                                selected = selected,
-                                onClick = { viewModel.navigateTo(module.id) },
-                                icon = {
-                                    val showBadge = module.hasBadge(uiState)
-                                    BadgedBox(
-                                        badge = {
-                                            if (showBadge) {
-                                                Badge()
-                                            }
-                                        },
-                                    ) {
-                                        Icon(
-                                            imageVector = if (selected) module.selectedIcon else module.unselectedIcon,
-                                            contentDescription = stringResource(module.navLabelRes),
-                                        )
-                                    }
+                                onTogglePin = { id -> viewModel.togglePinnedMiniApp(id) },
+                                onOpenAllApps = {
+                                    drawerScope.launch { drawerState.close() }
+                                    showAllAppsSheet = true
                                 },
-                                label = { Text(stringResource(module.navLabelRes), maxLines = 1) },
-                                modifier = Modifier.testTag("nav_${module.id.route}"),
+                                onCloseDrawer = { drawerScope.launch { drawerState.close() } },
                             )
+                        },
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            hostContent()
+                            AnimatedVisibility(
+                                visible = !drawerState.isOpen && !uiState.tutorials.isSlideshowOpen,
+                                enter = fadeIn(),
+                                exit = fadeOut(),
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                                    .padding(bottom = 16.dp),
+                            ) {
+                                CollapsibleDrawerEdgeHandle(
+                                    hasBadge = hasAnyNavBadge,
+                                    onOpenDrawer = { drawerScope.launch { drawerState.open() } },
+                                )
+                            }
                         }
+                    }
+                } else {
+                    val allocation = MiniAppNavigationPolicy.allocateSlots(
+                        orderedMiddleModules = middleModules,
+                        layoutClass = layoutClass,
+                        activeMiniApp = uiState.currentMiniApp,
+                        badgeCheck = { it.hasBadge(uiState) },
+                    )
 
-                        // Overflow switcher trigger
-                        if (allocation.overflowModules.isNotEmpty()) {
-                            val selected = allocation.isActiveInOverflow
-                            item(
-                                selected = selected,
-                                onClick = { showAllAppsSheet = true },
-                                icon = {
-                                    BadgedBox(
-                                        badge = {
-                                            if (allocation.hasOverflowBadge) {
-                                                Badge()
-                                            }
-                                        },
-                                    ) {
-                                        Icon(
-                                            imageVector = if (selected) Icons.Filled.Apps else Icons.Outlined.Apps,
-                                            contentDescription = stringResource(R.string.nav_all_apps),
-                                        )
-                                    }
-                                },
-                                label = { Text(stringResource(R.string.nav_all_apps), maxLines = 1) },
-                                modifier = Modifier.testTag("nav_all_apps"),
-                            )
-                        }
-
-                        // Profile / Settings anchor
-                        run {
-                            val selected = uiState.currentMiniApp == profileSettingsModule.id
-                            item(
-                                selected = selected,
-                                onClick = { viewModel.navigateTo(profileSettingsModule.id) },
-                                icon = {
-                                    val showBadge = profileSettingsModule.hasBadge(uiState)
-                                    BadgedBox(
-                                        badge = {
-                                            if (showBadge) {
-                                                Badge()
-                                            }
-                                        },
-                                    ) {
-                                        Icon(
-                                            imageVector = if (selected) {
-                                                profileSettingsModule.selectedIcon
-                                            } else {
-                                                profileSettingsModule.unselectedIcon
+                    NavigationSuiteScaffold(
+                        navigationSuiteItems = {
+                            // Hub anchor
+                            run {
+                                val selected = uiState.currentMiniApp == hubModule.id
+                                item(
+                                    selected = selected,
+                                    onClick = { viewModel.navigateTo(hubModule.id) },
+                                    icon = {
+                                        val showBadge = hubModule.hasBadge(uiState)
+                                        BadgedBox(
+                                            badge = {
+                                                if (showBadge) {
+                                                    Badge()
+                                                }
                                             },
-                                            contentDescription = stringResource(profileSettingsModule.navLabelRes),
-                                        )
-                                    }
-                                },
-                                label = { Text(stringResource(profileSettingsModule.navLabelRes), maxLines = 1) },
-                                modifier = Modifier.testTag("nav_${profileSettingsModule.id.route}"),
-                            )
-                        }
-                    },
-                    containerColor = MaterialTheme.colorScheme.background,
-                    contentColor = MaterialTheme.colorScheme.onBackground,
-                ) {
-                    hostContent()
+                                        ) {
+                                            Icon(
+                                                imageVector = if (selected) hubModule.selectedIcon else hubModule.unselectedIcon,
+                                                contentDescription = stringResource(hubModule.navLabelRes),
+                                            )
+                                        }
+                                    },
+                                    label = { Text(stringResource(hubModule.navLabelRes), maxLines = 1) },
+                                    modifier = Modifier.testTag("nav_${hubModule.id.route}"),
+                                )
+                            }
+
+                            // Pinned/top middle mini-apps capped by layout class
+                            allocation.visibleMiddleModules.forEach { module ->
+                                val selected = uiState.currentMiniApp == module.id
+                                item(
+                                    selected = selected,
+                                    onClick = { viewModel.navigateTo(module.id) },
+                                    icon = {
+                                        val showBadge = module.hasBadge(uiState)
+                                        BadgedBox(
+                                            badge = {
+                                                if (showBadge) {
+                                                    Badge()
+                                                }
+                                            },
+                                        ) {
+                                            Icon(
+                                                imageVector = if (selected) module.selectedIcon else module.unselectedIcon,
+                                                contentDescription = stringResource(module.navLabelRes),
+                                            )
+                                        }
+                                    },
+                                    label = { Text(stringResource(module.navLabelRes), maxLines = 1) },
+                                    modifier = Modifier.testTag("nav_${module.id.route}"),
+                                )
+                            }
+
+                            // Overflow switcher trigger
+                            if (allocation.overflowModules.isNotEmpty()) {
+                                val selected = allocation.isActiveInOverflow
+                                item(
+                                    selected = selected,
+                                    onClick = { showAllAppsSheet = true },
+                                    icon = {
+                                        BadgedBox(
+                                            badge = {
+                                                if (allocation.hasOverflowBadge) {
+                                                    Badge()
+                                                }
+                                            },
+                                        ) {
+                                            Icon(
+                                                imageVector = if (selected) Icons.Filled.Apps else Icons.Outlined.Apps,
+                                                contentDescription = stringResource(R.string.nav_all_apps),
+                                            )
+                                        }
+                                    },
+                                    label = { Text(stringResource(R.string.nav_all_apps), maxLines = 1) },
+                                    modifier = Modifier.testTag("nav_all_apps"),
+                                )
+                            }
+
+                            // Profile / Settings anchor
+                            run {
+                                val selected = uiState.currentMiniApp == profileSettingsModule.id
+                                item(
+                                    selected = selected,
+                                    onClick = { viewModel.navigateTo(profileSettingsModule.id) },
+                                    icon = {
+                                        val showBadge = profileSettingsModule.hasBadge(uiState)
+                                        BadgedBox(
+                                            badge = {
+                                                if (showBadge) {
+                                                    Badge()
+                                                }
+                                            },
+                                        ) {
+                                            Icon(
+                                                imageVector = if (selected) {
+                                                    profileSettingsModule.selectedIcon
+                                                } else {
+                                                    profileSettingsModule.unselectedIcon
+                                                },
+                                                contentDescription = stringResource(profileSettingsModule.navLabelRes),
+                                            )
+                                        }
+                                    },
+                                    label = { Text(stringResource(profileSettingsModule.navLabelRes), maxLines = 1) },
+                                    modifier = Modifier.testTag("nav_${profileSettingsModule.id.route}"),
+                                )
+                            }
+                        },
+                        containerColor = MaterialTheme.colorScheme.background,
+                        contentColor = MaterialTheme.colorScheme.onBackground,
+                    ) {
+                        hostContent()
+                    }
                 }
             }
         } else {
