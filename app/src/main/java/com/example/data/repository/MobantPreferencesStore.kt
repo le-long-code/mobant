@@ -85,6 +85,11 @@ internal class MobantPreferencesStore(private val context: Context) {
             )
         }
 
+    val subjectCutoutConfigPreference: Flow<com.example.capture.SubjectCutoutConfig> =
+        context.mobantPrefsDataStore.data.map { prefs ->
+            com.example.capture.SubjectCutoutMath.decodeConfig(prefs[KEY_SUBJECT_CUTOUT_CONFIG])
+        }
+
     suspend fun isWorkspaceSeeded(): Boolean {
         return context.mobantPrefsDataStore.data.first()[KEY_WORKSPACE_SEEDED] == true
     }
@@ -142,6 +147,12 @@ internal class MobantPreferencesStore(private val context: Context) {
             prefs[KEY_STREAM_SENSITIVITY] = settings.sensitivity.name
             prefs[KEY_STREAM_FORMAT] = settings.outputFormat.name
             prefs[KEY_STREAM_MIRROR_FRONT] = settings.mirrorFrontCamera
+        }
+    }
+
+    suspend fun setSubjectCutoutConfig(config: com.example.capture.SubjectCutoutConfig) {
+        context.mobantPrefsDataStore.edit { prefs ->
+            prefs[KEY_SUBJECT_CUTOUT_CONFIG] = com.example.capture.SubjectCutoutMath.encodeConfig(config)
         }
     }
 
@@ -238,5 +249,6 @@ internal class MobantPreferencesStore(private val context: Context) {
         private val KEY_PROFILE_SORT_BY_USAGE = booleanPreferencesKey("profile_sort_by_usage")
         private val KEY_PROFILE_PINNED_APPS = stringPreferencesKey("profile_pinned_apps")
         private val KEY_PROFILE_LAUNCH_COUNTS = stringPreferencesKey("profile_launch_counts")
+        private val KEY_SUBJECT_CUTOUT_CONFIG = stringPreferencesKey("subject_cutout_config_v2")
     }
 }

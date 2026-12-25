@@ -108,6 +108,8 @@ class TutorialsController(
         scope = scope,
         tutorialRepository = tutorialRepository,
         allStepsProvider = { uiState.value.allSteps },
+        persistedConfigFlow = repository.subjectCutoutConfigPreference,
+        onPersistConfig = { cfg -> repository.setSubjectCutoutConfig(cfg) },
         emitMessage = emitMessage,
     )
 
@@ -210,6 +212,10 @@ class TutorialsController(
             cutoutProgressTotal = cutoutMeta.progressTotal,
             cutoutProgressText = cutoutMeta.progressText,
             lastCutoutSummary = cutoutMeta.lastSummary,
+            rejectedCutoutsByStep = cutoutMeta.rejectedByStep,
+            cachedCutoutMaskStepIds = cutoutMeta.cachedMaskStepIds,
+            cutoutUndoStepIds = cutoutMeta.undoStepIds,
+            cutoutRedoStepIds = cutoutMeta.redoStepIds,
             repoEntries = repoMeta.entries,
             isScanningRepo = repoMeta.isScanning,
             repoScanError = repoMeta.scanError,
@@ -660,12 +666,25 @@ class TutorialsController(
     // Subject cutout segmentation delegations (offline ML Kit)
     fun updateCutoutConfig(config: com.example.capture.SubjectCutoutConfig) =
         cutoutsDelegate.updateConfig(config)
-    fun detectCutoutsForStep(step: TutorialStepEntity) =
-        cutoutsDelegate.detectCutoutsForStep(step)
+    fun detectCutoutsForStep(step: TutorialStepEntity, forceRerunMlKit: Boolean = false) =
+        cutoutsDelegate.detectCutoutsForStep(step, forceRerunMlKit)
     fun detectCutoutsForProject(tutorialId: Long, overwriteExisting: Boolean = false) =
         cutoutsDelegate.detectCutoutsForProject(tutorialId, overwriteExisting)
     fun cancelCutoutBatch() = cutoutsDelegate.cancelBatch()
     fun clearCutoutSummary() = cutoutsDelegate.clearSummary()
+    fun restoreRejectedCutoutCandidate(step: TutorialStepEntity, rawIndex: Int) =
+        cutoutsDelegate.restoreRejectedCandidate(step, rawIndex)
+    fun renameCutout(step: TutorialStepEntity, cutoutId: String, newLabel: String) =
+        cutoutsDelegate.renameCutout(step, cutoutId, newLabel)
+    fun applyCutoutBrushStroke(
+        step: TutorialStepEntity,
+        cutoutId: String,
+        strokePoints: List<com.example.capture.CutoutPoint>,
+        brushRadiusNorm: Float,
+        isErase: Boolean,
+    ) = cutoutsDelegate.applyBrushStrokeOnCutout(step, cutoutId, strokePoints, brushRadiusNorm, isErase)
+    fun undoCutoutEdit(step: TutorialStepEntity) = cutoutsDelegate.undoCutoutEdit(step)
+    fun redoCutoutEdit(step: TutorialStepEntity) = cutoutsDelegate.redoCutoutEdit(step)
     fun removeCutoutFromStep(step: TutorialStepEntity, cutoutId: String) =
         cutoutsDelegate.removeCutoutFromStep(step, cutoutId)
     fun clearCutoutsForStep(step: TutorialStepEntity) =
@@ -676,6 +695,7 @@ class TutorialsController(
             exportFormat = com.example.data.export.TutorialExportFormat.SUBJECT_CUTOUTS_ZIP,
             cutoutWebpMode = cfg.webpMode,
             cutoutConfidenceThreshold = cfg.confidenceThreshold,
+            cutoutConfig = cfg,
             minLevel = 0,
             maxLevel = 100,
         )

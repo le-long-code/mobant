@@ -130,6 +130,7 @@ object TutorialCutoutZipExporter {
                 maxLevel = maxLvl,
                 webpMode = webpMode,
                 confidenceThreshold = options.cutoutConfidenceThreshold,
+                cutoutConfig = options.cutoutConfig.normalized(),
                 summary = summary,
                 entries = entries,
             )
@@ -164,6 +165,7 @@ object TutorialCutoutZipExporter {
         maxLevel: Int,
         webpMode: CutoutWebpMode,
         confidenceThreshold: Float,
+        cutoutConfig: com.example.capture.SubjectCutoutConfig,
         summary: CutoutZipSummary,
         entries: List<CutoutZipEntryMeta>,
     ): String {
@@ -178,8 +180,24 @@ object TutorialCutoutZipExporter {
             put("format", "image/webp")
             put("webpMode", webpMode.name)
             put("webpQuality", webpMode.quality)
+            put("losslessMaster", true)
             put("transparent", true)
             put("defaultConfidenceThreshold", confidenceThreshold.toDouble())
+            put(
+                "filterConfig",
+                JSONObject().apply {
+                    put("confidenceThreshold", cutoutConfig.confidenceThreshold.toDouble())
+                    put("dropStrayEdgeSubjects", cutoutConfig.dropStrayEdgeSubjects)
+                    put("edgeMarginFraction", cutoutConfig.edgeMarginFraction.toDouble())
+                    put("minAreaFraction", cutoutConfig.minAreaFraction.toDouble())
+                    put("pruneOcrTextOverlap", cutoutConfig.pruneOcrTextOverlap)
+                    put("maxOcrOverlapFraction", cutoutConfig.maxOcrOverlapFraction.toDouble())
+                    put("cropPaddingPx", cutoutConfig.cropPaddingPx)
+                    put("featherRange", cutoutConfig.featherRange.toDouble())
+                    put("erodeIterations", cutoutConfig.erodeIterations)
+                    put("despeckle", cutoutConfig.despeckle)
+                },
+            )
             put("exportedCutoutCount", summary.exportedCutoutCount)
             put("slidesWithCutouts", summary.slidesWithCutouts)
             put("skippedNoCutoutCount", summary.skippedNoCutoutCount)
@@ -192,6 +210,7 @@ object TutorialCutoutZipExporter {
                     JSONObject().apply {
                         put("entryPath", item.entryPath)
                         put("cutoutId", rec.id)
+                        put("label", rec.label)
                         put("stepUid", item.stepUid)
                         put("orderIndex", item.orderIndex)
                         put("stepTitle", item.stepTitle)
@@ -199,6 +218,10 @@ object TutorialCutoutZipExporter {
                         put("subjectIndex", rec.subjectIndex)
                         put("sourceWidth", rec.sourceWidth)
                         put("sourceHeight", rec.sourceHeight)
+                        put("originalWidth", rec.originalWidth)
+                        put("originalHeight", rec.originalHeight)
+                        put("scaleToOriginal", rec.scaleToOriginal.toDouble())
+                        put("cropPaddingPx", rec.cropPaddingPx)
                         put("areaFraction", rec.areaFraction.toDouble())
                         put("meanConfidence", rec.meanConfidence.toDouble())
                         put("peakConfidence", rec.peakConfidence.toDouble())

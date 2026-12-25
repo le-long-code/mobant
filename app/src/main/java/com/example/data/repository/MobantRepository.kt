@@ -60,6 +60,8 @@ class MobantRepository(private val context: Context) {
     val lastUpdateCheckAtMs: Flow<Long?> = prefsStore.lastUpdateCheckAtMs
     val videoQualityPreference: Flow<VideoQualityOption> = prefsStore.videoQualityPreference
     val cameraStreamSettingsPreference: Flow<CameraStreamSettings> = prefsStore.cameraStreamSettingsPreference
+    val subjectCutoutConfigPreference: Flow<com.example.capture.SubjectCutoutConfig> =
+        prefsStore.subjectCutoutConfigPreference
 
     suspend fun initializeWorkspaceIfNeeded(): List<String> = withContext(Dispatchers.IO) {
         val folders = storageEngine.ensureDefaultFolders()
@@ -88,6 +90,9 @@ class MobantRepository(private val context: Context) {
 
     suspend fun setCameraStreamSettings(settings: CameraStreamSettings) =
         prefsStore.setCameraStreamSettings(settings)
+
+    suspend fun setSubjectCutoutConfig(config: com.example.capture.SubjectCutoutConfig) =
+        prefsStore.setSubjectCutoutConfig(config)
 
     suspend fun registerDownloadedApk(
         file: File,

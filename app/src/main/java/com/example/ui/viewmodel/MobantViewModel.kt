@@ -530,12 +530,25 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         tutorialsController.redactSensitiveTextOnStep(step, style)
     fun updateCutoutConfig(config: com.example.capture.SubjectCutoutConfig) =
         tutorialsController.updateCutoutConfig(config)
-    fun detectCutoutsForStep(step: TutorialStepEntity) =
-        tutorialsController.detectCutoutsForStep(step)
+    fun detectCutoutsForStep(step: TutorialStepEntity, forceRerunMlKit: Boolean = false) =
+        tutorialsController.detectCutoutsForStep(step, forceRerunMlKit)
     fun detectCutoutsForProject(tutorialId: Long, overwriteExisting: Boolean = false) =
         tutorialsController.detectCutoutsForProject(tutorialId, overwriteExisting)
     fun cancelCutoutBatch() = tutorialsController.cancelCutoutBatch()
     fun clearCutoutSummary() = tutorialsController.clearCutoutSummary()
+    fun restoreRejectedCutoutCandidate(step: TutorialStepEntity, rawIndex: Int) =
+        tutorialsController.restoreRejectedCutoutCandidate(step, rawIndex)
+    fun renameCutout(step: TutorialStepEntity, cutoutId: String, newLabel: String) =
+        tutorialsController.renameCutout(step, cutoutId, newLabel)
+    fun applyCutoutBrushStroke(
+        step: TutorialStepEntity,
+        cutoutId: String,
+        strokePoints: List<com.example.capture.CutoutPoint>,
+        brushRadiusNorm: Float,
+        isErase: Boolean,
+    ) = tutorialsController.applyCutoutBrushStroke(step, cutoutId, strokePoints, brushRadiusNorm, isErase)
+    fun undoCutoutEdit(step: TutorialStepEntity) = tutorialsController.undoCutoutEdit(step)
+    fun redoCutoutEdit(step: TutorialStepEntity) = tutorialsController.redoCutoutEdit(step)
     fun removeCutoutFromStep(step: TutorialStepEntity, cutoutId: String) =
         tutorialsController.removeCutoutFromStep(step, cutoutId)
     fun clearCutoutsForStep(step: TutorialStepEntity) =

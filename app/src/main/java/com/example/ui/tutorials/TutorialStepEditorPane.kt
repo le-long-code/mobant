@@ -123,6 +123,20 @@ fun TutorialStepEditorPane(
         SubjectCutoutMath.decodeCutoutRecords(step.subjectCutoutsJson)
     }
     var selectedCutoutId by remember(step.id) { mutableStateOf<String?>(null) }
+    var showRejectedCutouts by remember(step.id) { mutableStateOf(false) }
+    var cutoutSoloMode by remember(step.id) { mutableStateOf(false) }
+    var cutoutBrushMode by remember(step.id) { mutableStateOf(CutoutBrushMode.NONE) }
+    var cutoutBrushSize by remember(step.id) { mutableStateOf(CutoutBrushSize.MEDIUM) }
+    val stepRejectedCutouts = tutorialUiState.rejectedCutoutsByStep[step.id].orEmpty()
+    val hasCachedCutoutMasks = step.id in tutorialUiState.cachedCutoutMaskStepIds
+    val canUndoCutout = step.id in tutorialUiState.cutoutUndoStepIds
+    val canRedoCutout = step.id in tutorialUiState.cutoutRedoStepIds
+    val activeSelectedCutout = stepCutouts.firstOrNull { it.id == selectedCutoutId } ?: stepCutouts.firstOrNull()
+    val activeSoloCutoutFile = remember(activeSelectedCutout?.imageRelativePath) {
+        activeSelectedCutout?.let { rec ->
+            runCatching { viewModel.tutorialRepository.storageEngine.resolveFile(rec.imageRelativePath) }.getOrNull()
+        }
+    }
 
     val hasUnsavedChanges = titleDraft != step.stepTitle ||
         instructionDraft != step.actionInstruction ||
@@ -423,11 +437,25 @@ fun TutorialStepEditorPane(
                                     )
                                 }
                                 SlideMapLayer.CUTOUTS -> {
-                                    if (stepCutouts.isNotEmpty()) {
+                                    if (stepCutouts.isNotEmpty() || (showRejectedCutouts && stepRejectedCutouts.isNotEmpty())) {
                                         SubjectCutoutOverlay(
                                             cutouts = stepCutouts,
                                             selectedCutoutId = selectedCutoutId,
+                                            rejectedCandidates = stepRejectedCutouts,
+                                            showRejectedGhosts = showRejectedCutouts,
+                                            soloMode = cutoutSoloMode,
+                                            soloCutoutFile = activeSoloCutoutFile,
+                                            interactive = isInteractiveLayer,
+                                            brushMode = cutoutBrushMode,
+                                            brushRadiusNorm = cutoutBrushSize.radiusNorm,
                                             zoomScale = zoomScale,
+                                            onSelectCutout = { id -> selectedCutoutId = id },
+                                            onRestoreRejected = { rawIdx ->
+                                                viewModel.restoreRejectedCutoutCandidate(step, rawIdx)
+                                            },
+                                            onBrushStrokeCommit = { id, pts, radius, isErase ->
+                                                viewModel.applyCutoutBrushStroke(step, id, pts, radius, isErase)
+                                            },
                                             modifier = Modifier.fillMaxSize(),
                                         )
                                     }
@@ -695,12 +723,57 @@ fun TutorialStepEditorPane(
                 isDetectingCutouts = tutorialUiState.isDetectingCutouts,
                 cutoutProgressText = tutorialUiState.cutoutProgressText,
                 totalDeckCutouts = totalDeckCutouts,
+                rejectedCutouts = stepRejectedCutouts,
+                hasCachedCutoutMasks = hasCachedCutoutMasks,
+                canUndoCutout = canUndoCutout,
+                canRedoCutout = canRedoCutout,
+                showRejectedCutouts = showRejectedCutouts,
+                cutoutSoloMode = cutoutSoloMode,
+                cutoutBrushMode = cutoutBrushMode,
+                cutoutBrushSize = cutoutBrushSize,
                 resolveFile = { rel ->
                     runCatching { viewModel.tutorialRepository.storageEngine.resolveFile(rel) }.getOrNull()
                 },
                 onSelectCutout = { id -> selectedCutoutId = id },
                 onCutoutConfigChange = { nextCfg -> viewModel.updateCutoutConfig(nextCfg) },
-                onDetectCutouts = { viewModel.detectCutoutsForStep(step) },
+                onDetectCutouts = { forceRerun -> viewModel.detectCutoutsForStep(step, forceRerunMlKit = forceRerun) },
+                onRestoreRejectedCutout = { rawIdx -> viewModel.restoreRejectedCutoutCandidate(step, rawIdx) },
+                onToggleShowRejectedCutouts = { showRejectedCutouts = !showRejectedCutouts },
+                onToggleCutoutSoloMode = { cutoutSoloMode = !cutoutSoloMode },
+                onCutoutBrushModeChange = { next ->
+                    cutoutBrushMode = next
+                    if (next != CutoutBrushMode.NONE) isPanMode = false
+                },
+                onCutoutBrushSizeChange = { next -> cutoutBrushSize = next },
+                onRenameCutout = { id, label -> viewModel.renameCutout(step, id, label) },
+                onPromoteCutoutToSpotlight = { rec ->
+                    val rect = NormalizedFocusRect(
+                        x = rec.normBounds.left,
+                        y = rec.normBounds.top,
+                        width = rec.normBounds.width,
+                        height = rec.normBounds.height,
+                    ).clamped()
+                    focusRectDraft = rect
+                    viewModel.updateTutorialStepFocus(step, rect)
+                    viewModel.setSlideReviewLayerVisible(SlideMapLayer.SPOTLIGHT, true)
+                    viewModel.emitTutorialSnackbar("Updated Spotlight from cutout bounds")
+                },
+                onExcludeCutoutFromFreeZones = { rec ->
+                    val cb = rec.normBounds
+                    val remaining = freeZonesDraft.filterNot { z ->
+                        val ix = minOf(z.right, cb.right) - maxOf(z.x, cb.left)
+                        val iy = minOf(z.bottom, cb.bottom) - maxOf(z.y, cb.top)
+                        ix > 0f && iy > 0f
+                    }
+                    if (remaining.size == freeZonesDraft.size) {
+                        viewModel.emitTutorialSnackbar("No Free Zones overlap this cutout")
+                    } else {
+                        commitZones(remaining, 0)
+                        viewModel.emitTutorialSnackbar("Removed ${freeZonesDraft.size - remaining.size} overlapping Free Zone(s)")
+                    }
+                },
+                onUndoCutout = { viewModel.undoCutoutEdit(step) },
+                onRedoCutout = { viewModel.redoCutoutEdit(step) },
                 onRemoveCutout = { id -> viewModel.removeCutoutFromStep(step, id) },
                 onClearAllCutouts = { viewModel.clearCutoutsForStep(step) },
                 onQuickExportCutoutsZip = {

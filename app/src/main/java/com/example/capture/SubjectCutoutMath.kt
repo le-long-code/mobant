@@ -1,7 +1,6 @@
 package com.example.capture
 
 import java.util.Locale
-import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -26,8 +25,8 @@ data class CutoutPoint(
 )
 
 /**
- * Configuration governing strict confidence thresholding and stray-text edge suppression
- * during multi-subject segmentation.
+ * Configuration governing strict confidence thresholding, morphological cleanup, crop padding,
+ * and stray-text edge suppression during multi-subject segmentation.
  */
 data class SubjectCutoutConfig(
     val confidenceThreshold: Float = DEFAULT_CONFIDENCE_THRESHOLD,
@@ -37,12 +36,19 @@ data class SubjectCutoutConfig(
     val pruneOcrTextOverlap: Boolean = true,
     val maxOcrOverlapFraction: Float = DEFAULT_MAX_OCR_OVERLAP,
     val webpMode: CutoutWebpMode = CutoutWebpMode.LOSSLESS,
+    val cropPaddingPx: Int = DEFAULT_CROP_PADDING_PX,
+    val featherRange: Float = DEFAULT_FEATHER_RANGE,
+    val erodeIterations: Int = DEFAULT_ERODE_ITERATIONS,
+    val despeckle: Boolean = true,
 ) {
     fun normalized(): SubjectCutoutConfig = copy(
         confidenceThreshold = confidenceThreshold.coerceIn(MIN_CONFIDENCE_THRESHOLD, MAX_CONFIDENCE_THRESHOLD),
         edgeMarginFraction = edgeMarginFraction.coerceIn(0f, 0.25f),
         minAreaFraction = minAreaFraction.coerceIn(0.001f, 0.25f),
         maxOcrOverlapFraction = maxOcrOverlapFraction.coerceIn(0.10f, 0.95f),
+        cropPaddingPx = cropPaddingPx.coerceIn(MIN_CROP_PADDING_PX, MAX_CROP_PADDING_PX),
+        featherRange = featherRange.coerceIn(0f, MAX_FEATHER_RANGE),
+        erodeIterations = erodeIterations.coerceIn(0, MAX_ERODE_ITERATIONS),
     )
 
     companion object {
@@ -52,6 +58,13 @@ data class SubjectCutoutConfig(
         const val DEFAULT_EDGE_MARGIN = 0.04f
         const val DEFAULT_MIN_AREA_FRACTION = 0.012f
         const val DEFAULT_MAX_OCR_OVERLAP = 0.45f
+        const val MIN_CROP_PADDING_PX = 0
+        const val MAX_CROP_PADDING_PX = 24
+        const val DEFAULT_CROP_PADDING_PX = 4
+        const val DEFAULT_FEATHER_RANGE = 0.08f
+        const val MAX_FEATHER_RANGE = 0.25f
+        const val DEFAULT_ERODE_ITERATIONS = 0
+        const val MAX_ERODE_ITERATIONS = 3
     }
 }
 
@@ -83,6 +96,8 @@ data class CutoutMaskEvaluation(
     val normBounds: NormalizedRect?,
     val alphaBytes: ByteArray?,
     val contourPoints: List<CutoutPoint> = emptyList(),
+    val ocrOverlapFraction: Float = 0f,
+    val cropPaddingPx: Int = 0,
 )
 
 /**
@@ -101,6 +116,26 @@ data class SubjectCutoutRecord(
     val peakConfidence: Float,
     val thresholdUsed: Float,
     val contourPoints: List<CutoutPoint> = emptyList(),
+    val label: String = "",
+    val scaleToOriginal: Float = 1f,
+    val originalWidth: Int = sourceWidth,
+    val originalHeight: Int = sourceHeight,
+    val cropPaddingPx: Int = 0,
+)
+
+/**
+ * In-memory metadata for a raw subject mask that was filtered out during extraction,
+ * allowing subtle ghost overlays and 1-tap restore without re-running ML Kit.
+ */
+data class RejectedCutoutCandidate(
+    val id: String,
+    val rawIndex: Int,
+    val rejectReason: String,
+    val normBounds: NormalizedRect,
+    val areaFraction: Float,
+    val meanConfidence: Float,
+    val peakConfidence: Float,
+    val contourPoints: List<CutoutPoint> = emptyList(),
 )
 
 data class SubjectCutoutBatchSummary(
@@ -116,9 +151,9 @@ data class SubjectCutoutBatchSummary(
 )
 
 /**
- * Pure-Kotlin math, stray-edge filtering, simplified silhouette contour extraction,
- * filename sanitization, and dependency-free JSON/compact serialization for Subject Cutouts.
- * Kept strictly Android-free so JVM unit tests execute reliably without mocks or an emulator.
+ * Pure-Kotlin math, stray-edge filtering, pixel-level OCR overlap pruning, morphological cleanup,
+ * silhouette contour extraction, filename sanitization, and dependency-free serialization
+ * for Subject Cutouts.
  */
 object SubjectCutoutMath {
 
@@ -126,14 +161,17 @@ object SubjectCutoutMath {
     private const val FIELD_SEP = "|"
     private const val POINT_SEP = ";"
     private const val COORD_SEP = ","
-    private const val CONTOUR_ROWS = 14
     private const val MAX_EDGE_THICKNESS_AREA = 0.035f
+    private const val EDGE_BAND_AREA_LIMIT = 0.08f
 
     /**
      * Evaluates a row-major float confidence mask (`width * height` entries in `0f..1f`)
      * positioned inside the full source image at `[startX, startY]`, applying strict
-     * thresholding (`>= config.confidenceThreshold`), tight bounding-box computation,
-     * stray edge-text suppression, minimum-area check, and optional OCR overlap pruning.
+     * thresholding (`>= config.confidenceThreshold`), optional despeckle/hole-fill & matte erode,
+     * padded bounding-box computation, stray edge-text suppression, minimum-area check, and
+     * pixel-level OCR overlap pruning.
+     *
+     * Pass [ignoreFilters] = true to force-accept a candidate when the user manually restores it.
      */
     fun evaluateMask(
         confidences: FloatArray,
@@ -145,6 +183,7 @@ object SubjectCutoutMath {
         sourceHeight: Int,
         config: SubjectCutoutConfig = SubjectCutoutConfig(),
         ocrWordRects: List<NormalizedRect> = emptyList(),
+        ignoreFilters: Boolean = false,
     ): CutoutMaskEvaluation {
         val cfg = config.normalized()
         if (maskWidth <= 0 || maskHeight <= 0 || sourceWidth <= 0 || sourceHeight <= 0 ||
@@ -164,7 +203,28 @@ object SubjectCutoutMath {
         }
 
         val threshold = cfg.confidenceThreshold
-        val featherRange = 0.08f
+        val totalMaskPixels = maskWidth * maskHeight
+        val fgMask = BooleanArray(totalMaskPixels)
+        var rawPeak = 0f
+
+        for (i in 0 until totalMaskPixels) {
+            val c = confidences[i].coerceIn(0f, 1f)
+            if (c > rawPeak) rawPeak = c
+            fgMask[i] = c >= threshold
+        }
+
+        if (cfg.despeckle && totalMaskPixels >= 64) {
+            val minIsland = (totalMaskPixels * 0.002f).roundToInt().coerceIn(3, 180)
+            val maxHole = (totalMaskPixels * 0.0015f).roundToInt().coerceIn(2, 120)
+            SubjectCutoutGeometry.despeckleAndFillHoles(fgMask, maskWidth, maskHeight, minIsland, maxHole)
+        }
+
+        val activeMask = if (cfg.erodeIterations > 0) {
+            SubjectCutoutGeometry.erodeMask(fgMask, maskWidth, maskHeight, cfg.erodeIterations)
+        } else {
+            fgMask
+        }
+
         var minX = maskWidth
         var minY = maskHeight
         var maxX = -1
@@ -176,8 +236,9 @@ object SubjectCutoutMath {
         for (y in 0 until maskHeight) {
             val rowOffset = y * maskWidth
             for (x in 0 until maskWidth) {
-                val c = confidences[rowOffset + x].coerceIn(0f, 1f)
-                if (c >= threshold) {
+                val idx = rowOffset + x
+                if (activeMask[idx]) {
+                    val c = confidences[idx].coerceIn(0f, 1f)
                     fgCount++
                     confSum += c
                     if (c > peakConf) peakConf = c
@@ -197,21 +258,34 @@ object SubjectCutoutMath {
                 foregroundPixelCount = 0,
                 areaFraction = 0f,
                 meanConfidence = 0f,
-                peakConfidence = peakConf,
+                peakConfidence = rawPeak,
                 cropRectPx = null,
                 normBounds = null,
                 alphaBytes = null,
             )
         }
 
-        val absLeft = (startX + minX).coerceIn(0, sourceWidth - 1)
-        val absTop = (startY + minY).coerceIn(0, sourceHeight - 1)
-        val absRight = (startX + maxX + 1).coerceIn(absLeft + 1, sourceWidth)
-        val absBottom = (startY + maxY + 1).coerceIn(absTop + 1, sourceHeight)
+        val pad = cfg.cropPaddingPx
+        val absLeft = (startX + minX - pad).coerceIn(0, sourceWidth - 1)
+        val absTop = (startY + minY - pad).coerceIn(0, sourceHeight - 1)
+        val absRight = (startX + maxX + 1 + pad).coerceIn(absLeft + 1, sourceWidth)
+        val absBottom = (startY + maxY + 1 + pad).coerceIn(absTop + 1, sourceHeight)
         val cropW = (absRight - absLeft).coerceAtLeast(1)
         val cropH = (absBottom - absTop).coerceAtLeast(1)
         val cropRect = PixelCropRect(left = absLeft, top = absTop, width = cropW, height = cropH)
-        val normBounds = NormalizedRect(
+
+        // Tight bounds (excluding visual bleed padding) drive filtering metrics and overlay accuracy.
+        val tightL = (startX + minX).coerceIn(0, sourceWidth - 1)
+        val tightT = (startY + minY).coerceIn(0, sourceHeight - 1)
+        val tightR = (startX + maxX + 1).coerceIn(tightL + 1, sourceWidth)
+        val tightB = (startY + maxY + 1).coerceIn(tightT + 1, sourceHeight)
+        val tightNormBounds = NormalizedRect(
+            left = (tightL.toFloat() / sourceWidth.toFloat()).coerceIn(0f, 1f),
+            top = (tightT.toFloat() / sourceHeight.toFloat()).coerceIn(0f, 1f),
+            right = (tightR.toFloat() / sourceWidth.toFloat()).coerceIn(0f, 1f),
+            bottom = (tightB.toFloat() / sourceHeight.toFloat()).coerceIn(0f, 1f),
+        )
+        val cropNormBounds = NormalizedRect(
             left = (absLeft.toFloat() / sourceWidth.toFloat()).coerceIn(0f, 1f),
             top = (absTop.toFloat() / sourceHeight.toFloat()).coerceIn(0f, 1f),
             right = (absRight.toFloat() / sourceWidth.toFloat()).coerceIn(0f, 1f),
@@ -221,53 +295,36 @@ object SubjectCutoutMath {
         val areaFraction = (fgCount.toDouble() / totalSourcePixels.toDouble()).toFloat().coerceIn(0f, 1f)
         val meanConfidence = (confSum / fgCount.toDouble()).toFloat().coerceIn(0f, 1f)
 
-        if (areaFraction < cfg.minAreaFraction) {
-            return CutoutMaskEvaluation(
-                accepted = false,
-                rejectReason = "too_small",
+        val ocrOverlap = if (ocrWordRects.isNotEmpty()) {
+            SubjectCutoutGeometry.computeOcrPixelOverlapFraction(
+                fg = activeMask,
+                maskWidth = maskWidth,
+                maskHeight = maskHeight,
+                startX = startX,
+                startY = startY,
+                sourceWidth = sourceWidth,
+                sourceHeight = sourceHeight,
                 foregroundPixelCount = fgCount,
-                areaFraction = areaFraction,
-                meanConfidence = meanConfidence,
-                peakConfidence = peakConf,
-                cropRectPx = cropRect,
-                normBounds = normBounds,
-                alphaBytes = null,
+                ocrWordRects = ocrWordRects,
             )
+        } else {
+            0f
         }
 
-        if (cfg.dropStrayEdgeSubjects && isStrayEdgeSubject(normBounds, areaFraction, cfg.edgeMarginFraction)) {
-            return CutoutMaskEvaluation(
-                accepted = false,
-                rejectReason = "stray_edge",
-                foregroundPixelCount = fgCount,
-                areaFraction = areaFraction,
-                meanConfidence = meanConfidence,
-                peakConfidence = peakConf,
-                cropRectPx = cropRect,
-                normBounds = normBounds,
-                alphaBytes = null,
-            )
-        }
-
-        if (cfg.pruneOcrTextOverlap && ocrWordRects.isNotEmpty()) {
-            val overlap = computeOcrOverlapFraction(normBounds, ocrWordRects)
-            if (overlap >= cfg.maxOcrOverlapFraction) {
-                return CutoutMaskEvaluation(
-                    accepted = false,
-                    rejectReason = "ocr_text_overlap",
-                    foregroundPixelCount = fgCount,
-                    areaFraction = areaFraction,
-                    meanConfidence = meanConfidence,
-                    peakConfidence = peakConf,
-                    cropRectPx = cropRect,
-                    normBounds = normBounds,
-                    alphaBytes = null,
-                )
+        val rejectReason = if (ignoreFilters) {
+            null
+        } else {
+            when {
+                areaFraction < cfg.minAreaFraction -> "too_small"
+                cfg.dropStrayEdgeSubjects && isStrayEdgeSubject(tightNormBounds, areaFraction, cfg.edgeMarginFraction) -> "stray_edge"
+                cfg.pruneOcrTextOverlap && ocrWordRects.isNotEmpty() && ocrOverlap >= cfg.maxOcrOverlapFraction -> "ocr_text_overlap"
+                else -> null
             }
         }
 
-        // Build cropped alpha map aligned to [cropRect] with soft antialiasing right above threshold.
+        // Build cropped alpha map aligned to padded [cropRect] with configurable feathering.
         val alphaBytes = ByteArray(cropW * cropH)
+        val feather = cfg.featherRange
         for (cy in 0 until cropH) {
             val srcY = (absTop + cy) - startY
             if (srcY !in 0 until maskHeight) continue
@@ -276,12 +333,14 @@ object SubjectCutoutMath {
             for (cx in 0 until cropW) {
                 val srcX = (absLeft + cx) - startX
                 if (srcX !in 0 until maskWidth) continue
-                val c = confidences[srcRow + srcX].coerceIn(0f, 1f)
+                val idx = srcRow + srcX
+                if (!activeMask[idx]) continue
+                val c = confidences[idx].coerceIn(0f, 1f)
                 val alpha = when {
-                    c < threshold -> 0
-                    c >= threshold + featherRange -> 255
+                    feather <= 0.001f -> 255
+                    c >= threshold + feather -> 255
                     else -> {
-                        val t = ((c - threshold) / featherRange).coerceIn(0f, 1f)
+                        val t = ((c - threshold) / feather).coerceIn(0f, 1f)
                         (t * 255f).roundToInt().coerceIn(0, 255)
                     }
                 }
@@ -297,19 +356,21 @@ object SubjectCutoutMath {
             offsetTop = absTop,
             sourceWidth = sourceWidth,
             sourceHeight = sourceHeight,
-            maxRows = CONTOUR_ROWS,
         )
 
         return CutoutMaskEvaluation(
-            accepted = true,
+            accepted = rejectReason == null,
+            rejectReason = rejectReason,
             foregroundPixelCount = fgCount,
             areaFraction = areaFraction,
             meanConfidence = meanConfidence,
             peakConfidence = peakConf,
             cropRectPx = cropRect,
-            normBounds = normBounds,
+            normBounds = cropNormBounds,
             alphaBytes = alphaBytes,
             contourPoints = contour,
+            ocrOverlapFraction = ocrOverlap,
+            cropPaddingPx = pad,
         )
     }
 
@@ -328,8 +389,7 @@ object SubjectCutoutMath {
         val touchesRight = bounds.right >= 1f - margin
         val touchesTop = bounds.top <= margin
         val touchesBottom = bounds.bottom >= 1f - margin
-        val nearAnyEdge = touchesLeft || touchesRight || touchesTop || touchesBottom
-        if (!nearAnyEdge) return false
+        if (!touchesLeft && !touchesRight && !touchesTop && !touchesBottom) return false
 
         val entirelyInEdgeBand =
             bounds.right <= margin * 3f ||
@@ -337,42 +397,26 @@ object SubjectCutoutMath {
                 bounds.bottom <= margin * 3f ||
                 bounds.top >= 1f - margin * 3f
 
-        if (entirelyInEdgeBand && areaFraction < 0.08f) return true
+        if (entirelyInEdgeBand && areaFraction < EDGE_BAND_AREA_LIMIT) return true
 
         val aspect = if (bounds.height > 0.0001f) bounds.width / bounds.height else 10f
         val isThinStrip = (aspect > 4.5f || aspect < 0.22f) && areaFraction < MAX_EDGE_THICKNESS_AREA
-        if (isThinStrip) return true
-
-        return areaFraction < MAX_EDGE_THICKNESS_AREA && entirelyInEdgeBand
+        return isThinStrip
     }
 
     /**
-     * Estimates how much of [subjectBounds] is covered by the union/sum (capped at 1.0)
-     * of intersecting OCR word rectangles. High coverage strongly indicates a text banner
-     * or stray label rather than a person silhouette.
+     * Estimates how much of [subjectBounds] is covered by the exact union (never double-counted)
+     * of intersecting OCR word rectangles. Prefer [SubjectCutoutGeometry.computeOcrPixelOverlapFraction]
+     * when the foreground mask is available.
      */
     fun computeOcrOverlapFraction(
         subjectBounds: NormalizedRect,
         ocrWordRects: List<NormalizedRect>,
-    ): Float {
-        val subjectArea = subjectBounds.width * subjectBounds.height
-        if (subjectArea <= 0.00001f || ocrWordRects.isEmpty()) return 0f
-        var coveredArea = 0f
-        for (word in ocrWordRects) {
-            val ixLeft = max(subjectBounds.left, word.left)
-            val ixTop = max(subjectBounds.top, word.top)
-            val ixRight = min(subjectBounds.right, word.right)
-            val ixBottom = min(subjectBounds.bottom, word.bottom)
-            if (ixRight > ixLeft && ixBottom > ixTop) {
-                coveredArea += (ixRight - ixLeft) * (ixBottom - ixTop)
-            }
-        }
-        return (coveredArea / subjectArea).coerceIn(0f, 1f)
-    }
+    ): Float = SubjectCutoutGeometry.computeBoxUnionCoverageFraction(subjectBounds, ocrWordRects)
 
     /**
-     * Samples the left/right silhouette hull across horizontal bands to build a compact
-     * closed polygon in normalized `[0..1]` slide coordinates for Canvas overlay drawing.
+     * Traces a faithful simplified closed silhouette polygon (Moore-neighbor + Douglas-Peucker)
+     * in normalized `[0..1]` slide coordinates for Canvas overlay drawing.
      */
     fun extractSimplifiedContour(
         alphaBytes: ByteArray,
@@ -382,46 +426,17 @@ object SubjectCutoutMath {
         offsetTop: Int,
         sourceWidth: Int,
         sourceHeight: Int,
-        maxRows: Int = CONTOUR_ROWS,
-    ): List<CutoutPoint> {
-        if (cropWidth <= 0 || cropHeight <= 0 || sourceWidth <= 0 || sourceHeight <= 0) {
-            return emptyList()
-        }
-        val bands = maxRows.coerceIn(4, 32).coerceAtMost(cropHeight)
-        val bandHeight = max(1, ceil(cropHeight.toFloat() / bands.toFloat()).toInt())
-        val leftSide = mutableListOf<CutoutPoint>()
-        val rightSide = mutableListOf<CutoutPoint>()
-
-        var y = 0
-        while (y < cropHeight) {
-            val yEnd = min(cropHeight, y + bandHeight)
-            var minX = cropWidth
-            var maxX = -1
-            var midY = (y + yEnd - 1) / 2
-            var foundAny = false
-            for (row in y until yEnd) {
-                val base = row * cropWidth
-                for (x in 0 until cropWidth) {
-                    val a = alphaBytes[base + x].toInt() and 0xFF
-                    if (a > 0) {
-                        foundAny = true
-                        if (x < minX) minX = x
-                        if (x > maxX) maxX = x
-                        midY = row
-                    }
-                }
-            }
-            if (foundAny && maxX >= minX) {
-                val ny = ((offsetTop + midY).toFloat() / sourceHeight.toFloat()).coerceIn(0f, 1f)
-                val nxL = ((offsetLeft + minX).toFloat() / sourceWidth.toFloat()).coerceIn(0f, 1f)
-                val nxR = ((offsetLeft + maxX + 1).toFloat() / sourceWidth.toFloat()).coerceIn(0f, 1f)
-                leftSide.add(CutoutPoint(nxL, ny))
-                rightSide.add(CutoutPoint(nxR, ny))
-            }
-            y += bandHeight
-        }
-        return if (leftSide.isEmpty()) emptyList() else leftSide + rightSide.asReversed()
-    }
+        maxPoints: Int = 64,
+    ): List<CutoutPoint> = SubjectCutoutGeometry.extractSilhouetteContour(
+        alphaBytes = alphaBytes,
+        cropWidth = cropWidth,
+        cropHeight = cropHeight,
+        offsetLeft = offsetLeft,
+        offsetTop = offsetTop,
+        sourceWidth = sourceWidth,
+        sourceHeight = sourceHeight,
+        maxPoints = maxPoints,
+    )
 
     /**
      * Generates a clean, filesystem-safe ZIP entry path for a transparent WebP cutout.
@@ -444,14 +459,16 @@ object SubjectCutoutMath {
     }
 
     /**
-     * Dependency-free compact serializer for Room persistence (`TutorialStepEntity.subjectCutoutsJson`),
-     * safe to invoke inside plain JVM unit tests without Robolectric or `org.json` stubs.
+     * Backward-compatible dependency-free compact serializer for Room persistence
+     * (`TutorialStepEntity.subjectCutoutsJson`). Fields `0..17` match the v1 format so existing
+     * saved decks continue decoding cleanly; optional extended fields are appended at `18..22`.
      */
     fun encodeCutoutRecords(records: List<SubjectCutoutRecord>): String {
         if (records.isEmpty()) return ""
         return records.joinToString(RECORD_SEP) { rec ->
             val cleanPath = rec.imageRelativePath.replace(FIELD_SEP, "_").replace(RECORD_SEP, "")
             val cleanId = rec.id.replace(FIELD_SEP, "_").replace(RECORD_SEP, "")
+            val cleanLabel = rec.label.replace(FIELD_SEP, " ").replace(RECORD_SEP, " ").trim()
             val contourStr = rec.contourPoints.joinToString(POINT_SEP) { pt ->
                 "${fmt(pt.x)}$COORD_SEP${fmt(pt.y)}"
             }
@@ -474,6 +491,11 @@ object SubjectCutoutMath {
                 fmt(rec.peakConfidence),
                 fmt(rec.thresholdUsed),
                 contourStr,
+                cleanLabel,
+                fmt(rec.scaleToOriginal),
+                rec.originalWidth.toString(),
+                rec.originalHeight.toString(),
+                rec.cropPaddingPx.toString(),
             ).joinToString(FIELD_SEP)
         }
     }
@@ -511,6 +533,11 @@ object SubjectCutoutMath {
                         CutoutPoint(px.coerceIn(0f, 1f), py.coerceIn(0f, 1f))
                     }
                     .orEmpty()
+                val label = parts.getOrNull(18).orEmpty()
+                val scaleToOrig = parts.getOrNull(19)?.toFloatOrNull()?.takeIf { it > 0f } ?: 1f
+                val origW = parts.getOrNull(20)?.toIntOrNull()?.takeIf { it > 0 } ?: max(1, srcW)
+                val origH = parts.getOrNull(21)?.toIntOrNull()?.takeIf { it > 0 } ?: max(1, srcH)
+                val padPx = parts.getOrNull(22)?.toIntOrNull()?.coerceAtLeast(0) ?: 0
                 SubjectCutoutRecord(
                     id = parts[0],
                     subjectIndex = parts[1].toIntOrNull() ?: 1,
@@ -529,9 +556,53 @@ object SubjectCutoutMath {
                     peakConfidence = peakConf.coerceIn(0f, 1f),
                     thresholdUsed = threshold.coerceIn(0f, 1f),
                     contourPoints = contour,
+                    label = label,
+                    scaleToOriginal = scaleToOrig,
+                    originalWidth = origW,
+                    originalHeight = origH,
+                    cropPaddingPx = padPx,
                 )
             }
             .toList()
+    }
+
+    /**
+     * Compact DataStore codec for persisting [SubjectCutoutConfig] across sessions.
+     */
+    fun encodeConfig(config: SubjectCutoutConfig): String {
+        val c = config.normalized()
+        return listOf(
+            fmt(c.confidenceThreshold),
+            c.dropStrayEdgeSubjects.toString(),
+            fmt(c.edgeMarginFraction),
+            fmt(c.minAreaFraction),
+            c.pruneOcrTextOverlap.toString(),
+            fmt(c.maxOcrOverlapFraction),
+            c.webpMode.name,
+            c.cropPaddingPx.toString(),
+            fmt(c.featherRange),
+            c.erodeIterations.toString(),
+            c.despeckle.toString(),
+        ).joinToString(FIELD_SEP)
+    }
+
+    fun decodeConfig(raw: String?): SubjectCutoutConfig {
+        if (raw.isNullOrBlank()) return SubjectCutoutConfig()
+        val p = raw.split(FIELD_SEP)
+        if (p.size < 7) return SubjectCutoutConfig()
+        return SubjectCutoutConfig(
+            confidenceThreshold = p[0].toFloatOrNull() ?: SubjectCutoutConfig.DEFAULT_CONFIDENCE_THRESHOLD,
+            dropStrayEdgeSubjects = p[1].toBooleanStrictOrNull() ?: true,
+            edgeMarginFraction = p[2].toFloatOrNull() ?: SubjectCutoutConfig.DEFAULT_EDGE_MARGIN,
+            minAreaFraction = p[3].toFloatOrNull() ?: SubjectCutoutConfig.DEFAULT_MIN_AREA_FRACTION,
+            pruneOcrTextOverlap = p[4].toBooleanStrictOrNull() ?: true,
+            maxOcrOverlapFraction = p[5].toFloatOrNull() ?: SubjectCutoutConfig.DEFAULT_MAX_OCR_OVERLAP,
+            webpMode = CutoutWebpMode.entries.firstOrNull { it.name == p[6] } ?: CutoutWebpMode.LOSSLESS,
+            cropPaddingPx = p.getOrNull(7)?.toIntOrNull() ?: SubjectCutoutConfig.DEFAULT_CROP_PADDING_PX,
+            featherRange = p.getOrNull(8)?.toFloatOrNull() ?: SubjectCutoutConfig.DEFAULT_FEATHER_RANGE,
+            erodeIterations = p.getOrNull(9)?.toIntOrNull() ?: SubjectCutoutConfig.DEFAULT_ERODE_ITERATIONS,
+            despeckle = p.getOrNull(10)?.toBooleanStrictOrNull() ?: true,
+        ).normalized()
     }
 
     private fun fmt(value: Float): String = String.format(Locale.US, "%.4f", value)

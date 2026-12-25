@@ -80,6 +80,7 @@ data class TutorialPdfExportOptions(
     val includeUnzonedFallback: Boolean = false,
     val cutoutWebpMode: com.example.capture.CutoutWebpMode = com.example.capture.CutoutWebpMode.LOSSLESS,
     val cutoutConfidenceThreshold: Float = com.example.capture.SubjectCutoutConfig.DEFAULT_CONFIDENCE_THRESHOLD,
+    val cutoutConfig: com.example.capture.SubjectCutoutConfig = com.example.capture.SubjectCutoutConfig(),
 ) {
     val isLevelFiltered: Boolean
         get() = minLevel > 0 || maxLevel < 100
