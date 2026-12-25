@@ -269,6 +269,8 @@ class TutorialRepository(
         focusY: Float? = null,
         focusWidth: Float? = null,
         focusHeight: Float? = null,
+        outlineLevel: Int = 0,
+        isDivider: Boolean = false,
     ): TutorialStepEntity? = withContext(Dispatchers.IO) {
         val project = tutorialDao.getProjectById(tutorialId) ?: return@withContext null
         val saved = storageEngine.saveBitmapToTutorialSession(
@@ -305,6 +307,8 @@ class TutorialRepository(
             focusY = focusY,
             focusWidth = focusWidth,
             focusHeight = focusHeight,
+            outlineLevel = com.example.capture.SlideOutline.clamp(outlineLevel),
+            isDivider = isDivider,
         )
         val stepId = tutorialDao.insertStep(step)
         tutorialDao.updateProject(project.copy(updatedAtEpochMs = System.currentTimeMillis()))
@@ -317,6 +321,8 @@ class TutorialRepository(
         body: String,
         badgeLabel: String,
         style: com.example.capture.TitleCardStyle,
+        outlineLevel: Int = 0,
+        isDivider: Boolean = false,
     ): TutorialStepEntity? = withContext(Dispatchers.IO) {
         val bitmap = com.example.capture.TitleCardGenerator.render(
             headline = headline,
@@ -334,6 +340,8 @@ class TutorialRepository(
                 metadataLabel = "Generated section card",
                 filePrefix = "card",
                 customStepTitle = headline.trim().ifEmpty { "Section Card" },
+                outlineLevel = outlineLevel,
+                isDivider = isDivider,
             )
         } finally {
             if (!bitmap.isRecycled) {
@@ -352,6 +360,8 @@ class TutorialRepository(
         focusWidth: Float? = step.focusWidth,
         focusHeight: Float? = step.focusHeight,
         level: Int = step.level,
+        outlineLevel: Int = step.outlineLevel,
+        isDivider: Boolean = step.isDivider,
     ): TutorialStepEntity = withContext(Dispatchers.IO) {
         val updated = step.copy(
             stepTitle = stepTitle.trim().ifEmpty { "Step ${step.orderIndex + 1}" },
@@ -362,6 +372,8 @@ class TutorialRepository(
             focusWidth = focusWidth,
             focusHeight = focusHeight,
             level = com.example.capture.SlideLevel.clamp(level),
+            outlineLevel = com.example.capture.SlideOutline.clamp(outlineLevel),
+            isDivider = isDivider,
         )
         tutorialDao.updateStep(updated)
         tutorialDao.getProjectById(step.tutorialId)?.let { project ->
@@ -533,6 +545,44 @@ class TutorialRepository(
         level = level,
         touchParentProject = touchParentProject,
     )
+
+    suspend fun updateStepOutline(
+        tutorialId: Long,
+        stepId: Long,
+        outlineLevel: Int,
+        isDivider: Boolean,
+        touchParentProject: Boolean = true,
+    ) = stepOpsDelegate.updateStepOutline(
+        tutorialId = tutorialId,
+        stepId = stepId,
+        outlineLevel = outlineLevel,
+        isDivider = isDivider,
+        touchParentProject = touchParentProject,
+    )
+
+    suspend fun moveStepSubtree(
+        tutorialId: Long,
+        stepId: Long,
+        delta: Int,
+    ): List<TutorialStepEntity> = stepOpsDelegate.moveStepSubtree(tutorialId, stepId, delta)
+
+    suspend fun deleteHeadingKeepSlides(step: TutorialStepEntity): List<TutorialStepEntity> =
+        stepOpsDelegate.deleteHeadingKeepSlides(step)
+
+    suspend fun deleteSubtree(step: TutorialStepEntity): List<TutorialStepEntity> =
+        stepOpsDelegate.deleteSubtree(step)
+
+    suspend fun setSubtreeIncluded(
+        tutorialId: Long,
+        rootStepId: Long,
+        isIncluded: Boolean,
+    ): Int = stepOpsDelegate.setSubtreeIncluded(tutorialId, rootStepId, isIncluded)
+
+    suspend fun shiftSubtreeOutlineLevel(
+        tutorialId: Long,
+        rootStepId: Long,
+        delta: Int,
+    ): Int = stepOpsDelegate.shiftSubtreeOutlineLevel(tutorialId, rootStepId, delta)
 
     suspend fun applyAutoFocusSuggestions(
         tutorialId: Long,

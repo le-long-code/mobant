@@ -2,6 +2,7 @@ package com.example.data.export
 
 import android.content.Context
 import com.example.capture.SlideLevel
+import com.example.capture.SlideOutline
 import com.example.core.miniapp.ArtifactKind
 import com.example.data.local.HandoffEventDao
 import com.example.data.local.HandoffEventEntity
@@ -401,16 +402,30 @@ class TutorialExporter(
 
             steps.forEachIndexed { slideIdx, step ->
                 val slideNumber = slideIdx + 1
-                appendLine("## Step $slideNumber: ${step.stepTitle}")
+                val outlineLevel = SlideOutline.clamp(step.outlineLevel)
+                if (outlineLevel >= SlideOutline.MIN_HEADING_LEVEL) {
+                    val hashes = "#".repeat(outlineLevel)
+                    appendLine("$hashes ${step.stepTitle}")
+                } else {
+                    appendLine("## Step $slideNumber: ${step.stepTitle}")
+                }
                 appendLine()
-                appendLine("![Step $slideNumber - ${step.stepTitle}](${imagePathResolver(slideIdx, step)})")
-                appendLine()
+                if (!step.isDivider) {
+                    appendLine("![Step $slideNumber - ${step.stepTitle}](${imagePathResolver(slideIdx, step)})")
+                    appendLine()
+                }
+                if (outlineLevel >= SlideOutline.MIN_HEADING_LEVEL) {
+                    appendLine("- **Outline:** H$outlineLevel")
+                }
+                if (step.isDivider) {
+                    appendLine("- **Role:** Chapter Divider")
+                }
                 appendLine("- **Level:** ${SlideLevel.clamp(step.level)}/100")
                 appendLine()
                 if (step.actionInstruction.isNotBlank()) {
                     appendLine(step.actionInstruction.trim())
                     appendLine()
-                } else {
+                } else if (!step.isDivider) {
                     appendLine("_No action instruction provided._")
                     appendLine()
                 }

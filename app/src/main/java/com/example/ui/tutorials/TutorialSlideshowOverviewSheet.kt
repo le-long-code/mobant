@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CropFree
@@ -48,6 +49,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -62,6 +64,9 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.capture.SlideLevel
+import com.example.capture.SlideOutline
+import com.example.capture.SlideOutlineItem
+import com.example.capture.SlideOutlineTree
 import com.example.data.local.TutorialStepEntity
 import java.io.File
 
@@ -89,36 +94,76 @@ fun SlideshowOverviewGridSheet(
     var levelMin by remember { mutableIntStateOf(SlideLevel.MIN) }
     var levelMax by remember { mutableIntStateOf(SlideLevel.MAX) }
     var showLevelFilterPanel by remember { mutableStateOf(false) }
+    var selectedScopeUid by remember { mutableStateOf<String?>(null) }
+    var showFlatMatches by remember { mutableStateOf(false) }
     val gridState = rememberLazyGridState()
     val isLevelFilterActive = SlideLevel.isRangeActive(levelMin, levelMax)
+    val isAnyFilterActive = searchQuery.isNotBlank() || activeFilter != SlideshowOverviewFilter.ALL || isLevelFilterActive
 
-    val indexedSteps = remember(steps) { steps.mapIndexed { idx, step -> idx to step } }
-    val filteredSteps = remember(indexedSteps, searchQuery, activeFilter, levelMin, levelMax) {
+    val outlineItems = remember(steps) {
+        steps.map { step ->
+            SlideOutlineItem(
+                id = step.id,
+                uid = step.stepUid,
+                title = step.stepTitle,
+                outlineLevel = step.outlineLevel,
+                isDivider = step.isDivider,
+            )
+        }
+    }
+    val outlineNodes = remember(outlineItems) { SlideOutlineTree.buildNodes(outlineItems) }
+    val headingNodes = remember(outlineNodes) { SlideOutlineTree.headingNodes(outlineNodes) }
+    val hasHeadings = headingNodes.isNotEmpty()
+    val validScopeUid = selectedScopeUid?.takeIf { uid -> outlineNodes.any { it.item.uid == uid } }
+
+    val visibleRows = remember(
+        outlineNodes,
+        steps,
+        searchQuery,
+        activeFilter,
+        levelMin,
+        levelMax,
+        validScopeUid,
+        isAnyFilterActive,
+        showFlatMatches,
+    ) {
         val q = searchQuery.trim().lowercase()
         val numericQuery = q.removePrefix("#").toIntOrNull()
-        indexedSteps.filter { (index, step) ->
-            val matchesFilter = when (activeFilter) {
-                SlideshowOverviewFilter.ALL -> true
-                SlideshowOverviewFilter.FREE_ZONES -> NormalizedFocusRect.fromStepSafeZone(step) != null
-                SlideshowOverviewFilter.SPOTLIGHT -> NormalizedFocusRect.fromStep(step) != null
-                SlideshowOverviewFilter.NOTES -> step.actionInstruction.isNotBlank()
-                SlideshowOverviewFilter.OCR -> step.ocrText.isNotBlank()
-            }
-            val matchesLevel = SlideLevel.matchesRange(step.level, levelMin, levelMax)
-            val matchesQuery = if (q.isEmpty()) {
-                true
-            } else {
-                (numericQuery != null && (index + 1) == numericQuery) ||
-                    step.stepTitle.lowercase().contains(q) ||
-                    step.actionInstruction.lowercase().contains(q) ||
-                    step.ocrText.lowercase().contains(q)
-            }
-            matchesFilter && matchesLevel && matchesQuery
-        }
+        SlideOutlineTree.buildVisibleRows(
+            nodes = outlineNodes,
+            scopeRootUid = validScopeUid,
+            isFilterActive = isAnyFilterActive,
+            flatMatchesOnly = showFlatMatches,
+            matchesPredicate = { node ->
+                val index = node.index
+                val step = steps[index]
+                val matchesFilter = when (activeFilter) {
+                    SlideshowOverviewFilter.ALL -> true
+                    SlideshowOverviewFilter.FREE_ZONES -> NormalizedFocusRect.fromStepSafeZone(step) != null
+                    SlideshowOverviewFilter.SPOTLIGHT -> NormalizedFocusRect.fromStep(step) != null
+                    SlideshowOverviewFilter.NOTES -> step.actionInstruction.isNotBlank()
+                    SlideshowOverviewFilter.OCR -> step.ocrText.isNotBlank()
+                }
+                val matchesLevel = SlideLevel.matchesRange(step.level, levelMin, levelMax)
+                val matchesQuery = if (q.isEmpty()) {
+                    true
+                } else {
+                    (numericQuery != null && (index + 1) == numericQuery) ||
+                        step.stepTitle.lowercase().contains(q) ||
+                        step.actionInstruction.lowercase().contains(q) ||
+                        step.ocrText.lowercase().contains(q)
+                }
+                matchesFilter && matchesLevel && matchesQuery
+            },
+        )
+    }
+
+    val matchedCount = remember(visibleRows, isAnyFilterActive) {
+        if (isAnyFilterActive) visibleRows.count { it.isDirectMatch } else visibleRows.size
     }
 
     LaunchedEffect(Unit) {
-        val currentPos = filteredSteps.indexOfFirst { it.first == currentIndex }
+        val currentPos = visibleRows.indexOfFirst { it.node.index == currentIndex }
         if (currentPos >= 0) {
             gridState.scrollToItem(currentPos)
         }
@@ -284,13 +329,100 @@ fun SlideshowOverviewGridSheet(
                     ),
                     modifier = Modifier.testTag("slideshow_overview_filter_level"),
                 )
+                if (hasHeadings && isAnyFilterActive) {
+                    FilterChip(
+                        selected = !showFlatMatches,
+                        onClick = { showFlatMatches = !showFlatMatches },
+                        label = { Text(if (showFlatMatches) "Flat" else "Tree Context") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.AccountTree,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                            selectedLabelColor = MaterialTheme.colorScheme.primary,
+                            labelColor = Color.White.copy(alpha = 0.85f),
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = !showFlatMatches,
+                            borderColor = Color.White.copy(alpha = 0.25f),
+                            selectedBorderColor = MaterialTheme.colorScheme.primary,
+                        ),
+                        modifier = Modifier.testTag("slideshow_overview_filter_tree_context"),
+                    )
+                }
+            }
+
+            if (hasHeadings) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AccountTree,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.65f),
+                        modifier = Modifier.size(16.dp),
+                    )
+                    FilterChip(
+                        selected = validScopeUid == null,
+                        onClick = { selectedScopeUid = null },
+                        label = { Text("All Sections") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.32f),
+                            selectedLabelColor = Color.White,
+                            labelColor = Color.White.copy(alpha = 0.78f),
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = validScopeUid == null,
+                            borderColor = Color.White.copy(alpha = 0.2f),
+                            selectedBorderColor = MaterialTheme.colorScheme.tertiary,
+                        ),
+                        modifier = Modifier.testTag("slideshow_overview_scope_all"),
+                    )
+                    headingNodes.forEach { heading ->
+                        val isSelected = validScopeUid == heading.item.uid
+                        val badge = SlideOutline.formatBadge(heading.item.outlineLevel) ?: ""
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { selectedScopeUid = if (isSelected) null else heading.item.uid },
+                            label = {
+                                Text(
+                                    text = "$badge ${heading.item.title} (${heading.descendantCount})",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.32f),
+                                selectedLabelColor = Color.White,
+                                labelColor = Color.White.copy(alpha = 0.78f),
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = isSelected,
+                                borderColor = Color.White.copy(alpha = 0.2f),
+                                selectedBorderColor = MaterialTheme.colorScheme.tertiary,
+                            ),
+                            modifier = Modifier.testTag("slideshow_overview_scope_${heading.item.id}"),
+                        )
+                    }
+                }
             }
 
             AnimatedVisibility(visible = showLevelFilterPanel) {
                 SlideLevelRangeFilterPanel(
                     minLevel = levelMin,
                     maxLevel = levelMax,
-                    matchedCount = filteredSteps.size,
+                    matchedCount = matchedCount,
                     totalCount = steps.size,
                     onRangeChange = { lo, hi ->
                         levelMin = lo
@@ -302,7 +434,7 @@ fun SlideshowOverviewGridSheet(
                 )
             }
 
-            if (filteredSteps.isEmpty()) {
+            if (visibleRows.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -318,13 +450,14 @@ fun SlideshowOverviewGridSheet(
                             style = MaterialTheme.typography.bodyMedium,
                             color = Color.White.copy(alpha = 0.65f),
                         )
-                        if (isLevelFilterActive || searchQuery.isNotBlank() || activeFilter != SlideshowOverviewFilter.ALL) {
+                        if (isAnyFilterActive || validScopeUid != null) {
                             TextButton(
                                 onClick = {
                                     searchQuery = ""
                                     activeFilter = SlideshowOverviewFilter.ALL
                                     levelMin = SlideLevel.MIN
                                     levelMax = SlideLevel.MAX
+                                    selectedScopeUid = null
                                 },
                                 modifier = Modifier.testTag("slideshow_overview_reset_filters_button"),
                             ) {
@@ -345,8 +478,12 @@ fun SlideshowOverviewGridSheet(
                         .weight(1f)
                         .testTag("slideshow_overview_grid"),
                 ) {
-                    items(filteredSteps, key = { (_, step) -> step.id }) { (index, step) ->
+                    items(visibleRows, key = { it.node.item.uid }) { row ->
+                        val node = row.node
+                        val index = node.index
+                        val step = steps[index]
                         val isCurrent = index == currentIndex
+                        val isHeading = node.isHeading
                         val hasFreeZones = remember(step.id, step.safeZoneX, step.safeZoneY, step.safeZoneWidth, step.safeZoneHeight) {
                             NormalizedFocusRect.fromStepSafeZone(step) != null
                         }
@@ -366,13 +503,22 @@ fun SlideshowOverviewGridSheet(
 
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = Color(0xFF151E28),
+                            color = when {
+                                isHeading && step.isDivider -> Color(0xFF1A2836)
+                                else -> Color(0xFF151E28)
+                            },
                             border = BorderStroke(
-                                width = if (isCurrent) 2.dp else 1.dp,
-                                color = if (isCurrent) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.14f),
+                                width = if (isCurrent || (isHeading && step.isDivider)) 2.dp else 1.dp,
+                                color = when {
+                                    isCurrent -> MaterialTheme.colorScheme.primary
+                                    isHeading && step.isDivider -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.72f)
+                                    row.isContextOnly -> MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                                    else -> Color.White.copy(alpha = 0.14f)
+                                },
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .alpha(if (row.isContextOnly) 0.72f else 1f)
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
                                     onSelectSlide(index)
@@ -410,6 +556,12 @@ fun SlideshowOverviewGridSheet(
                                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                             )
                                         }
+                                        SlideOutlineBadge(
+                                            outlineLevel = step.outlineLevel,
+                                            isDivider = step.isDivider,
+                                            darkBackdrop = true,
+                                            modifier = Modifier.testTag("slideshow_overview_tile_outline_$index"),
+                                        )
                                         SlideLevelBadge(
                                             level = step.level,
                                             darkBackdrop = true,
@@ -447,15 +599,50 @@ fun SlideshowOverviewGridSheet(
                                             )
                                         }
                                     }
+                                    if (row.totalDescendantCount > 0) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = Color.Black.copy(alpha = 0.78f),
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .padding(6.dp),
+                                        ) {
+                                            Text(
+                                                text = if (isAnyFilterActive) {
+                                                    "${row.matchedDescendantCount}/${row.totalDescendantCount}"
+                                                } else {
+                                                    "${row.totalDescendantCount} slides"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color.White.copy(alpha = 0.9f),
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                            )
+                                        }
+                                    }
                                 }
-                                Text(
-                                    text = step.stepTitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (isCurrent) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.9f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                Column(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                )
+                                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                                ) {
+                                    if (node.breadcrumb.isNotEmpty()) {
+                                        Text(
+                                            text = node.breadcrumb.joinToString(" › "),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Text(
+                                        text = step.stepTitle,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontWeight = if (isHeading) FontWeight.SemiBold else FontWeight.Normal,
+                                        ),
+                                        color = if (isCurrent) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.92f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }

@@ -99,6 +99,8 @@ data class TutorialStepEntity(
     val safeZoneStatus: String = "",
     val extraSafeZonesJson: String = "",
     val level: Int = 0,
+    val outlineLevel: Int = 0,
+    val isDivider: Boolean = false,
     val stepUid: String = UUID.randomUUID().toString(),
     val sourceContentHash: String = "",
     val createdAtEpochMs: Long = System.currentTimeMillis(),

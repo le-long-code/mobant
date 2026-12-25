@@ -2,6 +2,9 @@ package com.example.data.repository
 
 import android.graphics.Bitmap
 import com.example.capture.SlideLevel
+import com.example.capture.SlideOutline
+import com.example.capture.SlideOutlineItem
+import com.example.capture.SlideOutlineTree
 import com.example.core.miniapp.ArtifactKind
 import com.example.data.local.TutorialDao
 import com.example.data.local.TutorialStepEntity
@@ -156,6 +159,123 @@ internal class TutorialStepOperationsDelegate(
             touchProject(tutorialId)
         }
     }
+
+    suspend fun updateStepOutline(
+        tutorialId: Long,
+        stepId: Long,
+        outlineLevel: Int,
+        isDivider: Boolean,
+        touchParentProject: Boolean = true,
+    ) = withContext(Dispatchers.IO) {
+        tutorialDao.updateStepOutline(
+            stepId = stepId,
+            outlineLevel = SlideOutline.clamp(outlineLevel),
+            isDivider = isDivider,
+        )
+        if (touchParentProject) {
+            touchProject(tutorialId)
+        }
+    }
+
+    suspend fun moveStepSubtree(
+        tutorialId: Long,
+        stepId: Long,
+        delta: Int,
+    ): List<TutorialStepEntity> = withContext(Dispatchers.IO) {
+        val steps = tutorialDao.getStepsForProjectSync(tutorialId)
+        val outlineItems = steps.toOutlineItems()
+        val reorderedIds = SlideOutlineTree.computeMoveSubtreeOrder(outlineItems, stepId, delta)
+        val byId = steps.associateBy { it.id }
+        val currentIds = steps.map { it.id }
+        if (reorderedIds == currentIds) return@withContext steps
+
+        val reindexed = reorderedIds.mapIndexedNotNull { idx, id ->
+            byId[id]?.copy(orderIndex = idx)
+        }
+        tutorialDao.updateSteps(reindexed)
+        touchProject(tutorialId)
+        reindexed
+    }
+
+    suspend fun deleteHeadingKeepSlides(step: TutorialStepEntity): List<TutorialStepEntity> =
+        withContext(Dispatchers.IO) {
+            val steps = tutorialDao.getStepsForProjectSync(step.tutorialId)
+            val promotedLevels = SlideOutlineTree.computePromoteLevelsOnDelete(steps.toOutlineItems(), step.id)
+            tutorialDao.deleteStepById(step.id)
+            val remaining = tutorialDao.getStepsForProjectSync(step.tutorialId)
+                .mapIndexed { idx, item ->
+                    val nextOutline = promotedLevels[item.id] ?: item.outlineLevel
+                    item.copy(orderIndex = idx, outlineLevel = nextOutline)
+                }
+            if (remaining.isNotEmpty()) {
+                tutorialDao.updateSteps(remaining)
+            }
+            touchProject(step.tutorialId)
+            remaining
+        }
+
+    suspend fun deleteSubtree(step: TutorialStepEntity): List<TutorialStepEntity> =
+        withContext(Dispatchers.IO) {
+            val steps = tutorialDao.getStepsForProjectSync(step.tutorialId)
+            val range = SlideOutlineTree.subtreeIndices(steps.toOutlineItems(), step.id)
+                ?: return@withContext deleteStep(step)
+            val idsToDelete = steps.slice(range).map { it.id }
+            if (idsToDelete.isNotEmpty()) {
+                tutorialDao.deleteStepsByIds(idsToDelete)
+            }
+            val remaining = tutorialDao.getStepsForProjectSync(step.tutorialId)
+                .mapIndexed { idx, item -> item.copy(orderIndex = idx) }
+            if (remaining.isNotEmpty()) {
+                tutorialDao.updateSteps(remaining)
+            }
+            touchProject(step.tutorialId)
+            remaining
+        }
+
+    suspend fun setSubtreeIncluded(
+        tutorialId: Long,
+        rootStepId: Long,
+        isIncluded: Boolean,
+    ): Int = withContext(Dispatchers.IO) {
+        val steps = tutorialDao.getStepsForProjectSync(tutorialId)
+        val range = SlideOutlineTree.subtreeIndices(steps.toOutlineItems(), rootStepId)
+            ?: return@withContext 0
+        val targetIds = steps.slice(range).map { it.id }
+        if (targetIds.isEmpty()) return@withContext 0
+        tutorialDao.updateStepsIncluded(targetIds, isIncluded)
+        touchProject(tutorialId)
+        targetIds.size
+    }
+
+    suspend fun shiftSubtreeOutlineLevel(
+        tutorialId: Long,
+        rootStepId: Long,
+        delta: Int,
+    ): Int = withContext(Dispatchers.IO) {
+        val steps = tutorialDao.getStepsForProjectSync(tutorialId)
+        val shift = SlideOutlineTree.computeShiftSubtreeLevels(steps.toOutlineItems(), rootStepId, delta)
+        if (shift.updatedLevels.isEmpty()) return@withContext 0
+        val updates = steps.mapNotNull { item ->
+            val nextLevel = shift.updatedLevels[item.id] ?: return@mapNotNull null
+            item.copy(outlineLevel = nextLevel)
+        }
+        if (updates.isNotEmpty()) {
+            tutorialDao.updateSteps(updates)
+            touchProject(tutorialId)
+        }
+        updates.size
+    }
+
+    private fun List<TutorialStepEntity>.toOutlineItems(): List<SlideOutlineItem> =
+        map {
+            SlideOutlineItem(
+                id = it.id,
+                uid = it.stepUid,
+                title = it.stepTitle,
+                outlineLevel = it.outlineLevel,
+                isDivider = it.isDivider,
+            )
+        }
 
     suspend fun applyAutoFocusSuggestions(
         tutorialId: Long,

@@ -50,6 +50,8 @@ data class PdfPreviewItem(
     val focusWidth: Float? = null,
     val focusHeight: Float? = null,
     val level: Int = 0,
+    val outlineLevel: Int = 0,
+    val isDivider: Boolean = false,
     val assetFilePath: String,
     val assetMimeType: String = "image/png",
     val assetSha256: String = "",

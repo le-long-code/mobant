@@ -26,6 +26,8 @@ data class TutorialRepoStepManifest(
     val pixelHeight: Int? = null,
     val pixelSha256: String = "",
     val level: Int = 0,
+    val outlineLevel: Int = 0,
+    val isDivider: Boolean = false,
 )
 
 data class TutorialRepoManifest(

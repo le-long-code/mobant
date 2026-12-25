@@ -90,7 +90,7 @@ MobantRepository  TutorialRepository   AppUpdateManager       Capture, Triage & 
 
 ---
 
-## 4. Database Schema & Migrations (`MobantDatabase`, v11)
+## 4. Database Schema & Migrations (`MobantDatabase`, v13)
 
 - **v1 → v2 (`MIGRATION_1_2`):** Added `tutorial_projects` and `tutorial_steps` (with `FOREIGN KEY ... ON DELETE CASCADE` and index on `tutorialId`).
 - **v2 → v3 (`MIGRATION_2_3`):** Added `captureIntervalMs` (`INTEGER NOT NULL DEFAULT 10000`, clamped to `100L..60_000L`) to `tutorial_projects`.
@@ -102,9 +102,11 @@ MobantRepository  TutorialRepository   AppUpdateManager       Capture, Triage & 
 - **v8 → v9 (`MIGRATION_8_9`):** Added `remote_servers`, `remote_host_keys`, `remote_ssh_snippets`, `remote_https_presets`, and `remote_activity_logs`.
 - **v9 → v10 (`MIGRATION_9_10`):** Added normalized text-free safe-zone columns (`safeZoneX`, `safeZoneY`, `safeZoneWidth`, `safeZoneHeight`, `safeZoneStatus`) to `tutorial_steps`.
 - **v10 → v11 (`MIGRATION_10_11`):** Added `level` (`INTEGER NOT NULL DEFAULT 0`) to `tutorial_steps` to persist each slide's `0–100` open-surface score.
+- **v11 → v12 (`MIGRATION_11_12`):** Added `extraSafeZonesJson` (`TEXT NOT NULL DEFAULT ''`) to `tutorial_steps` for multi-zone safe rectangles.
+- **v12 → v13 (`MIGRATION_12_13`):** Added `outlineLevel` (`INTEGER NOT NULL DEFAULT 0`, clamped `0..6`) and `isDivider` (`INTEGER NOT NULL DEFAULT 0`) to `tutorial_steps` for implicit slide tree hierarchy and chapter cover dividers.
 - **Key DAO / Repository Additions:**
-  - `TutorialDao`: `deleteStepsByIds(stepIds)`, `updateStepsIncluded(stepIds, isIncluded)`, `updateStepOcr(stepId, ocrText, ocrStatus)`, `updateStepSafeZoneAndLevel(...)`, `updateStepLevel(...)`
-  - `TutorialRepository`: `addCapturedFrameStep(...)` (optional `focusX/Y/Width/Height`), `setStepsIncluded(...)`, `deleteStepsByIds(...)` (with re-indexing), `updateStepOcr(...)`, `applyAutoFocusSuggestions(...)`, `replaceStepWithRedactedBitmap(...)` (writes a new timestamped `redacted_<stepId>_<ts>.png` so Coil reloads cleanly without cache-bust tokens, resetting `level = 0`), clamped `updateStep(..., level)`, `updateStepSafeZoneAndLevel(...)`, and `updateStepLevel(...)`.
+  - `TutorialDao`: `deleteStepsByIds(stepIds)`, `updateStepsIncluded(stepIds, isIncluded)`, `updateStepOcr(stepId, ocrText, ocrStatus)`, `updateStepSafeZoneAndLevel(...)`, `updateStepLevel(...)`, `updateStepOutline(...)`
+  - `TutorialRepository`: `addCapturedFrameStep(...)` (optional `focusX/Y/Width/Height`), `setStepsIncluded(...)`, `deleteStepsByIds(...)` (with re-indexing), `updateStepOcr(...)`, `applyAutoFocusSuggestions(...)`, `replaceStepWithRedactedBitmap(...)` (writes a new timestamped `redacted_<stepId>_<ts>.png` so Coil reloads cleanly without cache-bust tokens, resetting `level = 0`), clamped `updateStep(..., level, outlineLevel, isDivider)`, `updateStepSafeZoneAndLevel(...)`, `updateStepLevel(...)`, `updateStepOutline(...)`, `moveStepSubtree(...)`, `deleteHeadingKeepSlides(...)`, `deleteSubtree(...)`, `setSubtreeIncluded(...)`, and `shiftSubtreeOutlineLevel(...)`.
 - **Rule:** Never fall back to destructive migrations—always add an explicit `Migration(x, y)` and register it in `.addMigrations(...)`.
 
 ---
@@ -153,6 +155,12 @@ MobantRepository  TutorialRepository   AppUpdateManager       Capture, Triage & 
   - Supports **PNG** / **JPEG**, skips unzoned slides by default, and offers opt-in `includeUnzonedFallback` to include full original images.
   - Uses platform `android.media.ExifInterface` (no extra dependency) to normalize orientation before cropping, processes **one bitmap at a time**, and calls `recycle()` in `finally` blocks.
 - **Engineering Best Practices Summary:** Single-source-of-truth pure-Kotlin math, rounding over truncation, strict `>= 1x1` bounds clamping, streaming EXIF-aware bitmap recycling, non-destructive Room migrations, debounced slider commits, backward-compatible manifest defaults with conditional hashing, and `48.dp` minimum touch targets.
+
+### Slide Tree Hierarchy (`capture/SlideOutlineTree.kt` — [SLIDE_HIERARCHY_PLAN.md](SLIDE_HIERARCHY_PLAN.md))
+- **Implicit HTML-Style Depth:** Derived in `O(n)` from `orderIndex`-sorted slides using `outlineLevel` (`0` = body slide, `1..6` = `H1..H6`) plus optional `isDivider` flag for chapter covers. Skipped levels attach to the nearest preceding smaller heading with zero phantom nodes; visual indent caps at `MAX_VISUAL_INDENT = 4`.
+- **Ancestor-Preserving & Branch-Scope Filtering:** Shared across `TutorialFilmstripPane` and `SlideshowOverviewGridSheet`, keeping ancestor headings visible as muted context rows when descendants match (with `matched/total` badges), auto-expanding matching branches, and offering a `Tree / Flat` toggle plus single-branch scope filter.
+- **Safe Branch Mutations:** Moving a heading shifts its contiguous subtree block (with optional single-slide mode); deleting a non-empty heading opens `DeleteHeadingBranchDialog` (**Keep Slides / Promote** vs **Delete Branch**).
+- **Round-Trip Manifest Parity:** `PdfRepoHashAndJson` persists `outlineLevel` and `isDivider` and conditionally hashes `"|H<n>"` / `"|D1"` only when non-default; `TutorialExporter.buildMarkdownWalkthrough` maps `H1..H6` to native Markdown headings.
 
 ---
 

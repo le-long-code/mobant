@@ -10,10 +10,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FilterCenterFocus
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -23,15 +26,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.capture.SafeZoneStatus
+import com.example.capture.SlideOutline
 import com.example.data.local.TutorialStepEntity
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
@@ -52,6 +58,17 @@ internal fun TutorialStepFilmstripRow(
     onEditImage: () -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
+    indentSteps: Int = 0,
+    hasChildren: Boolean = false,
+    isCollapsed: Boolean = false,
+    isContextOnly: Boolean = false,
+    isScopeRoot: Boolean = false,
+    matchedDescendantCount: Int = 0,
+    totalDescendantCount: Int = 0,
+    isFilterActive: Boolean = false,
+    breadcrumbLabel: String? = null,
+    onToggleCollapse: (() -> Unit)? = null,
+    onToggleScope: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val thumbRequest = remember(imageFile, step.id, cacheBustToken) {
@@ -61,47 +78,108 @@ internal fun TutorialStepFilmstripRow(
             .diskCacheKey("${imageFile.absolutePath}_${step.id}_$cacheBustToken")
             .build()
     }
+    val isHeading = SlideOutline.isHeading(step.outlineLevel)
+    val startIndent = (SlideOutline.clampedIndentSteps(indentSteps) * (if (isSidebar) 10 else 14)).dp
+    val containerColor = when {
+        isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
+        isScopeRoot -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.38f)
+        isHeading && step.isDivider -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.38f)
+        isHeading -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+        else -> MaterialTheme.colorScheme.surface
+    }
+    val borderColor = when {
+        isSelected -> MaterialTheme.colorScheme.primary
+        isScopeRoot -> MaterialTheme.colorScheme.tertiary
+        isHeading && step.isDivider -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
+
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = if (isSelected) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
+        color = containerColor,
         border = BorderStroke(
-            width = if (isSelected) 1.5.dp else 1.dp,
-            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+            width = if (isSelected || isScopeRoot) 1.5.dp else 1.dp,
+            color = borderColor,
         ),
         modifier = Modifier
             .fillMaxWidth()
+            .padding(start = startIndent)
+            .alpha(if (isContextOnly) 0.68f else 1f)
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .testTag("tutorial_step_row_${step.id}"),
     ) {
         Row(
-            modifier = Modifier.padding(if (isSidebar) 8.dp else 10.dp),
+            modifier = Modifier.padding(
+                start = if (hasChildren && onToggleCollapse != null) 0.dp else if (isSidebar) 8.dp else 10.dp,
+                end = if (isSidebar) 6.dp else 10.dp,
+                top = if (isSidebar) 6.dp else 8.dp,
+                bottom = if (isSidebar) 6.dp else 8.dp,
+            ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (isSidebar) 8.dp else 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (isSidebar) 6.dp else 8.dp),
         ) {
+            if (hasChildren && onToggleCollapse != null) {
+                IconButton(
+                    onClick = onToggleCollapse,
+                    modifier = Modifier.testTag("tutorial_step_collapse_${step.id}"),
+                ) {
+                    Icon(
+                        imageVector = if (isCollapsed) {
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight
+                        } else {
+                            Icons.Filled.ExpandMore
+                        },
+                        contentDescription = if (isCollapsed) "Expand section" else "Collapse section",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
             AsyncImage(
                 model = thumbRequest,
                 contentDescription = "Thumbnail for ${step.stepTitle}",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(if (isSidebar) 48.dp else 56.dp)
+                    .size(if (isSidebar) 44.dp else 52.dp)
                     .clip(RoundedCornerShape(10.dp)),
             )
 
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Text(
                         text = "#${step.orderIndex + 1}",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
+                    SlideOutlineBadge(
+                        outlineLevel = step.outlineLevel,
+                        isDivider = step.isDivider,
+                        modifier = Modifier.testTag("tutorial_step_outline_badge_${step.id}"),
+                    )
+                    if (totalDescendantCount > 0) {
+                        val countText = if (isFilterActive) {
+                            "$matchedDescendantCount/$totalDescendantCount"
+                        } else {
+                            "$totalDescendantCount"
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.testTag("tutorial_step_branch_count_${step.id}"),
+                        ) {
+                            Text(
+                                text = countText,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
                     if (isLatest) {
                         Surface(
                             shape = RoundedCornerShape(6.dp),
@@ -176,15 +254,30 @@ internal fun TutorialStepFilmstripRow(
                         modifier = Modifier.testTag("tutorial_step_level_badge_${step.id}"),
                     )
                 }
+                if (!breadcrumbLabel.isNullOrBlank()) {
+                    Text(
+                        text = breadcrumbLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Text(
                     text = step.stepTitle,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = if (isHeading) {
+                        MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                    } else {
+                        MaterialTheme.typography.titleSmall
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (!isSidebar) {
                     Text(
-                        text = step.actionInstruction.ifBlank { "Tap to add action instruction" },
+                        text = step.actionInstruction.ifBlank {
+                            if (isHeading && step.isDivider) "Chapter divider section" else "Tap to add action instruction"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -193,8 +286,25 @@ internal fun TutorialStepFilmstripRow(
                 }
             }
 
-            if (showReorderButtons || (isSelected && !isSidebar)) {
+            if (showReorderButtons || (isSelected && !isSidebar) || (isHeading && onToggleScope != null && (isSelected || isScopeRoot))) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (isHeading && onToggleScope != null && (isSelected || isScopeRoot)) {
+                        IconButton(
+                            onClick = onToggleScope,
+                            modifier = Modifier.testTag("tutorial_step_scope_${step.id}"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.FilterCenterFocus,
+                                contentDescription = if (isScopeRoot) "Clear section filter" else "Focus this section",
+                                tint = if (isScopeRoot) {
+                                    MaterialTheme.colorScheme.tertiary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
                     if (isSelected && !isSidebar) {
                         IconButton(
                             onClick = onEditImage,
@@ -228,3 +338,4 @@ internal fun TutorialStepFilmstripRow(
         }
     }
 }
+

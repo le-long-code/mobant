@@ -147,6 +147,14 @@ Every tutorial slide stores an open-surface **level** from `0` to `100` (display
   - **Slideshow Overview Grid:** Independent **Level** filter chip and range slider scoped to the overview sheet.
   - **Export Dialog:** Dedicated **Export Level Range** slider with live match/zone counts and a 1-tap **Use Filmstrip Range** shortcut when the Filmstrip filter is active and differs.
 
+### Slide Tree Hierarchy & Outline Filtering (`H1–H6`)
+Organize large tutorial decks into collapsible sections using HTML-style implicit depth (`outlineLevel` `0` = Slide, `1..6` = `H1..H6`):
+- **Heading Levels & Chapter Dividers:** In the **Step Editor**, mark any slide as `H1..H6` (or toggle **Divider** for chapter covers). When creating a **Section / Title Card**, you can also pick a heading level and mark it as a chapter divider immediately.
+- **Filmstrip Tree View:** Headings show `H1..H6` badges, collapse/expand chevrons, capped visual indentation, and **match/total** counters. Use the **Tree / Flat** chip when searching or filtering, **Collapse / Expand** all headings, or tap a heading's **scope icon** to focus the list on that single branch.
+- **Subtree Reorder & Safe Delete:** With **Reorder** active, heading arrows move the entire contiguous branch up or down (toggle **Subtree / Single** to move only the row). Deleting a heading that contains slides prompts **Keep Slides (Promote)** vs **Delete Branch (N slides)**.
+- **Slideshow Overview Grid:** Filter the fullscreen grid by any section branch, toggle **Context / Flat** matching, view `H1..H6` badges and divider tiles, and see ancestor breadcrumbs on nested slides.
+- **Markdown & Round-Trip PDF Manifest:** Exporting Markdown maps `H1..H6` to native `#..######` headings, and embedded PDF manifests preserve `outlineLevel` and `isDivider` across imports.
+
 ### Editing, Slideshow Player & Exporting
 - **Step Editor:** Update step titles, action instructions, include/exclude toggle, slide **Level (`0–100`)**, reorder steps up/down, delete steps, and draw normalized **Spotlight Callout** or text-free safe-zone rectangles with dimmed backdrops.
 - **Slideshow Player (Built for Large Decks):**

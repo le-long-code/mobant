@@ -202,7 +202,7 @@ internal fun TutorialsDialogsHost(
     if (showTitleCardComposer && selectedProject != null) {
         TitleCardComposerDialog(
             onDismiss = { onSetShowTitleCardComposer(false) },
-            onCreate = { headline, body, badgeLabel, style ->
+            onCreate = { headline, body, badgeLabel, style, outlineLevel, isDivider ->
                 onSetShowTitleCardComposer(false)
                 viewModel.addTitleCardToTutorial(
                     tutorialId = selectedProject.id,
@@ -210,6 +210,8 @@ internal fun TutorialsDialogsHost(
                     body = body,
                     badgeLabel = badgeLabel,
                     style = style,
+                    outlineLevel = outlineLevel,
+                    isDivider = isDivider,
                 )
             },
         )

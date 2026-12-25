@@ -346,12 +346,14 @@ fun WorkspaceVideoPickerDialog(
 @Composable
 fun TitleCardComposerDialog(
     onDismiss: () -> Unit,
-    onCreate: (headline: String, body: String, badgeLabel: String, style: TitleCardStyle) -> Unit,
+    onCreate: (headline: String, body: String, badgeLabel: String, style: TitleCardStyle, outlineLevel: Int, isDivider: Boolean) -> Unit,
 ) {
     var headline by remember { mutableStateOf("") }
     var body by remember { mutableStateOf("") }
     var badgeLabel by remember { mutableStateOf("OVERVIEW") }
     var selectedStyle by remember { mutableStateOf(TitleCardStyle.STUDIO_DARK) }
+    var selectedOutlineLevel by remember { mutableStateOf(1) }
+    var isDivider by remember { mutableStateOf(true) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -404,11 +406,39 @@ fun TitleCardComposerDialog(
                         }
                     }
                 }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Outline Heading Level", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        FilterChip(
+                            selected = selectedOutlineLevel == 0,
+                            onClick = {
+                                selectedOutlineLevel = 0
+                                isDivider = false
+                            },
+                            label = { Text("Slide") },
+                            modifier = Modifier.testTag("title_card_outline_0"),
+                        )
+                        com.example.capture.SlideOutline.headingLevels().forEach { lvl ->
+                            FilterChip(
+                                selected = selectedOutlineLevel == lvl,
+                                onClick = {
+                                    selectedOutlineLevel = lvl
+                                    isDivider = true
+                                },
+                                label = { Text("H$lvl") },
+                                modifier = Modifier.testTag("title_card_outline_$lvl"),
+                            )
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onCreate(headline, body, badgeLabel, selectedStyle) },
+                onClick = { onCreate(headline, body, badgeLabel, selectedStyle, selectedOutlineLevel, isDivider) },
                 enabled = headline.isNotBlank(),
                 modifier = Modifier.testTag("title_card_create_button"),
             ) {

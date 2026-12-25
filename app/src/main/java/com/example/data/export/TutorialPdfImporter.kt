@@ -218,6 +218,8 @@ class TutorialPdfImporter(private val context: Context) {
                 focusWidth = step.focusWidth,
                 focusHeight = step.focusHeight,
                 level = com.example.capture.SlideLevel.clamp(step.level),
+                outlineLevel = com.example.capture.SlideOutline.clamp(step.outlineLevel),
+                isDivider = step.isDivider,
                 assetFilePath = finalFile.absolutePath,
                 assetMimeType = resolvedMime,
                 assetSha256 = resolvedSha,

@@ -2,6 +2,7 @@ package com.example.data.export
 
 import android.content.Context
 import com.example.capture.SlideLevel
+import com.example.capture.SlideOutline
 import com.example.data.local.TutorialProjectEntity
 import com.example.data.local.TutorialStepEntity
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
@@ -55,6 +56,8 @@ object PdfRepoCodec {
         ocrText: String,
         assetSha256: String,
         level: Int = SlideLevel.DEFAULT,
+        outlineLevel: Int = SlideOutline.BODY_LEVEL,
+        isDivider: Boolean = false,
     ): String = PdfRepoHashAndJson.computeStepHash(
         stepUid = stepUid,
         orderIndex = orderIndex,
@@ -68,6 +71,8 @@ object PdfRepoCodec {
         ocrText = ocrText,
         assetSha256 = assetSha256,
         level = level,
+        outlineLevel = outlineLevel,
+        isDivider = isDivider,
     )
 
     fun computeProjectContentHash(
@@ -131,11 +136,13 @@ object PdfRepoCodec {
                     ocrText = local.ocrText,
                     assetSha256 = localAssetHash,
                     level = local.level,
+                    outlineLevel = local.outlineLevel,
+                    isDivider = local.isDivider,
                 )
                 if (incoming.stepHash.isNotEmpty() && localStepHash == incoming.stepHash) {
                     unchanged++
                 } else {
-                    // Check without orderIndex noise if text/image/focus/level all match
+                    // Check without orderIndex noise if text/image/focus/level/outline all match
                     val semanticSame =
                         local.stepTitle.trim() == incoming.stepTitle.trim() &&
                             local.actionInstruction.trim() == incoming.actionInstruction.trim() &&
@@ -145,6 +152,8 @@ object PdfRepoCodec {
                             round4(local.focusHeight) == round4(incoming.focusHeight) &&
                             local.isIncluded == incoming.isIncluded &&
                             SlideLevel.clamp(local.level) == SlideLevel.clamp(incoming.level) &&
+                            SlideOutline.clamp(local.outlineLevel) == SlideOutline.clamp(incoming.outlineLevel) &&
+                            local.isDivider == incoming.isDivider &&
                             localAssetHash == incoming.assetSha256
                     if (semanticSame && local.orderIndex == incoming.orderIndex) {
                         unchanged++

@@ -79,6 +79,9 @@ import com.example.capture.FreeZoneManager
 import com.example.capture.LiveCaptureState
 import com.example.capture.RedactionStyle
 import com.example.capture.SlideLevel
+import com.example.capture.SlideOutline
+import com.example.capture.SlideOutlineItem
+import com.example.capture.SlideOutlineTree
 import com.example.data.local.TutorialStepEntity
 import com.example.ui.viewmodel.MobantViewModel
 
@@ -97,6 +100,7 @@ fun TutorialStepEditorPane(
     liveCapture: LiveCaptureState? = null,
     onSwitchToRecord: (() -> Unit)? = null,
     onOpenFullscreenReview: (() -> Unit)? = null,
+    allSteps: List<TutorialStepEntity> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
     if (step == null) {
@@ -125,7 +129,24 @@ fun TutorialStepEditorPane(
     }
     var selectedZoneIndex by remember(step.id) { mutableIntStateOf(0) }
     var levelDraft by remember(step.id, step.level) { mutableStateOf(SlideLevel.clamp(step.level)) }
+    var outlineLevelDraft by remember(step.id, step.outlineLevel) { mutableIntStateOf(SlideOutline.clamp(step.outlineLevel)) }
+    var isDividerDraft by remember(step.id, step.isDivider) { mutableStateOf(step.isDivider) }
+    var showDeleteBranchDialog by remember(step.id) { mutableStateOf(false) }
     var activeOverlayLayer by remember(step.id) { mutableStateOf(OverlayVisualStyle.SAFE_ZONE) }
+    val currentOutlineNode = remember(allSteps, step.id, step.outlineLevel, step.isDivider) {
+        if (allSteps.isEmpty()) {
+            null
+        } else {
+            val items = allSteps.map { s ->
+                SlideOutlineItem(s.id, s.stepUid, s.stepTitle, s.outlineLevel, s.isDivider)
+            }
+            SlideOutlineTree.buildNodes(items).firstOrNull { it.item.id == step.id }
+        }
+    }
+    val ancestorPairs = remember(currentOutlineNode) {
+        currentOutlineNode?.let { node -> node.ancestorUids.zip(node.breadcrumb) }.orEmpty()
+    }
+    val descendantCount = currentOutlineNode?.descendantCount ?: 0
     var dimmedBackdropPreview by remember(step.id) { mutableStateOf(true) }
     var zoomScale by remember(step.id) { mutableFloatStateOf(1f) }
     var panOffset by remember(step.id) { mutableStateOf(Offset.Zero) }
@@ -157,6 +178,9 @@ fun TutorialStepEditorPane(
         freeZonesDraft = NormalizedFocusRect.allSafeZonesFromStep(step)
         selectedZoneIndex = 0
         levelDraft = SlideLevel.clamp(step.level)
+        outlineLevelDraft = SlideOutline.clamp(step.outlineLevel)
+        isDividerDraft = step.isDivider
+        showDeleteBranchDialog = false
         zoomScale = 1f
         panOffset = Offset.Zero
         isPanMode = false
@@ -366,7 +390,13 @@ fun TutorialStepEditorPane(
                             }
                         }
                         IconButton(
-                            onClick = { viewModel.deleteTutorialStep(step) },
+                            onClick = {
+                                if (SlideOutline.isHeading(step.outlineLevel) && descendantCount > 0) {
+                                    showDeleteBranchDialog = true
+                                } else {
+                                    viewModel.deleteTutorialStep(step)
+                                }
+                            },
                             modifier = Modifier.testTag("tutorial_delete_step_button"),
                         ) {
                             Icon(
@@ -377,6 +407,18 @@ fun TutorialStepEditorPane(
                         }
                     }
                 }
+            }
+
+            if (ancestorPairs.isNotEmpty()) {
+                SlideOutlineBreadcrumbBar(
+                    ancestors = ancestorPairs,
+                    onSelectAncestor = { uid ->
+                        allSteps.firstOrNull { it.stepUid == uid }?.let { ancestor ->
+                            viewModel.selectTutorialStep(ancestor.id)
+                        }
+                    },
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
             }
 
             // Interactive Spotlight / Callout Canvas over Screenshot with Zoom & Pan Controls
@@ -609,6 +651,27 @@ fun TutorialStepEditorPane(
                 },
             )
 
+            StepOutlineEditorPanel(
+                outlineLevel = outlineLevelDraft,
+                isDivider = isDividerDraft,
+                descendantCount = descendantCount,
+                onOutlineLevelChange = { nextLevel ->
+                    outlineLevelDraft = nextLevel
+                    viewModel.updateTutorialStepOutline(step, nextLevel, isDividerDraft)
+                },
+                onIsDividerChange = { divider ->
+                    isDividerDraft = divider
+                    viewModel.updateTutorialStepOutline(step, outlineLevelDraft, divider)
+                },
+                onShiftBranch = if (descendantCount > 0) {
+                    { delta ->
+                        viewModel.shiftTutorialSubtreeOutlineLevel(step.tutorialId, step.id, delta)
+                    }
+                } else {
+                    null
+                },
+            )
+
             OutlinedTextField(
                 value = titleDraft,
                 onValueChange = { titleDraft = it },
@@ -678,6 +741,8 @@ fun TutorialStepEditorPane(
                             isIncluded = includedDraft,
                             focusRect = focusRectDraft,
                             level = levelDraft,
+                            outlineLevel = outlineLevelDraft,
+                            isDivider = isDividerDraft,
                         )
                     },
                     modifier = Modifier.testTag("tutorial_save_step_button"),
@@ -688,5 +753,21 @@ fun TutorialStepEditorPane(
                 }
             }
         }
+    }
+
+    if (showDeleteBranchDialog) {
+        DeleteHeadingBranchDialog(
+            headingStep = step,
+            descendantCount = descendantCount,
+            onKeepSlidesPromote = {
+                showDeleteBranchDialog = false
+                viewModel.deleteTutorialHeadingKeepSlides(step)
+            },
+            onDeleteBranch = {
+                showDeleteBranchDialog = false
+                viewModel.deleteTutorialSubtree(step)
+            },
+            onDismiss = { showDeleteBranchDialog = false },
+        )
     }
 }

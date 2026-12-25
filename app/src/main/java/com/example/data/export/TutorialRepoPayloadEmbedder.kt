@@ -156,6 +156,8 @@ internal fun embedTutorialRepoPayload(
             ocrText = step.ocrText,
             assetSha256 = sourceHash,
             level = step.level,
+            outlineLevel = step.outlineLevel,
+            isDivider = step.isDivider,
         )
         TutorialRepoStepManifest(
             stepUid = step.stepUid,
@@ -183,6 +185,8 @@ internal fun embedTutorialRepoPayload(
             pixelHeight = pixelHeight,
             pixelSha256 = pixelSha256,
             level = com.example.capture.SlideLevel.clamp(step.level),
+            outlineLevel = com.example.capture.SlideOutline.clamp(step.outlineLevel),
+            isDivider = step.isDivider,
         )
     }
 

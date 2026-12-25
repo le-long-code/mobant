@@ -416,8 +416,15 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         tutorialsController.recordInputSourceHandoff(sourceLabel, actionLabel, artifactName)
     fun importTutorialSafImages(tutorialId: Long, uris: List<Uri>) = tutorialsController.importTutorialSafImages(tutorialId, uris)
     fun pasteClipboardImageIntoTutorial(context: Context, tutorialId: Long) = tutorialsController.pasteClipboardImageIntoTutorial(context, tutorialId)
-    fun addTitleCardToTutorial(tutorialId: Long, headline: String, body: String, badgeLabel: String, style: TitleCardStyle) =
-        tutorialsController.addTitleCardToTutorial(tutorialId, headline, body, badgeLabel, style)
+    fun addTitleCardToTutorial(
+        tutorialId: Long,
+        headline: String,
+        body: String,
+        badgeLabel: String,
+        style: TitleCardStyle,
+        outlineLevel: Int = 0,
+        isDivider: Boolean = false,
+    ) = tutorialsController.addTitleCardToTutorial(tutorialId, headline, body, badgeLabel, style, outlineLevel, isDivider)
     fun emitTutorialSnackbar(text: String) = tutorialsController.emitTutorialSnackbar(text)
     fun saveTutorialStep(
         step: TutorialStepEntity,
@@ -426,9 +433,27 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         isIncluded: Boolean,
         focusRect: NormalizedFocusRect? = NormalizedFocusRect.fromStep(step),
         level: Int = step.level,
-    ) = tutorialsController.saveTutorialStep(step, stepTitle, actionInstruction, isIncluded, focusRect, level)
+        outlineLevel: Int = step.outlineLevel,
+        isDivider: Boolean = step.isDivider,
+    ) = tutorialsController.saveTutorialStep(
+        step,
+        stepTitle,
+        actionInstruction,
+        isIncluded,
+        focusRect,
+        level,
+        outlineLevel,
+        isDivider,
+    )
     fun updateTutorialStepFocus(step: TutorialStepEntity, focusRect: NormalizedFocusRect?) =
         tutorialsController.updateTutorialStepFocus(step, focusRect)
+    fun updateTutorialStepOutline(step: TutorialStepEntity, outlineLevel: Int, isDivider: Boolean = step.isDivider) =
+        tutorialsController.updateTutorialStepOutline(step, outlineLevel, isDivider)
+    fun toggleHeadingCollapsed(stepUid: String) = tutorialsController.toggleHeadingCollapsed(stepUid)
+    fun expandAllHeadings() = tutorialsController.expandAllHeadings()
+    fun collapseAllHeadings(steps: List<TutorialStepEntity>) = tutorialsController.collapseAllHeadings(steps)
+    fun setOutlineScopeHeading(stepUid: String?) = tutorialsController.setOutlineScopeHeading(stepUid)
+    fun setOutlineFlatMatchesOnly(flatOnly: Boolean) = tutorialsController.setOutlineFlatMatchesOnly(flatOnly)
     fun openSlideshow() = tutorialsController.openSlideshow()
     fun closeSlideshow() = tutorialsController.closeSlideshow()
     fun updatePdfExportOptions(options: TutorialPdfExportOptions) = tutorialsController.updatePdfExportOptions(options)
@@ -443,7 +468,16 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
     fun applyBenchmarkWinnerEncoding(encoding: RepoAssetEncoding) = tutorialsController.applyBenchmarkWinnerEncoding(encoding)
     fun exportPatchBenchmarkReport(format: String) = tutorialsController.exportPatchBenchmarkReport(format)
     fun moveTutorialStep(tutorialId: Long, stepId: Long, delta: Int) = tutorialsController.moveTutorialStep(tutorialId, stepId, delta)
+    fun moveTutorialStepSubtree(tutorialId: Long, stepId: Long, delta: Int) =
+        tutorialsController.moveTutorialStepSubtree(tutorialId, stepId, delta)
     fun deleteTutorialStep(step: TutorialStepEntity) = tutorialsController.deleteTutorialStep(step)
+    fun deleteTutorialHeadingKeepSlides(step: TutorialStepEntity) =
+        tutorialsController.deleteTutorialHeadingKeepSlides(step)
+    fun deleteTutorialSubtree(step: TutorialStepEntity) = tutorialsController.deleteTutorialSubtree(step)
+    fun setTutorialSubtreeIncluded(tutorialId: Long, rootStepId: Long, isIncluded: Boolean) =
+        tutorialsController.setTutorialSubtreeIncluded(tutorialId, rootStepId, isIncluded)
+    fun shiftTutorialSubtreeOutlineLevel(tutorialId: Long, rootStepId: Long, delta: Int) =
+        tutorialsController.shiftTutorialSubtreeOutlineLevel(tutorialId, rootStepId, delta)
     fun handoffOpenTutorialStepInFiles(step: TutorialStepEntity) = tutorialsController.handoffOpenTutorialStepInFiles(step)
     fun handoffCapturePhotosForTutorials() = tutorialsController.handoffCapturePhotosForTutorials()
     fun handleIncomingIntent(intent: Intent?) = tutorialsController.handleIncomingIntent(intent)

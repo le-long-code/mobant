@@ -60,6 +60,9 @@ class TutorialsController(
 
     private val _selectedTutorialId = MutableStateFlow<Long?>(null)
     private val _selectedTutorialStepId = MutableStateFlow<Long?>(null)
+    private val _collapsedHeadingUids = MutableStateFlow<Set<String>>(emptySet())
+    private val _activeScopeHeadingUid = MutableStateFlow<String?>(null)
+    private val _showFlatFilteredMatches = MutableStateFlow(false)
 
     private val mediaImportDelegate = TutorialMediaImportDelegate(
         scope = scope,
@@ -136,13 +139,23 @@ class TutorialsController(
         )
     }
 
+    private val outlineViewMetaFlow = combine(
+        _collapsedHeadingUids,
+        _activeScopeHeadingUid,
+        _showFlatFilteredMatches,
+    ) { collapsed, scopeUid, flat ->
+        Triple(collapsed, scopeUid, flat)
+    }
+
     override val uiState: StateFlow<TutorialUiState> = combine(
         baseTutorialUiStateFlow,
         TutorialCaptureController.state,
         exportDelegate.stateFlow,
         triageOcrDelegate.stateFlow,
-        pdfRepoDelegate.stateFlow,
-    ) { base, liveCapture, exportMeta, smartMeta, repoMeta ->
+        combine(pdfRepoDelegate.stateFlow, outlineViewMetaFlow) { repo, outline -> repo to outline },
+    ) { base, liveCapture, exportMeta, smartMeta, (repoMeta, outlineMeta) ->
+        val (collapsedUids, scopeUid, flatMode) = outlineMeta
+        val validScopeUid = scopeUid?.takeIf { uid -> base.selectedProjectSteps.any { it.stepUid == uid } }
         val effectiveLiveCapture = if (!liveCapture.isActive && base.selectedProject != null) {
             liveCapture.copy(intervalMs = base.selectedProject.captureIntervalMs)
         } else {
@@ -157,6 +170,9 @@ class TutorialsController(
             stepSearchQuery = smartMeta.searchQuery,
             levelFilterMin = smartMeta.levelFilterMin,
             levelFilterMax = smartMeta.levelFilterMax,
+            collapsedHeadingUids = collapsedUids,
+            activeScopeHeadingUid = validScopeUid,
+            showFlatFilteredMatches = flatMode,
             isRunningTriage = smartMeta.isRunningTriage,
             triageProgressText = smartMeta.triageProgressText,
             triageReport = smartMeta.triageReport,
@@ -193,6 +209,7 @@ class TutorialsController(
     fun selectTutorialProject(projectId: Long) {
         _selectedTutorialId.value = projectId
         _selectedTutorialStepId.value = null
+        _activeScopeHeadingUid.value = null
         val project = uiState.value.projects.firstOrNull { it.id == projectId }
         if (project != null && !TutorialCaptureController.state.value.isActive) {
             TutorialCaptureController.setIntervalMs(project.captureIntervalMs)
@@ -304,12 +321,16 @@ class TutorialsController(
         body: String,
         badgeLabel: String,
         style: TitleCardStyle,
+        outlineLevel: Int = 0,
+        isDivider: Boolean = false,
     ) = mediaImportDelegate.addTitleCardToTutorial(
         tutorialId = tutorialId,
         headline = headline,
         body = body,
         badgeLabel = badgeLabel,
         style = style,
+        outlineLevel = outlineLevel,
+        isDivider = isDivider,
     )
 
     fun emitTutorialSnackbar(text: String) {
@@ -323,6 +344,8 @@ class TutorialsController(
         isIncluded: Boolean,
         focusRect: NormalizedFocusRect? = NormalizedFocusRect.fromStep(step),
         level: Int = step.level,
+        outlineLevel: Int = step.outlineLevel,
+        isDivider: Boolean = step.isDivider,
     ) {
         scope.launch {
             tutorialRepository.updateStep(
@@ -335,6 +358,8 @@ class TutorialsController(
                 focusWidth = focusRect?.width,
                 focusHeight = focusRect?.height,
                 level = level,
+                outlineLevel = outlineLevel,
+                isDivider = isDivider,
             )
             emitMessage(UiMessage.Snackbar("Saved Step ${step.orderIndex + 1}"))
         }
@@ -355,9 +380,54 @@ class TutorialsController(
         }
     }
 
+    fun updateTutorialStepOutline(
+        step: TutorialStepEntity,
+        outlineLevel: Int,
+        isDivider: Boolean = step.isDivider,
+    ) {
+        scope.launch {
+            tutorialRepository.updateStepOutline(
+                tutorialId = step.tutorialId,
+                stepId = step.id,
+                outlineLevel = outlineLevel,
+                isDivider = isDivider,
+            )
+        }
+    }
+
+    fun toggleHeadingCollapsed(stepUid: String) {
+        val current = _collapsedHeadingUids.value
+        _collapsedHeadingUids.value = if (stepUid in current) current - stepUid else current + stepUid
+    }
+
+    fun expandAllHeadings() {
+        _collapsedHeadingUids.value = emptySet()
+    }
+
+    fun collapseAllHeadings(steps: List<TutorialStepEntity>) {
+        _collapsedHeadingUids.value = steps
+            .filter { com.example.capture.SlideOutline.isHeading(it.outlineLevel) }
+            .map { it.stepUid }
+            .toSet()
+    }
+
+    fun setOutlineScopeHeading(stepUid: String?) {
+        _activeScopeHeadingUid.value = stepUid
+    }
+
+    fun setOutlineFlatMatchesOnly(flatOnly: Boolean) {
+        _showFlatFilteredMatches.value = flatOnly
+    }
+
     fun moveTutorialStep(tutorialId: Long, stepId: Long, delta: Int) {
         scope.launch {
             tutorialRepository.moveStep(tutorialId, stepId, delta)
+        }
+    }
+
+    fun moveTutorialStepSubtree(tutorialId: Long, stepId: Long, delta: Int) {
+        scope.launch {
+            tutorialRepository.moveStepSubtree(tutorialId, stepId, delta)
         }
     }
 
@@ -367,7 +437,53 @@ class TutorialsController(
             if (_selectedTutorialStepId.value == step.id) {
                 _selectedTutorialStepId.value = remaining.firstOrNull()?.id
             }
+            if (_activeScopeHeadingUid.value == step.stepUid) {
+                _activeScopeHeadingUid.value = null
+            }
             emitMessage(UiMessage.Snackbar("Removed step from tutorial"))
+        }
+    }
+
+    fun deleteTutorialHeadingKeepSlides(step: TutorialStepEntity) {
+        scope.launch {
+            val remaining = tutorialRepository.deleteHeadingKeepSlides(step)
+            if (_selectedTutorialStepId.value == step.id) {
+                _selectedTutorialStepId.value = remaining.firstOrNull()?.id
+            }
+            if (_activeScopeHeadingUid.value == step.stepUid) {
+                _activeScopeHeadingUid.value = null
+            }
+            emitMessage(UiMessage.Snackbar("Removed heading and kept nested slides"))
+        }
+    }
+
+    fun deleteTutorialSubtree(step: TutorialStepEntity) {
+        scope.launch {
+            val remaining = tutorialRepository.deleteSubtree(step)
+            if (remaining.none { it.id == _selectedTutorialStepId.value }) {
+                _selectedTutorialStepId.value = remaining.firstOrNull()?.id
+            }
+            if (_activeScopeHeadingUid.value == step.stepUid) {
+                _activeScopeHeadingUid.value = null
+            }
+            emitMessage(UiMessage.Snackbar("Deleted section branch"))
+        }
+    }
+
+    fun setTutorialSubtreeIncluded(tutorialId: Long, rootStepId: Long, isIncluded: Boolean) {
+        scope.launch {
+            val count = tutorialRepository.setSubtreeIncluded(tutorialId, rootStepId, isIncluded)
+            val label = if (isIncluded) "Included" else "Hidden"
+            emitMessage(UiMessage.Snackbar("$label $count slide(s) in section"))
+        }
+    }
+
+    fun shiftTutorialSubtreeOutlineLevel(tutorialId: Long, rootStepId: Long, delta: Int) {
+        scope.launch {
+            val count = tutorialRepository.shiftSubtreeOutlineLevel(tutorialId, rootStepId, delta)
+            if (count > 0) {
+                emitMessage(UiMessage.Snackbar("Shifted $count heading(s)"))
+            }
         }
     }
 

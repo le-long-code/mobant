@@ -217,6 +217,8 @@ internal class TutorialMediaImportDelegate(
         body: String,
         badgeLabel: String,
         style: TitleCardStyle,
+        outlineLevel: Int = 0,
+        isDivider: Boolean = false,
     ) {
         scope.launch {
             _isImporting.value = true
@@ -226,6 +228,8 @@ internal class TutorialMediaImportDelegate(
                 body = body,
                 badgeLabel = badgeLabel,
                 style = style,
+                outlineLevel = outlineLevel,
+                isDivider = isDivider,
             )
             _isImporting.value = false
             if (added != null) {

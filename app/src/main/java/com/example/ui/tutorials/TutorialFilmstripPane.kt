@@ -17,12 +17,16 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FilterAlt
+import androidx.compose.material.icons.filled.FilterCenterFocus
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.UnfoldLess
+import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -50,6 +54,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.capture.SlideLevel
+import com.example.capture.SlideOutlineItem
+import com.example.capture.SlideOutlineTree
 import com.example.core.profile.EffectiveProfileFeatures
 import com.example.data.local.TutorialProjectEntity
 import com.example.data.local.TutorialStepEntity
@@ -88,6 +94,9 @@ internal fun TutorialProjectAndFilmstripPane(
     levelFilterMin: Int,
     levelFilterMax: Int,
     onLevelFilterChange: (Int, Int) -> Unit,
+    collapsedHeadingUids: Set<String> = emptySet(),
+    activeScopeHeadingUid: String? = null,
+    showFlatFilteredMatches: Boolean = false,
     undoExcludedCount: Int,
     onUndoBulkExclude: () -> Unit,
     isIndexingOcr: Boolean,
@@ -102,37 +111,82 @@ internal fun TutorialProjectAndFilmstripPane(
     var actionsExpanded by remember(isSidebar) { mutableStateOf(!isSidebar) }
     var showSearchField by remember(isSidebar) { mutableStateOf(!isSidebar) }
     var reorderMode by rememberSaveable(isSplitPane) { mutableStateOf(isSplitPane) }
+    var moveSubtreeMode by rememberSaveable { mutableStateOf(true) }
     var showLevelFilterPanel by rememberSaveable { mutableStateOf(false) }
 
     val isLevelFilterActive = SlideLevel.isRangeActive(levelFilterMin, levelFilterMax)
     val isAnyFilterActive = searchQuery.isNotBlank() || isLevelFilterActive
 
-    val filteredSteps = remember(steps, searchQuery, levelFilterMin, levelFilterMax) {
-        val q = searchQuery.trim().lowercase()
-        steps.filter { step ->
-            val matchesQuery = q.isEmpty() ||
-                step.stepTitle.lowercase().contains(q) ||
-                step.actionInstruction.lowercase().contains(q) ||
-                step.ocrText.lowercase().contains(q)
-            val matchesLevel = SlideLevel.matchesRange(step.level, levelFilterMin, levelFilterMax)
-            matchesQuery && matchesLevel
+    val outlineItems = remember(steps) {
+        steps.map { step ->
+            SlideOutlineItem(
+                id = step.id,
+                uid = step.stepUid,
+                title = step.stepTitle,
+                outlineLevel = step.outlineLevel,
+                isDivider = step.isDivider,
+            )
         }
     }
+    val outlineNodes = remember(outlineItems) { SlideOutlineTree.buildNodes(outlineItems) }
+    val headingNodes = remember(outlineNodes) { SlideOutlineTree.headingNodes(outlineNodes) }
+    val hasHeadings = headingNodes.isNotEmpty()
+    val stepsById = remember(steps) { steps.associateBy { it.id } }
+    val scopeNode = remember(outlineNodes, activeScopeHeadingUid) {
+        activeScopeHeadingUid?.let { uid -> outlineNodes.firstOrNull { it.item.uid == uid } }
+    }
+    val allHeadingsCollapsed = remember(headingNodes, collapsedHeadingUids) {
+        headingNodes.isNotEmpty() && headingNodes.all { !it.hasChildren || it.item.uid in collapsedHeadingUids }
+    }
 
-    val displayedSteps = remember(filteredSteps, newestFirst) {
-        if (newestFirst) filteredSteps.asReversed() else filteredSteps
+    val visibleRows = remember(
+        outlineNodes,
+        stepsById,
+        searchQuery,
+        levelFilterMin,
+        levelFilterMax,
+        collapsedHeadingUids,
+        activeScopeHeadingUid,
+        isAnyFilterActive,
+        showFlatFilteredMatches,
+    ) {
+        val q = searchQuery.trim().lowercase()
+        SlideOutlineTree.buildVisibleRows(
+            nodes = outlineNodes,
+            collapsedUids = collapsedHeadingUids,
+            scopeRootUid = activeScopeHeadingUid,
+            isFilterActive = isAnyFilterActive,
+            flatMatchesOnly = showFlatFilteredMatches,
+            matchesPredicate = { node ->
+                val step = stepsById[node.item.id] ?: return@buildVisibleRows false
+                val matchesQuery = q.isEmpty() ||
+                    step.stepTitle.lowercase().contains(q) ||
+                    step.actionInstruction.lowercase().contains(q) ||
+                    step.ocrText.lowercase().contains(q)
+                val matchesLevel = SlideLevel.matchesRange(step.level, levelFilterMin, levelFilterMax)
+                matchesQuery && matchesLevel
+            },
+        )
+    }
+
+    val matchedDirectCount = remember(visibleRows, isAnyFilterActive) {
+        if (isAnyFilterActive) visibleRows.count { it.isDirectMatch } else visibleRows.size
+    }
+
+    val displayedRows = remember(visibleRows, newestFirst, hasHeadings) {
+        if (newestFirst && !hasHeadings) visibleRows.asReversed() else visibleRows
     }
     val latestStepId = remember(steps) { steps.lastOrNull()?.id }
 
-    val isAwayFromLatest by remember(displayedSteps.size, newestFirst) {
+    val isAwayFromLatest by remember(displayedRows.size, newestFirst, hasHeadings) {
         derivedStateOf {
-            if (displayedSteps.isEmpty()) {
+            if (displayedRows.isEmpty()) {
                 false
-            } else if (newestFirst) {
+            } else if (newestFirst && !hasHeadings) {
                 listState.firstVisibleItemIndex > 0
             } else {
                 val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                lastVisible < displayedSteps.lastIndex
+                lastVisible < displayedRows.lastIndex
             }
         }
     }
@@ -237,6 +291,55 @@ internal fun TutorialProjectAndFilmstripPane(
             )
         }
 
+        if (scopeNode != null) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("tutorial_active_scope_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.FilterCenterFocus,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = "Section: ${scopeNode.item.title}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = { viewModel.setTutorialSubtreeIncluded(selectedProject.id, scopeNode.item.id, true) },
+                        modifier = Modifier.testTag("tutorial_scope_include_all_button"),
+                    ) {
+                        Text("Show")
+                    }
+                    IconButton(
+                        onClick = { viewModel.setOutlineScopeHeading(null) },
+                        modifier = Modifier.testTag("tutorial_clear_scope_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Clear section filter",
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
+
         if (undoExcludedCount > 0) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
@@ -268,7 +371,7 @@ internal fun TutorialProjectAndFilmstripPane(
             }
         }
 
-        // Filmstrip Order, Reorder Toggle, Triage & Jump-to-Latest Toolbar
+        // Filmstrip Order, Outline, Reorder Toggle, Triage & Jump-to-Latest Toolbar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -277,10 +380,10 @@ internal fun TutorialProjectAndFilmstripPane(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = if (!isAnyFilterActive) {
+                text = if (!isAnyFilterActive && scopeNode == null) {
                     if (isSidebar) "#${steps.size}" else "Slides (${steps.size})"
                 } else {
-                    "${displayedSteps.size}/${steps.size}"
+                    "$matchedDirectCount/${steps.size}"
                 },
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -293,6 +396,39 @@ internal fun TutorialProjectAndFilmstripPane(
                 ) {
                     Icon(Icons.Filled.Search, contentDescription = "Search slides", modifier = Modifier.size(18.dp))
                 }
+            }
+            if (hasHeadings && !isAnyFilterActive) {
+                IconButton(
+                    onClick = {
+                        if (allHeadingsCollapsed) {
+                            viewModel.expandAllHeadings()
+                        } else {
+                            viewModel.collapseAllHeadings(steps)
+                        }
+                    },
+                    modifier = Modifier.testTag("tutorial_outline_collapse_all_button"),
+                ) {
+                    Icon(
+                        imageVector = if (allHeadingsCollapsed) Icons.Filled.UnfoldMore else Icons.Filled.UnfoldLess,
+                        contentDescription = if (allHeadingsCollapsed) "Expand all sections" else "Collapse all sections",
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            if (hasHeadings && isAnyFilterActive) {
+                FilterChip(
+                    selected = !showFlatFilteredMatches,
+                    onClick = { viewModel.setOutlineFlatMatchesOnly(!showFlatFilteredMatches) },
+                    label = { Text(if (showFlatFilteredMatches) "Flat" else "Tree") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.AccountTree,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                    modifier = Modifier.testTag("tutorial_outline_tree_flat_chip"),
+                )
             }
             if (steps.size > 1) {
                 FilterChip(
@@ -307,6 +443,14 @@ internal fun TutorialProjectAndFilmstripPane(
                         )
                     },
                     modifier = Modifier.testTag("tutorial_reorder_toggle_chip"),
+                )
+            }
+            if (reorderMode && hasHeadings) {
+                FilterChip(
+                    selected = moveSubtreeMode,
+                    onClick = { moveSubtreeMode = !moveSubtreeMode },
+                    label = { Text(if (moveSubtreeMode) "Branch" else "Single") },
+                    modifier = Modifier.testTag("tutorial_reorder_scope_chip"),
                 )
             }
             if (features.tutorialTriageAndOcr) {
@@ -348,11 +492,11 @@ internal fun TutorialProjectAndFilmstripPane(
                     modifier = Modifier.testTag("tutorial_level_filter_chip"),
                 )
             }
-            if (isAwayFromLatest && displayedSteps.isNotEmpty() && !isAnyFilterActive) {
+            if (isAwayFromLatest && displayedRows.isNotEmpty() && !isAnyFilterActive && scopeNode == null) {
                 TextButton(
                     onClick = {
                         coroutineScope.launch {
-                            val targetIdx = if (newestFirst) 0 else displayedSteps.lastIndex
+                            val targetIdx = if (newestFirst && !hasHeadings) 0 else displayedRows.lastIndex
                             listState.animateScrollToItem(targetIdx)
                         }
                     },
@@ -361,7 +505,7 @@ internal fun TutorialProjectAndFilmstripPane(
                     Text("Jump #${steps.size}")
                 }
             }
-            if (!isSidebar) {
+            if (!isSidebar && !hasHeadings) {
                 FilterChip(
                     selected = newestFirst,
                     onClick = { newestFirst = !newestFirst },
@@ -375,7 +519,7 @@ internal fun TutorialProjectAndFilmstripPane(
             SlideLevelRangeFilterPanel(
                 minLevel = levelFilterMin,
                 maxLevel = levelFilterMax,
-                matchedCount = displayedSteps.size,
+                matchedCount = matchedDirectCount,
                 totalCount = steps.size,
                 onRangeChange = onLevelFilterChange,
                 title = "Level",
@@ -383,7 +527,7 @@ internal fun TutorialProjectAndFilmstripPane(
             )
         }
 
-        // Edit Mode Step Filmstrip (reordering arrows are opt-in on compact/sidebar widths)
+        // Edit Mode Step Filmstrip (Outline Tree + optional Reorder arrows)
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -393,7 +537,7 @@ internal fun TutorialProjectAndFilmstripPane(
             verticalArrangement = Arrangement.spacedBy(if (isSidebar) 6.dp else 8.dp),
             contentPadding = PaddingValues(bottom = 4.dp),
         ) {
-            if (displayedSteps.isEmpty()) {
+            if (displayedRows.isEmpty()) {
                 item {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
@@ -406,8 +550,8 @@ internal fun TutorialProjectAndFilmstripPane(
                         ) {
                             Text(
                                 text = when {
-                                    steps.isNotEmpty() && isAnyFilterActive ->
-                                        "No slides match the current search and level filter."
+                                    steps.isNotEmpty() && (isAnyFilterActive || scopeNode != null) ->
+                                        "No slides match the current search, section, and level filter."
                                     isSidebar ->
                                         "No steps yet. Switch to Record or add a source."
                                     else ->
@@ -416,11 +560,12 @@ internal fun TutorialProjectAndFilmstripPane(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            if (steps.isNotEmpty() && isAnyFilterActive) {
+                            if (steps.isNotEmpty() && (isAnyFilterActive || scopeNode != null)) {
                                 TextButton(
                                     onClick = {
                                         onSearchQueryChange("")
                                         onLevelFilterChange(SlideLevel.MIN, SlideLevel.MAX)
+                                        viewModel.setOutlineScopeHeading(null)
                                     },
                                     modifier = Modifier.testTag("tutorial_reset_filters_button"),
                                 ) {
@@ -431,25 +576,78 @@ internal fun TutorialProjectAndFilmstripPane(
                     }
                 }
             } else {
-                itemsIndexed(displayedSteps, key = { _, step -> step.id }) { _, step ->
+                itemsIndexed(displayedRows, key = { _, row -> row.node.item.uid }) { _, row ->
+                    val node = row.node
+                    val step = stepsById[node.item.id] ?: return@itemsIndexed
                     val originalIndex = step.orderIndex
+                    val showIndent = !(isAnyFilterActive && showFlatFilteredMatches)
+                    val breadcrumbLabel = if (isAnyFilterActive && showFlatFilteredMatches && node.breadcrumb.isNotEmpty()) {
+                        node.breadcrumb.joinToString(" › ")
+                    } else {
+                        null
+                    }
+                    val canMoveUp = if (moveSubtreeMode && node.isHeading) node.index > 0 else originalIndex > 0
+                    val canMoveDown = if (moveSubtreeMode && node.isHeading) {
+                        node.subtreeEndIndex < steps.lastIndex
+                    } else {
+                        originalIndex < steps.lastIndex
+                    }
                     TutorialStepFilmstripRow(
                         step = step,
                         isSelected = step.id == selectedStepId,
                         isLatest = step.id == latestStepId && steps.size > 1,
-                        canMoveUp = originalIndex > 0,
-                        canMoveDown = originalIndex < steps.lastIndex,
+                        canMoveUp = canMoveUp,
+                        canMoveDown = canMoveDown,
                         showReorderButtons = reorderMode,
                         isSidebar = isSidebar,
                         imageFile = viewModel.tutorialRepository.storageEngine.resolveFile(step.imageRelativePath),
                         cacheBustToken = cacheBustToken,
+                        indentSteps = if (showIndent) {
+                            (node.visualDepth - (scopeNode?.visualDepth ?: 0)).coerceAtLeast(0)
+                        } else {
+                            0
+                        },
+                        hasChildren = node.hasChildren,
+                        isCollapsed = row.isCollapsed,
+                        isContextOnly = row.isContextOnly,
+                        isScopeRoot = row.isScopeRoot,
+                        matchedDescendantCount = row.matchedDescendantCount,
+                        totalDescendantCount = row.totalDescendantCount,
+                        isFilterActive = isAnyFilterActive,
+                        breadcrumbLabel = breadcrumbLabel,
+                        onToggleCollapse = if (node.hasChildren) {
+                            { viewModel.toggleHeadingCollapsed(step.stepUid) }
+                        } else {
+                            null
+                        },
+                        onToggleScope = if (node.isHeading) {
+                            {
+                                val nextScope = if (row.isScopeRoot) null else step.stepUid
+                                viewModel.setOutlineScopeHeading(nextScope)
+                            }
+                        } else {
+                            null
+                        },
                         onClick = { onStepSelected(step) },
                         onEditImage = { viewModel.handoffEditTutorialStepImage(step, fromMiniApp = "Tutorials") },
-                        onMoveUp = { viewModel.moveTutorialStep(selectedProject.id, step.id, -1) },
-                        onMoveDown = { viewModel.moveTutorialStep(selectedProject.id, step.id, +1) },
+                        onMoveUp = {
+                            if (moveSubtreeMode && node.isHeading) {
+                                viewModel.moveTutorialStepSubtree(selectedProject.id, step.id, -1)
+                            } else {
+                                viewModel.moveTutorialStep(selectedProject.id, step.id, -1)
+                            }
+                        },
+                        onMoveDown = {
+                            if (moveSubtreeMode && node.isHeading) {
+                                viewModel.moveTutorialStepSubtree(selectedProject.id, step.id, +1)
+                            } else {
+                                viewModel.moveTutorialStep(selectedProject.id, step.id, +1)
+                            }
+                        },
                     )
                 }
             }
         }
     }
 }
+

@@ -273,6 +273,9 @@ fun TutorialsMiniAppScreen(
                 levelFilterMin = tutorialState.levelFilterMin,
                 levelFilterMax = tutorialState.levelFilterMax,
                 onLevelFilterChange = viewModel::setTutorialLevelFilterRange,
+                collapsedHeadingUids = tutorialState.collapsedHeadingUids,
+                activeScopeHeadingUid = tutorialState.activeScopeHeadingUid,
+                showFlatFilteredMatches = tutorialState.showFlatFilteredMatches,
                 undoExcludedCount = tutorialState.lastExcludedStepIdsForUndo.size,
                 onUndoBulkExclude = { viewModel.undoLastBulkExclude(selectedProject.id) },
                 isIndexingOcr = tutorialState.isIndexingOcr,
@@ -395,6 +398,7 @@ fun TutorialsMiniAppScreen(
                                 liveCapture = liveCapture,
                                 onSwitchToRecord = switchToRecordCallback,
                                 onOpenFullscreenReview = viewModel::openSlideshow,
+                                allSteps = steps,
                                 modifier = Modifier
                                     .weight(if (filmstripCollapsed) 1f else 0.72f)
                                     .fillMaxHeight(),
@@ -417,6 +421,7 @@ fun TutorialsMiniAppScreen(
                             liveCapture = liveCapture,
                             onSwitchToRecord = switchToRecordCallback,
                             onOpenFullscreenReview = viewModel::openSlideshow,
+                            allSteps = steps,
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
