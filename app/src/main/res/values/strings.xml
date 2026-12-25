@@ -133,4 +133,26 @@
     <string name="tutorial_show_filmstrip_cd">Show slides list</string>
     <string name="tutorial_open_fullscreen_review_cd">Open fullscreen slide review</string>
     <string name="tutorial_switch_record_short">Rec</string>
+    <string name="slide_map_layers_title">Map layers</string>
+    <string name="slide_map_layers_fab_cd">Toggle slide layers picker</string>
+    <string name="slide_map_layers_close_cd">Close layers picker</string>
+    <string name="slide_map_layers_show_all">Show all</string>
+    <string name="slide_map_layers_hide_all">Hide all</string>
+    <string name="slide_map_layer_free_zones">Free Zones</string>
+    <string name="slide_map_layer_spotlight">Spotlight</string>
+    <string name="slide_map_layer_cutouts">Cutouts</string>
+    <string name="slide_map_layer_visible_cd">Hide %1$s layer</string>
+    <string name="slide_map_layer_hidden_cd">Show %1$s layer</string>
+    <string name="slide_map_layer_editing">Editing</string>
+    <string name="slide_map_layer_tap_to_edit">Edit</string>
+    <string name="slide_map_dim_backdrop">Dim spotlight backdrop</string>
+    <string name="slide_map_more_actions_cd">More slide actions</string>
+    <string name="slide_map_sheet_handle_cd">Resize slide inspector panel</string>
+    <string name="slide_map_tab_info">Details</string>
+    <string name="slide_map_tab_ocr">OCR</string>
+    <string name="slide_map_unsaved_badge">Unsaved</string>
+    <string name="slide_map_save_short">Save</string>
+    <string name="slide_map_pan_active_pill">Pan mode • drag map</string>
+    <string name="slide_map_no_layer_pill">Layers hidden</string>
+    <string name="slide_map_hidden_slide_badge">Hidden</string>
 </resources>

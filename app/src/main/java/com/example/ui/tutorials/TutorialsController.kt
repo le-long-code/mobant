@@ -29,6 +29,8 @@ import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.repository.MobantRepository
 import com.example.data.repository.TutorialRepository
 import com.example.data.storage.WorkspaceStorageEngine
+import com.example.ui.viewmodel.SlideMapLayer
+import com.example.ui.viewmodel.SlideReviewLayersState
 import com.example.ui.viewmodel.TutorialUiState
 import com.example.ui.viewmodel.UiMessage
 import kotlinx.coroutines.CoroutineScope
@@ -37,6 +39,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
@@ -60,6 +63,7 @@ class TutorialsController(
 
     private val _selectedTutorialId = MutableStateFlow<Long?>(null)
     private val _selectedTutorialStepId = MutableStateFlow<Long?>(null)
+    private val _reviewLayers = MutableStateFlow(SlideReviewLayersState())
     private val _collapsedHeadingUids = MutableStateFlow<Set<String>>(emptySet())
     private val _activeScopeHeadingUid = MutableStateFlow<String?>(null)
     private val _showFlatFilteredMatches = MutableStateFlow(false)
@@ -161,10 +165,11 @@ class TutorialsController(
         triageOcrDelegate.stateFlow,
         combine(
             combine(pdfRepoDelegate.stateFlow, outlineViewMetaFlow) { repo, outline -> repo to outline },
-            cutoutsDelegate.stateFlow,
-        ) { repoAndOutline, cutoutMeta -> repoAndOutline to cutoutMeta },
-    ) { base, liveCapture, exportMeta, smartMeta, (repoAndOutline, cutoutMeta) ->
+            combine(cutoutsDelegate.stateFlow, _reviewLayers) { cutout, layers -> cutout to layers },
+        ) { repoAndOutline, cutoutAndLayers -> repoAndOutline to cutoutAndLayers },
+    ) { base, liveCapture, exportMeta, smartMeta, (repoAndOutline, cutoutAndLayers) ->
         val (repoMeta, outlineMeta) = repoAndOutline
+        val (cutoutMeta, reviewLayers) = cutoutAndLayers
         val (collapsedUids, scopeUid, flatMode) = outlineMeta
         val validScopeUid = scopeUid?.takeIf { uid -> base.selectedProjectSteps.any { it.stepUid == uid } }
         val effectiveLiveCapture = if (!liveCapture.isActive && base.selectedProject != null) {
@@ -174,6 +179,7 @@ class TutorialsController(
         }
         base.copy(
             liveCapture = effectiveLiveCapture,
+            reviewLayers = reviewLayers,
             isSlideshowOpen = exportMeta.isSlideshowOpen,
             isExporting = exportMeta.isExporting,
             exportOptions = exportMeta.exportOptions,
@@ -235,6 +241,36 @@ class TutorialsController(
 
     fun selectTutorialStep(stepId: Long) {
         _selectedTutorialStepId.value = stepId
+    }
+
+    fun toggleSlideReviewLayer(layer: SlideMapLayer) {
+        _reviewLayers.update { current ->
+            current.withVisibility(layer, visible = !current.isVisible(layer))
+        }
+    }
+
+    fun setSlideReviewLayerVisible(layer: SlideMapLayer, visible: Boolean) {
+        _reviewLayers.update { current ->
+            current.withVisibility(layer, visible = visible)
+        }
+    }
+
+    fun selectActiveSlideReviewLayer(layer: SlideMapLayer) {
+        _reviewLayers.update { current ->
+            current.selectingLayer(layer)
+        }
+    }
+
+    fun setSlideReviewDimBackdrop(dimmed: Boolean) {
+        _reviewLayers.update { current ->
+            current.copy(dimSpotlightBackdrop = dimmed)
+        }
+    }
+
+    fun setSlideReviewAllLayersVisible(visible: Boolean) {
+        _reviewLayers.update { current ->
+            current.withAllVisible(visible)
+        }
     }
 
     fun createTutorialProject(
@@ -450,9 +486,18 @@ class TutorialsController(
 
     fun deleteTutorialStep(step: TutorialStepEntity) {
         scope.launch {
+            val previousSteps = uiState.value.selectedProjectSteps
+                .ifEmpty { uiState.value.allSteps.filter { it.tutorialId == step.tutorialId }.sortedBy { it.orderIndex } }
+            val currentSelectedId = _selectedTutorialStepId.value
+            val wasSelected = currentSelectedId == step.id ||
+                (currentSelectedId == null && previousSteps.firstOrNull()?.id == step.id)
             val remaining = tutorialRepository.deleteStep(step)
-            if (_selectedTutorialStepId.value == step.id) {
-                _selectedTutorialStepId.value = remaining.firstOrNull()?.id
+            if (wasSelected) {
+                _selectedTutorialStepId.value = resolveNextStepIdAfterDelete(
+                    previousSteps = previousSteps,
+                    deletedIds = setOf(step.id),
+                    remaining = remaining,
+                )
             }
             if (_activeScopeHeadingUid.value == step.stepUid) {
                 _activeScopeHeadingUid.value = null
@@ -463,9 +508,18 @@ class TutorialsController(
 
     fun deleteTutorialHeadingKeepSlides(step: TutorialStepEntity) {
         scope.launch {
+            val previousSteps = uiState.value.selectedProjectSteps
+                .ifEmpty { uiState.value.allSteps.filter { it.tutorialId == step.tutorialId }.sortedBy { it.orderIndex } }
+            val currentSelectedId = _selectedTutorialStepId.value
+            val wasSelected = currentSelectedId == step.id ||
+                (currentSelectedId == null && previousSteps.firstOrNull()?.id == step.id)
             val remaining = tutorialRepository.deleteHeadingKeepSlides(step)
-            if (_selectedTutorialStepId.value == step.id) {
-                _selectedTutorialStepId.value = remaining.firstOrNull()?.id
+            if (wasSelected) {
+                _selectedTutorialStepId.value = resolveNextStepIdAfterDelete(
+                    previousSteps = previousSteps,
+                    deletedIds = setOf(step.id),
+                    remaining = remaining,
+                )
             }
             if (_activeScopeHeadingUid.value == step.stepUid) {
                 _activeScopeHeadingUid.value = null
@@ -476,9 +530,21 @@ class TutorialsController(
 
     fun deleteTutorialSubtree(step: TutorialStepEntity) {
         scope.launch {
+            val previousSteps = uiState.value.selectedProjectSteps
+                .ifEmpty { uiState.value.allSteps.filter { it.tutorialId == step.tutorialId }.sortedBy { it.orderIndex } }
+            val currentSelectedId = _selectedTutorialStepId.value
             val remaining = tutorialRepository.deleteSubtree(step)
-            if (remaining.none { it.id == _selectedTutorialStepId.value }) {
-                _selectedTutorialStepId.value = remaining.firstOrNull()?.id
+            val remainingIds = remaining.mapTo(HashSet()) { it.id }
+            val deletedIds = previousSteps.map { it.id }.filterNotTo(HashSet()) { it in remainingIds }
+                .ifEmpty { setOf(step.id) }
+            val wasSelectionDeleted = (currentSelectedId != null && currentSelectedId !in remainingIds) ||
+                (currentSelectedId == null && previousSteps.firstOrNull()?.id in deletedIds)
+            if (wasSelectionDeleted) {
+                _selectedTutorialStepId.value = resolveNextStepIdAfterDelete(
+                    previousSteps = previousSteps,
+                    deletedIds = deletedIds,
+                    remaining = remaining,
+                )
             }
             if (_activeScopeHeadingUid.value == step.stepUid) {
                 _activeScopeHeadingUid.value = null
@@ -639,4 +705,20 @@ class TutorialsController(
         resolution: PdfImportConflictResolution,
     ) = pdfRepoDelegate.commitImport(inspection, selectedItemIds, targetTitle, targetAppName, resolution)
     fun dismissPdfImportInspection() = pdfRepoDelegate.dismissInspection()
+}
+
+/**
+ * Selects the next available slide after deleting one or more slides:
+ * prefers the slide that moves into the deleted slot, otherwise falls back
+ * to the previous slide (new last slide), or null when the deck is empty.
+ */
+internal fun resolveNextStepIdAfterDelete(
+    previousSteps: List<TutorialStepEntity>,
+    deletedIds: Set<Long>,
+    remaining: List<TutorialStepEntity>,
+): Long? {
+    if (remaining.isEmpty()) return null
+    val firstDeletedIndex = previousSteps.indexOfFirst { it.id in deletedIds }
+    if (firstDeletedIndex < 0) return remaining.firstOrNull()?.id
+    return remaining.getOrNull(firstDeletedIndex)?.id ?: remaining.lastOrNull()?.id
 }

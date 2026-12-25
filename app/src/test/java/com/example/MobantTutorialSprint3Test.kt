@@ -362,6 +362,9 @@ class MobantTutorialSprint3Test {
         }
         composeTestRule.waitForIdle()
 
+        composeTestRule.onNodeWithTag("tutorial_layer_spotlight_chip").performClick()
+        composeTestRule.waitForIdle()
+
         composeTestRule.onNodeWithTag("tutorial_dimmed_preview_chip").assertIsEnabled()
         composeTestRule.onNodeWithTag("tutorial_clear_focus_button").assertIsEnabled()
 

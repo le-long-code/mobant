@@ -16,6 +16,55 @@ enum class TutorialWorkspaceMode {
     EDIT,
 }
 
+enum class SlideMapLayer(val label: String) {
+    FREE_ZONES("Free Zones"),
+    SPOTLIGHT("Spotlight"),
+    CUTOUTS("Cutouts"),
+}
+
+data class SlideReviewLayersState(
+    val showFreeZones: Boolean = true,
+    val showSpotlight: Boolean = false,
+    val showCutouts: Boolean = false,
+    val dimSpotlightBackdrop: Boolean = true,
+    val activeLayer: SlideMapLayer = SlideMapLayer.FREE_ZONES,
+) {
+    fun isVisible(layer: SlideMapLayer): Boolean = when (layer) {
+        SlideMapLayer.FREE_ZONES -> showFreeZones
+        SlideMapLayer.SPOTLIGHT -> showSpotlight
+        SlideMapLayer.CUTOUTS -> showCutouts
+    }
+
+    val visibleCount: Int
+        get() = listOf(showFreeZones, showSpotlight, showCutouts).count { it }
+
+    fun withVisibility(layer: SlideMapLayer, visible: Boolean): SlideReviewLayersState {
+        val updated = when (layer) {
+            SlideMapLayer.FREE_ZONES -> copy(showFreeZones = visible)
+            SlideMapLayer.SPOTLIGHT -> copy(showSpotlight = visible)
+            SlideMapLayer.CUTOUTS -> copy(showCutouts = visible)
+        }
+        val nextActive = when {
+            visible -> layer
+            updated.isVisible(updated.activeLayer) -> updated.activeLayer
+            updated.showFreeZones -> SlideMapLayer.FREE_ZONES
+            updated.showSpotlight -> SlideMapLayer.SPOTLIGHT
+            updated.showCutouts -> SlideMapLayer.CUTOUTS
+            else -> updated.activeLayer
+        }
+        return updated.copy(activeLayer = nextActive)
+    }
+
+    fun selectingLayer(layer: SlideMapLayer): SlideReviewLayersState =
+        withVisibility(layer, visible = true).copy(activeLayer = layer)
+
+    fun withAllVisible(visible: Boolean): SlideReviewLayersState = copy(
+        showFreeZones = visible,
+        showSpotlight = visible,
+        showCutouts = visible,
+    )
+}
+
 data class TutorialUiState(
     val projects: List<TutorialProjectEntity> = emptyList(),
     val allSteps: List<TutorialStepEntity> = emptyList(),
@@ -24,6 +73,7 @@ data class TutorialUiState(
     val selectedStep: TutorialStepEntity? = null,
     val isImporting: Boolean = false,
     val liveCapture: LiveCaptureState = LiveCaptureState(),
+    val reviewLayers: SlideReviewLayersState = SlideReviewLayersState(),
     val isSlideshowOpen: Boolean = false,
     val isExporting: Boolean = false,
     val exportOptions: TutorialPdfExportOptions = TutorialPdfExportOptions(),

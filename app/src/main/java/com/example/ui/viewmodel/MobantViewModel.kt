@@ -474,6 +474,16 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
     fun deleteTutorialHeadingKeepSlides(step: TutorialStepEntity) =
         tutorialsController.deleteTutorialHeadingKeepSlides(step)
     fun deleteTutorialSubtree(step: TutorialStepEntity) = tutorialsController.deleteTutorialSubtree(step)
+    fun toggleSlideReviewLayer(layer: com.example.ui.viewmodel.SlideMapLayer) =
+        tutorialsController.toggleSlideReviewLayer(layer)
+    fun setSlideReviewLayerVisible(layer: com.example.ui.viewmodel.SlideMapLayer, visible: Boolean) =
+        tutorialsController.setSlideReviewLayerVisible(layer, visible)
+    fun selectActiveSlideReviewLayer(layer: com.example.ui.viewmodel.SlideMapLayer) =
+        tutorialsController.selectActiveSlideReviewLayer(layer)
+    fun setSlideReviewDimBackdrop(dimmed: Boolean) =
+        tutorialsController.setSlideReviewDimBackdrop(dimmed)
+    fun setSlideReviewAllLayersVisible(visible: Boolean) =
+        tutorialsController.setSlideReviewAllLayersVisible(visible)
     fun setTutorialSubtreeIncluded(tutorialId: Long, rootStepId: Long, isIncluded: Boolean) =
         tutorialsController.setTutorialSubtreeIncluded(tutorialId, rootStepId, isIncluded)
     fun shiftTutorialSubtreeOutlineLevel(tutorialId: Long, rootStepId: Long, delta: Int) =
