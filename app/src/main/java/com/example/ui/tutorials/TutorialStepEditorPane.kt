@@ -31,6 +31,8 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.ViewSidebar
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -65,13 +67,16 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.R
 import com.example.capture.FreeZoneManager
+import com.example.capture.LiveCaptureState
 import com.example.capture.RedactionStyle
 import com.example.capture.SlideLevel
 import com.example.data.local.TutorialStepEntity
@@ -86,6 +91,12 @@ fun TutorialStepEditorPane(
     onBack: () -> Unit,
     onPickMoreScreenshots: () -> Unit,
     cacheBustToken: Long = 0L,
+    showFilmstripToggle: Boolean = false,
+    isFilmstripCollapsed: Boolean = false,
+    onToggleFilmstrip: (() -> Unit)? = null,
+    liveCapture: LiveCaptureState? = null,
+    onSwitchToRecord: (() -> Unit)? = null,
+    onOpenFullscreenReview: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     if (step == null) {
@@ -213,7 +224,7 @@ fun TutorialStepEditorPane(
 
     Card(
         modifier = modifier.fillMaxSize(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
@@ -221,11 +232,11 @@ fun TutorialStepEditorPane(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val compactHeader = maxWidth < 420.dp
+                val compactHeader = maxWidth < 680.dp
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -233,14 +244,40 @@ fun TutorialStepEditorPane(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(if (compactHeader) 4.dp else 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         if (showBackButton) {
                             IconButton(
                                 onClick = onBack,
                                 modifier = Modifier.testTag("tutorial_step_back_button"),
                             ) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to step list")
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back to step list",
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        } else if (showFilmstripToggle && onToggleFilmstrip != null) {
+                            IconButton(
+                                onClick = onToggleFilmstrip,
+                                modifier = Modifier.testTag("tutorial_toggle_filmstrip_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ViewSidebar,
+                                    contentDescription = stringResource(
+                                        if (isFilmstripCollapsed) {
+                                            R.string.tutorial_show_filmstrip_cd
+                                        } else {
+                                            R.string.tutorial_hide_filmstrip_cd
+                                        },
+                                    ),
+                                    tint = if (isFilmstripCollapsed) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(20.dp),
+                                )
                             }
                         }
                         Surface(
@@ -251,19 +288,39 @@ fun TutorialStepEditorPane(
                                 text = if (compactHeader) {
                                     "#${step.orderIndex + 1}/$totalSteps"
                                 } else {
-                                    "STEP ${step.orderIndex + 1} / $totalSteps"
+                                    "SLIDE ${step.orderIndex + 1} / $totalSteps"
                                 },
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = if (compactHeader) 8.dp else 10.dp, vertical = 5.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                        if (onSwitchToRecord != null && liveCapture != null) {
+                            RecordModeChip(
+                                liveCapture = liveCapture,
+                                stepCount = totalSteps,
+                                onClick = onSwitchToRecord,
                             )
                         }
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(if (compactHeader) 0.dp else 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(0.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        if (onOpenFullscreenReview != null) {
+                            IconButton(
+                                onClick = onOpenFullscreenReview,
+                                modifier = Modifier.testTag("tutorial_open_fullscreen_review_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.OpenInFull,
+                                    contentDescription = stringResource(R.string.tutorial_open_fullscreen_review_cd),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
                         if (compactHeader) {
                             IconButton(
                                 onClick = { viewModel.handoffEditTutorialStepImage(step, fromMiniApp = "Tutorials") },
@@ -326,8 +383,8 @@ fun TutorialStepEditorPane(
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 240.dp, max = 440.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .heightIn(min = 260.dp, max = 560.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .onSizeChanged { canvasFrameSize = it }
                     .pointerInput(step.id, isPanMode) {
@@ -350,7 +407,7 @@ fun TutorialStepEditorPane(
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                val frameHeight = if (maxHeight < 440.dp) maxHeight else 440.dp
+                val frameHeight = if (maxHeight < 560.dp) maxHeight else 560.dp
                 val fitWidth = frameHeight * imageAspectRatio
                 val imageBoxModifier = if (fitWidth <= maxWidth) {
                     Modifier

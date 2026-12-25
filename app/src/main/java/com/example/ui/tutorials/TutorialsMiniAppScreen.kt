@@ -64,6 +64,7 @@ fun TutorialsMiniAppScreen(
     var showTriageDialog by remember { mutableStateOf(false) }
     var showRepoDialog by remember { mutableStateOf(false) }
     var compactShowingDetail by rememberSaveable { mutableStateOf(false) }
+    var filmstripCollapsed by rememberSaveable { mutableStateOf(false) }
     var workspaceMode by rememberSaveable {
         mutableStateOf(
             if (liveCapture.isActive) TutorialWorkspaceMode.RECORD else TutorialWorkspaceMode.EDIT,
@@ -286,10 +287,14 @@ fun TutorialsMiniAppScreen(
         BoxWithConstraints(modifier = modifier.fillMaxSize()) {
             val isSplitPane = MobantBreakpoints.isSplitPane(maxWidth)
             val isSidebar = maxWidth < MobantBreakpoints.CompactSidebarMax
+            val isSlideReviewFocused = effectiveMode == TutorialWorkspaceMode.EDIT &&
+                tutorialState.selectedStep != null &&
+                (isSplitPane || compactShowingDetail)
             val outerPadding = when {
+                isSlideReviewFocused -> 4.dp
                 isSidebar -> 6.dp
-                isSplitPane -> 16.dp
-                else -> 12.dp
+                isSplitPane -> 10.dp
+                else -> 8.dp
             }
 
             if (effectiveMode == TutorialWorkspaceMode.EDIT && !isSplitPane && compactShowingDetail) {
@@ -300,9 +305,11 @@ fun TutorialsMiniAppScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(outerPadding),
-                verticalArrangement = Arrangement.spacedBy(if (isSidebar) 6.dp else 10.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isSlideReviewFocused || isSidebar) 4.dp else 6.dp),
             ) {
-                if (features.tutorialScreenCapture) {
+                // Only show the standalone top mode bar when NOT actively reviewing a slide.
+                // During slide review, Record is embedded inline inside the editor header row.
+                if (features.tutorialScreenCapture && !isSlideReviewFocused) {
                     TutorialWorkspaceModeBar(
                         mode = effectiveMode,
                         liveCapture = liveCapture,
@@ -312,7 +319,7 @@ fun TutorialsMiniAppScreen(
                     )
                 }
 
-                if (effectiveMode == TutorialWorkspaceMode.EDIT && liveCapture.isActive && features.tutorialScreenCapture) {
+                if (effectiveMode == TutorialWorkspaceMode.EDIT && liveCapture.isActive && features.tutorialScreenCapture && !isSlideReviewFocused) {
                     LiveRecordingReturnBanner(
                         liveCapture = liveCapture,
                         stepCount = steps.size,
@@ -362,11 +369,18 @@ fun TutorialsMiniAppScreen(
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else if (isSplitPane) {
+                        val switchToRecordCallback = if (features.tutorialScreenCapture) {
+                            { workspaceMode = TutorialWorkspaceMode.RECORD }
+                        } else {
+                            null
+                        }
                         Row(
                             modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (filmstripCollapsed) 0.dp else 8.dp),
                         ) {
-                            renderFilmstripPane(false, true, Modifier.weight(0.38f).fillMaxHeight())
+                            if (!filmstripCollapsed) {
+                                renderFilmstripPane(false, true, Modifier.weight(0.28f).fillMaxHeight())
+                            }
                             TutorialStepEditorPane(
                                 step = tutorialState.selectedStep,
                                 totalSteps = steps.size,
@@ -375,12 +389,23 @@ fun TutorialsMiniAppScreen(
                                 onBack = {},
                                 onPickMoreScreenshots = launchScreenshotPicker,
                                 cacheBustToken = uiState.imageCacheBustToken,
+                                showFilmstripToggle = true,
+                                isFilmstripCollapsed = filmstripCollapsed,
+                                onToggleFilmstrip = { filmstripCollapsed = !filmstripCollapsed },
+                                liveCapture = liveCapture,
+                                onSwitchToRecord = switchToRecordCallback,
+                                onOpenFullscreenReview = viewModel::openSlideshow,
                                 modifier = Modifier
-                                    .weight(0.62f)
+                                    .weight(if (filmstripCollapsed) 1f else 0.72f)
                                     .fillMaxHeight(),
                             )
                         }
                     } else if (compactShowingDetail && tutorialState.selectedStep != null) {
+                        val switchToRecordCallback = if (features.tutorialScreenCapture) {
+                            { workspaceMode = TutorialWorkspaceMode.RECORD }
+                        } else {
+                            null
+                        }
                         TutorialStepEditorPane(
                             step = tutorialState.selectedStep,
                             totalSteps = steps.size,
@@ -389,6 +414,9 @@ fun TutorialsMiniAppScreen(
                             onBack = { compactShowingDetail = false },
                             onPickMoreScreenshots = launchScreenshotPicker,
                             cacheBustToken = uiState.imageCacheBustToken,
+                            liveCapture = liveCapture,
+                            onSwitchToRecord = switchToRecordCallback,
+                            onOpenFullscreenReview = viewModel::openSlideshow,
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {

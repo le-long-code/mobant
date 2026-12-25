@@ -186,60 +186,121 @@ internal fun TutorialWorkspaceModeBar(
     isSidebar: Boolean,
     onSelectMode: (TutorialWorkspaceMode) -> Unit,
 ) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("tutorial_mode_switcher"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Start,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            Row(
+                modifier = Modifier.padding(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TutorialModeSegment(
+                    selected = mode == TutorialWorkspaceMode.RECORD,
+                    label = if (liveCapture.isActive && isSidebar) {
+                        "#$stepCount"
+                    } else {
+                        stringResource(R.string.tutorial_mode_record)
+                    },
+                    icon = Icons.Filled.FiberManualRecord,
+                    iconTint = if (liveCapture.status == LiveCaptureStatus.CAPTURING) {
+                        MaterialTheme.colorScheme.primary
+                    } else if (liveCapture.status == LiveCaptureStatus.PAUSED) {
+                        MaterialTheme.colorScheme.tertiary
+                    } else if (mode == TutorialWorkspaceMode.RECORD) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    showBadge = liveCapture.isActive && !isSidebar,
+                    badgeText = "#$stepCount",
+                    onClick = { onSelectMode(TutorialWorkspaceMode.RECORD) },
+                    modifier = Modifier.testTag("tutorial_mode_record_tab"),
+                )
+                TutorialModeSegment(
+                    selected = mode == TutorialWorkspaceMode.EDIT,
+                    label = stringResource(R.string.tutorial_mode_edit),
+                    icon = Icons.Filled.Edit,
+                    iconTint = if (mode == TutorialWorkspaceMode.EDIT) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    showBadge = false,
+                    badgeText = "",
+                    onClick = { onSelectMode(TutorialWorkspaceMode.EDIT) },
+                    modifier = Modifier.testTag("tutorial_mode_edit_tab"),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RecordModeChip(
+    liveCapture: LiveCaptureState,
+    stepCount: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val dotTint = when {
+        liveCapture.status == LiveCaptureStatus.CAPTURING -> MaterialTheme.colorScheme.error
+        liveCapture.status == LiveCaptureStatus.PAUSED -> MaterialTheme.colorScheme.tertiary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (liveCapture.isActive) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (liveCapture.isActive) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            },
+        ),
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .testTag("tutorial_mode_record_tab"),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            TutorialModeSegment(
-                selected = mode == TutorialWorkspaceMode.RECORD,
-                label = if (liveCapture.isActive && isSidebar) {
-                    "#$stepCount"
-                } else {
-                    stringResource(R.string.tutorial_mode_record)
-                },
-                icon = Icons.Filled.FiberManualRecord,
-                iconTint = if (liveCapture.status == LiveCaptureStatus.CAPTURING) {
-                    MaterialTheme.colorScheme.primary
-                } else if (liveCapture.status == LiveCaptureStatus.PAUSED) {
-                    MaterialTheme.colorScheme.tertiary
-                } else if (mode == TutorialWorkspaceMode.RECORD) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                showBadge = liveCapture.isActive && !isSidebar,
-                badgeText = "#$stepCount",
-                onClick = { onSelectMode(TutorialWorkspaceMode.RECORD) },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("tutorial_mode_record_tab"),
+            Icon(
+                imageVector = Icons.Filled.FiberManualRecord,
+                contentDescription = stringResource(R.string.tutorial_mode_record),
+                tint = dotTint,
+                modifier = Modifier.size(12.dp),
             )
-            TutorialModeSegment(
-                selected = mode == TutorialWorkspaceMode.EDIT,
-                label = stringResource(R.string.tutorial_mode_edit),
-                icon = Icons.Filled.Edit,
-                iconTint = if (mode == TutorialWorkspaceMode.EDIT) {
-                    MaterialTheme.colorScheme.primary
+            Text(
+                text = if (liveCapture.isActive) {
+                    "${stringResource(R.string.tutorial_switch_record_short)} #$stepCount"
+                } else {
+                    stringResource(R.string.tutorial_switch_record_short)
+                },
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = if (liveCapture.isActive) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
-                showBadge = false,
-                badgeText = "",
-                onClick = { onSelectMode(TutorialWorkspaceMode.EDIT) },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("tutorial_mode_edit_tab"),
+                maxLines = 1,
             )
         }
     }
@@ -257,20 +318,17 @@ private fun TutorialModeSegment(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        shape = RoundedCornerShape(11.dp),
+        shape = RoundedCornerShape(10.dp),
         color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
         border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)) else null,
-        tonalElevation = if (selected) 2.dp else 0.dp,
+        tonalElevation = if (selected) 1.dp else 0.dp,
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .height(48.dp)
-            .clip(RoundedCornerShape(11.dp))
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 8.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -278,12 +336,12 @@ private fun TutorialModeSegment(
                 imageVector = icon,
                 contentDescription = null,
                 tint = iconTint,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(14.dp),
             )
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(5.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge.copy(
+                style = MaterialTheme.typography.labelMedium.copy(
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 ),
                 color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -291,7 +349,7 @@ private fun TutorialModeSegment(
                 overflow = TextOverflow.Ellipsis,
             )
             if (showBadge) {
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(5.dp))
                 Surface(
                     shape = RoundedCornerShape(6.dp),
                     color = MaterialTheme.colorScheme.primaryContainer,
@@ -329,7 +387,7 @@ internal fun LiveRecordingReturnBanner(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 10.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {

@@ -129,4 +129,8 @@
     <string name="nav_drawer_close_cd">Close mini-apps menu</string>
     <string name="nav_drawer_subtitle">Quick Mini-App Switcher</string>
     <string name="nav_drawer_all_apps_action">Browse All Mini-Apps…</string>
+    <string name="tutorial_hide_filmstrip_cd">Hide slides list for more space</string>
+    <string name="tutorial_show_filmstrip_cd">Show slides list</string>
+    <string name="tutorial_open_fullscreen_review_cd">Open fullscreen slide review</string>
+    <string name="tutorial_switch_record_short">Rec</string>
 </resources>
