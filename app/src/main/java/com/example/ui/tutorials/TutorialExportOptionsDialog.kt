@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.CropLandscape
 import androidx.compose.material.icons.filled.CropPortrait
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.StayCurrentPortrait
 import androidx.compose.material.icons.filled.Verified
@@ -79,8 +80,11 @@ fun TutorialExportOptionsDialog(
     var maxLevel by remember(initialOptions) { mutableIntStateOf(initMax) }
     var cropImageFormat by remember(initialOptions) { mutableStateOf(initialOptions.cropImageFormat) }
     var includeUnzonedFallback by remember(initialOptions) { mutableStateOf(initialOptions.includeUnzonedFallback) }
+    var cutoutWebpMode by remember(initialOptions) { mutableStateOf(initialOptions.cutoutWebpMode) }
 
     val isCroppedZip = exportFormat == TutorialExportFormat.CROPPED_IMAGES_ZIP
+    val isCutoutsZip = exportFormat == TutorialExportFormat.SUBJECT_CUTOUTS_ZIP
+    val isAnyAssetZip = isCroppedZip || isCutoutsZip
     val activeSteps = remember(steps) { steps.filter { it.isIncluded } }
     val matchingSteps = remember(activeSteps, minLevel, maxLevel) {
         activeSteps.filter { SlideLevel.matchesRange(it.level, minLevel, maxLevel) }
@@ -91,11 +95,18 @@ fun TutorialExportOptionsDialog(
     val matchingZoneCropCount = remember(matchingSteps) {
         matchingSteps.sumOf { NormalizedFocusRect.allSafeZonesFromStep(it).size }
     }
+    val matchingWithCutoutSlideCount = remember(matchingSteps) {
+        matchingSteps.count { com.example.capture.SubjectCutoutMath.decodeCutoutRecords(it.subjectCutoutsJson).isNotEmpty() }
+    }
+    val matchingCutoutCount = remember(matchingSteps) {
+        matchingSteps.sumOf { com.example.capture.SubjectCutoutMath.decodeCutoutRecords(it.subjectCutoutsJson).size }
+    }
     val matchingUnzonedCount = (matchingSteps.size - matchingWithZoneCount).coerceAtLeast(0)
     val effectiveTotalActive = if (steps.isNotEmpty()) activeSteps.size else slideCount
     val matchingCount = if (steps.isNotEmpty()) matchingSteps.size else slideCount
     val qualifyingCount = when {
         steps.isEmpty() -> slideCount
+        isCutoutsZip -> matchingCutoutCount
         isCroppedZip && !includeUnzonedFallback -> matchingZoneCropCount
         isCroppedZip && includeUnzonedFallback -> matchingZoneCropCount + matchingUnzonedCount
         else -> matchingCount
@@ -148,6 +159,7 @@ fun TutorialExportOptionsDialog(
                                             TutorialExportFormat.ZIP_ARCHIVE -> Icons.Filled.FolderZip
                                             TutorialExportFormat.PDF_MD_AND_ZIP -> Icons.Filled.FolderZip
                                             TutorialExportFormat.CROPPED_IMAGES_ZIP -> Icons.Filled.Crop
+                                            TutorialExportFormat.SUBJECT_CUTOUTS_ZIP -> Icons.Filled.PersonSearch
                                         },
                                         contentDescription = null,
                                         modifier = Modifier.size(16.dp),
@@ -176,26 +188,30 @@ fun TutorialExportOptionsDialog(
                                 verticalAlignment = Alignment.Top,
                             ) {
                                 Icon(
-                                    imageVector = if (isCroppedZip) Icons.Filled.Crop else Icons.Filled.FolderZip,
+                                    imageVector = when {
+                                        isCutoutsZip -> Icons.Filled.PersonSearch
+                                        isCroppedZip -> Icons.Filled.Crop
+                                        else -> Icons.Filled.FolderZip
+                                    },
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
-                                        text = if (isCroppedZip) {
-                                            "Unzips into subfolder: ${previewSlug}_crops_xxxxx/"
-                                        } else {
-                                            "Unzips into subfolder: ${previewSlug}_xxxxx/"
+                                        text = when {
+                                            isCutoutsZip -> "Unzips into subfolder: ${previewSlug}_cutouts_xxxxx/"
+                                            isCroppedZip -> "Unzips into subfolder: ${previewSlug}_crops_xxxxx/"
+                                            else -> "Unzips into subfolder: ${previewSlug}_xxxxx/"
                                         },
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                                     )
                                     Text(
-                                        text = if (isCroppedZip) {
-                                            "Contains images/ (free-zone crops) & index.json metadata"
-                                        } else {
-                                            "Contains PDF, Markdown (portable links) & images/"
+                                        text = when {
+                                            isCutoutsZip -> "Contains images/ (transparent .webp cutouts) & index.json polygons"
+                                            isCroppedZip -> "Contains images/ (free-zone crops) & index.json metadata"
+                                            else -> "Contains PDF, Markdown (portable links) & images/"
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
@@ -220,7 +236,18 @@ fun TutorialExportOptionsDialog(
                     tagPrefix = "export_level_filter",
                     extraFooter = {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            if (isCroppedZip && steps.isNotEmpty()) {
+                            if (isCutoutsZip && steps.isNotEmpty()) {
+                                Text(
+                                    text = "$matchingWithCutoutSlideCount of $matchingCount matching slide(s) have $matchingCutoutCount transparent WebP cutout(s).",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (matchingCutoutCount == 0) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.testTag("export_cutouts_match_text"),
+                                )
+                            } else if (isCroppedZip && steps.isNotEmpty()) {
                                 Text(
                                     text = "$matchingWithZoneCount of $matchingCount matching slide(s) have $matchingZoneCropCount free-zone crop(s).",
                                     style = MaterialTheme.typography.labelSmall,
@@ -301,8 +328,36 @@ fun TutorialExportOptionsDialog(
                     }
                 }
 
-                // PDF / Walkthrough Options (hidden for Cropped ZIP)
-                AnimatedVisibility(visible = !isCroppedZip) {
+                // Transparent WebP Subject Cutouts Options
+                AnimatedVisibility(visible = isCutoutsZip) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("Transparent WebP Encoding", style = MaterialTheme.typography.labelLarge)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            com.example.capture.CutoutWebpMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = cutoutWebpMode == mode,
+                                    onClick = { cutoutWebpMode = mode },
+                                    label = { Text(mode.label) },
+                                    modifier = Modifier.testTag("export_cutout_webp_${mode.name}"),
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Preserves alpha transparency in every cutout image alongside polygon contours in index.json.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                // PDF / Walkthrough Options (hidden for Cropped ZIP and Cutouts ZIP)
+                AnimatedVisibility(visible = !isAnyAssetZip) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -500,10 +555,13 @@ fun TutorialExportOptionsDialog(
                             .testTag("export_zero_match_warning"),
                     ) {
                         Text(
-                            text = if (isCroppedZip && matchingCount > 0 && !includeUnzonedFallback) {
-                                "No matching slides have a saved free-zone rectangle. Run Safe Zones in Triage or toggle full-image fallback above."
-                            } else {
-                                "No active slides match level range $minLevel–$maxLevel. Widen the range to export."
+                            text = when {
+                                isCutoutsZip ->
+                                    "No matching slides have extracted subject cutouts yet. Run Subject Cutouts in the Cutouts tab or Smart Slide Triage first."
+                                isCroppedZip && matchingCount > 0 && !includeUnzonedFallback ->
+                                    "No matching slides have a saved free-zone rectangle. Run Safe Zones in Triage or toggle full-image fallback above."
+                                else ->
+                                    "No active slides match level range $minLevel–$maxLevel. Widen the range to export."
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onErrorContainer,
@@ -519,12 +577,15 @@ fun TutorialExportOptionsDialog(
                 ) {
                     val rangeSummary = SlideLevel.formatRangeLabel(minLevel, maxLevel)
                     Text(
-                        text = if (isCroppedZip) {
-                            "Output: Cropped ZIP • ${cropImageFormat.label} • $rangeSummary • $qualifyingCount file(s)" +
-                                if (includeUnzonedFallback) " (full-img fallback on)" else " (skip unzoned)"
-                        } else {
-                            "Output: ${exportFormat.label} • ${contentMode.label} • ${pageSizePreset.label} • ${orientation.label} • $rangeSummary ($qualifyingCount)" +
-                                if (embedRepoPayload) " • Repo (${repoAssetEncoding.shortLabel})" else ""
+                        text = when {
+                            isCutoutsZip ->
+                                "Output: Cutouts ZIP • ${cutoutWebpMode.label} • $rangeSummary • $qualifyingCount WebP cutout(s)"
+                            isCroppedZip ->
+                                "Output: Cropped ZIP • ${cropImageFormat.label} • $rangeSummary • $qualifyingCount file(s)" +
+                                    if (includeUnzonedFallback) " (full-img fallback on)" else " (skip unzoned)"
+                            else ->
+                                "Output: ${exportFormat.label} • ${contentMode.label} • ${pageSizePreset.label} • ${orientation.label} • $rangeSummary ($qualifyingCount)" +
+                                    if (embedRepoPayload) " • Repo (${repoAssetEncoding.shortLabel})" else ""
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -549,6 +610,8 @@ fun TutorialExportOptionsDialog(
                             maxLevel = maxLevel,
                             cropImageFormat = cropImageFormat,
                             includeUnzonedFallback = includeUnzonedFallback,
+                            cutoutWebpMode = cutoutWebpMode,
+                            cutoutConfidenceThreshold = initialOptions.cutoutConfidenceThreshold,
                         ),
                     )
                 },
@@ -558,6 +621,7 @@ fun TutorialExportOptionsDialog(
                     imageVector = when (exportFormat) {
                         TutorialExportFormat.PDF_AND_MD -> Icons.Filled.PictureAsPdf
                         TutorialExportFormat.CROPPED_IMAGES_ZIP -> Icons.Filled.Crop
+                        TutorialExportFormat.SUBJECT_CUTOUTS_ZIP -> Icons.Filled.PersonSearch
                         else -> Icons.Filled.FolderZip
                     },
                     contentDescription = null,
@@ -570,6 +634,7 @@ fun TutorialExportOptionsDialog(
                         TutorialExportFormat.ZIP_ARCHIVE -> "Export ZIP"
                         TutorialExportFormat.PDF_MD_AND_ZIP -> "Export All + ZIP"
                         TutorialExportFormat.CROPPED_IMAGES_ZIP -> "Export Cropped ZIP ($qualifyingCount)"
+                        TutorialExportFormat.SUBJECT_CUTOUTS_ZIP -> "Export Cutouts ZIP ($qualifyingCount)"
                     },
                 )
             }

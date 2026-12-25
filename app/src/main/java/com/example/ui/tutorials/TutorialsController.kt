@@ -100,6 +100,13 @@ class TutorialsController(
         emitMessage = emitMessage,
     )
 
+    private val cutoutsDelegate = TutorialCutoutsDelegate(
+        scope = scope,
+        tutorialRepository = tutorialRepository,
+        allStepsProvider = { uiState.value.allSteps },
+        emitMessage = emitMessage,
+    )
+
     private val pdfRepoDelegate = TutorialPdfRepoDelegate(
         scope = scope,
         tutorialRepository = tutorialRepository,
@@ -152,8 +159,12 @@ class TutorialsController(
         TutorialCaptureController.state,
         exportDelegate.stateFlow,
         triageOcrDelegate.stateFlow,
-        combine(pdfRepoDelegate.stateFlow, outlineViewMetaFlow) { repo, outline -> repo to outline },
-    ) { base, liveCapture, exportMeta, smartMeta, (repoMeta, outlineMeta) ->
+        combine(
+            combine(pdfRepoDelegate.stateFlow, outlineViewMetaFlow) { repo, outline -> repo to outline },
+            cutoutsDelegate.stateFlow,
+        ) { repoAndOutline, cutoutMeta -> repoAndOutline to cutoutMeta },
+    ) { base, liveCapture, exportMeta, smartMeta, (repoAndOutline, cutoutMeta) ->
+        val (repoMeta, outlineMeta) = repoAndOutline
         val (collapsedUids, scopeUid, flatMode) = outlineMeta
         val validScopeUid = scopeUid?.takeIf { uid -> base.selectedProjectSteps.any { it.stepUid == uid } }
         val effectiveLiveCapture = if (!liveCapture.isActive && base.selectedProject != null) {
@@ -187,6 +198,12 @@ class TutorialsController(
             isRedactingStep = smartMeta.isRedactingStep,
             isCroppingBorders = smartMeta.isCroppingBorders,
             cropBordersProgressText = smartMeta.cropBordersProgressText,
+            cutoutConfig = cutoutMeta.config,
+            isDetectingCutouts = cutoutMeta.isDetecting,
+            cutoutProgressDone = cutoutMeta.progressDone,
+            cutoutProgressTotal = cutoutMeta.progressTotal,
+            cutoutProgressText = cutoutMeta.progressText,
+            lastCutoutSummary = cutoutMeta.lastSummary,
             repoEntries = repoMeta.entries,
             isScanningRepo = repoMeta.isScanning,
             repoScanError = repoMeta.scanError,
@@ -573,6 +590,31 @@ class TutorialsController(
         triageOcrDelegate.updateStepLevel(step, level)
     fun redactSensitiveTextOnStep(step: TutorialStepEntity, style: RedactionStyle = RedactionStyle.PIXELATE) =
         triageOcrDelegate.redactSensitiveTextOnStep(step, style)
+
+    // Subject cutout segmentation delegations (offline ML Kit)
+    fun updateCutoutConfig(config: com.example.capture.SubjectCutoutConfig) =
+        cutoutsDelegate.updateConfig(config)
+    fun detectCutoutsForStep(step: TutorialStepEntity) =
+        cutoutsDelegate.detectCutoutsForStep(step)
+    fun detectCutoutsForProject(tutorialId: Long, overwriteExisting: Boolean = false) =
+        cutoutsDelegate.detectCutoutsForProject(tutorialId, overwriteExisting)
+    fun cancelCutoutBatch() = cutoutsDelegate.cancelBatch()
+    fun clearCutoutSummary() = cutoutsDelegate.clearSummary()
+    fun removeCutoutFromStep(step: TutorialStepEntity, cutoutId: String) =
+        cutoutsDelegate.removeCutoutFromStep(step, cutoutId)
+    fun clearCutoutsForStep(step: TutorialStepEntity) =
+        cutoutsDelegate.clearCutoutsForStep(step)
+    fun quickExportSubjectCutoutsZip(project: TutorialProjectEntity) {
+        val cfg = uiState.value.cutoutConfig
+        val options = uiState.value.exportOptions.copy(
+            exportFormat = com.example.data.export.TutorialExportFormat.SUBJECT_CUTOUTS_ZIP,
+            cutoutWebpMode = cfg.webpMode,
+            cutoutConfidenceThreshold = cfg.confidenceThreshold,
+            minLevel = 0,
+            maxLevel = 100,
+        )
+        exportDelegate.exportSlideshow(project, options)
+    }
 
     // PDF repository and import delegations
     fun scanTutorialPdfRepo() = pdfRepoDelegate.scanPdfRepo()

@@ -159,6 +159,9 @@ interface TutorialDao {
 
     @Query("UPDATE tutorial_steps SET outlineLevel = :outlineLevel, isDivider = :isDivider WHERE id = :stepId")
     suspend fun updateStepOutline(stepId: Long, outlineLevel: Int, isDivider: Boolean)
+
+    @Query("UPDATE tutorial_steps SET subjectCutoutsJson = :cutoutsJson, subjectCutoutStatus = :status WHERE id = :stepId")
+    suspend fun updateStepSubjectCutouts(stepId: Long, cutoutsJson: String, status: String)
 }
 
 @Dao

@@ -103,6 +103,8 @@ data class TutorialStepEntity(
     val isDivider: Boolean = false,
     val stepUid: String = UUID.randomUUID().toString(),
     val sourceContentHash: String = "",
+    val subjectCutoutsJson: String = "",
+    val subjectCutoutStatus: String = "",
     val createdAtEpochMs: Long = System.currentTimeMillis(),
 )
 

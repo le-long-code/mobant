@@ -177,6 +177,31 @@ internal class TutorialStepOperationsDelegate(
         }
     }
 
+    suspend fun updateStepSubjectCutouts(
+        tutorialId: Long,
+        stepId: Long,
+        cutouts: List<com.example.capture.SubjectCutoutRecord>,
+        status: String,
+        previousCutoutsToDelete: List<com.example.capture.SubjectCutoutRecord> = emptyList(),
+        touchParentProject: Boolean = false,
+    ) = withContext(Dispatchers.IO) {
+        val keptPaths = cutouts.map { it.imageRelativePath }.toSet()
+        previousCutoutsToDelete.forEach { old ->
+            if (old.imageRelativePath.isNotBlank() && old.imageRelativePath !in keptPaths) {
+                runCatching { storageEngine.deleteFile(old.imageRelativePath) }
+            }
+        }
+        val encoded = com.example.capture.SubjectCutoutMath.encodeCutoutRecords(cutouts)
+        tutorialDao.updateStepSubjectCutouts(
+            stepId = stepId,
+            cutoutsJson = encoded,
+            status = status,
+        )
+        if (touchParentProject) {
+            touchProject(tutorialId)
+        }
+    }
+
     suspend fun moveStepSubtree(
         tutorialId: Long,
         stepId: Long,

@@ -54,6 +54,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.capture.SafeZoneBatchSummary
 import com.example.capture.SafeZoneStatus
+import com.example.capture.SubjectCutoutBatchSummary
+import com.example.capture.SubjectCutoutConfig
+import com.example.capture.SubjectCutoutStatus
 import com.example.capture.TutorialTriageReport
 import com.example.data.local.TutorialStepEntity
 import java.io.File
@@ -75,10 +78,18 @@ fun TutorialTriageDialog(
     lastSafeZoneSummary: SafeZoneBatchSummary? = null,
     isCroppingBorders: Boolean = false,
     cropBordersProgressText: String = "",
+    cutoutConfig: SubjectCutoutConfig = SubjectCutoutConfig(),
+    isDetectingCutouts: Boolean = false,
+    cutoutProgressDone: Int = 0,
+    cutoutProgressTotal: Int = 0,
+    cutoutProgressText: String = "",
+    lastCutoutSummary: SubjectCutoutBatchSummary? = null,
     resolveFile: (String) -> File,
     onRunTriage: () -> Unit,
     onIndexOcr: () -> Unit,
     onDetectSafeZones: (overwriteAll: Boolean, overwriteManual: Boolean) -> Unit = { _, _ -> },
+    onDetectCutouts: (overwriteExisting: Boolean) -> Unit = {},
+    onCancelCutouts: () -> Unit = {},
     onCropBorders: () -> Unit = {},
     onCancelSafeZones: () -> Unit = {},
     onExcludeSelected: (List<Long>) -> Unit,
@@ -93,11 +104,14 @@ fun TutorialTriageDialog(
     val includedMissingSafeZoneCount = remember(steps) {
         steps.count { it.isIncluded && NormalizedFocusRect.fromStepSafeZone(it) == null }
     }
+    val includedMissingCutoutsCount = remember(steps) {
+        steps.count { it.isIncluded && it.subjectCutoutStatus != SubjectCutoutStatus.DONE }
+    }
     val includedCount = remember(steps) { steps.count { it.isIncluded } }
     val manualSafeZoneCount = remember(steps) {
         steps.count { it.isIncluded && it.safeZoneStatus == SafeZoneStatus.MANUAL }
     }
-    val isBusy = isRunningTriage || isIndexingOcr || isDetectingSafeZones || isCroppingBorders
+    val isBusy = isRunningTriage || isIndexingOcr || isDetectingSafeZones || isDetectingCutouts || isCroppingBorders
 
     var selectedFlaggedIds by remember(report) {
         mutableStateOf(
@@ -224,6 +238,33 @@ fun TutorialTriageDialog(
                         }
                     }
 
+                    FilledTonalButton(
+                        onClick = { onDetectCutouts(false) },
+                        enabled = !isBusy && includedMissingCutoutsCount > 0,
+                        modifier = Modifier.testTag("triage_detect_cutouts_button"),
+                    ) {
+                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        val pct = (cutoutConfig.confidenceThreshold * 100f).toInt()
+                        Text(
+                            if (includedMissingCutoutsCount > 0) {
+                                "Cutouts ($includedMissingCutoutsCount · ≥$pct%)"
+                            } else {
+                                "Cutouts Done"
+                            },
+                        )
+                    }
+
+                    if (includedCount > 0 && includedMissingCutoutsCount < includedCount) {
+                        OutlinedButton(
+                            onClick = { onDetectCutouts(true) },
+                            enabled = !isBusy,
+                            modifier = Modifier.testTag("triage_rerun_cutouts_button"),
+                        ) {
+                            Text("Re-cut All ($includedCount)")
+                        }
+                    }
+
                     OutlinedButton(
                         onClick = onCropBorders,
                         enabled = !isBusy && includedCount > 0,
@@ -268,6 +309,13 @@ fun TutorialTriageDialog(
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                             )
+                        } else if (isDetectingCutouts && cutoutProgressTotal > 0) {
+                            LinearProgressIndicator(
+                                progress = {
+                                    (cutoutProgressDone.toFloat() / cutoutProgressTotal.toFloat()).coerceIn(0f, 1f)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         } else {
                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         }
@@ -278,6 +326,7 @@ fun TutorialTriageDialog(
                         ) {
                             Text(
                                 text = when {
+                                    isDetectingCutouts -> cutoutProgressText
                                     isDetectingSafeZones -> safeZoneProgressText
                                     isCroppingBorders -> cropBordersProgressText
                                     isRunningTriage -> triageProgressText
@@ -294,6 +343,47 @@ fun TutorialTriageDialog(
                                 ) {
                                     Text("Cancel")
                                 }
+                            } else if (isDetectingCutouts) {
+                                TextButton(
+                                    onClick = onCancelCutouts,
+                                    modifier = Modifier.testTag("triage_cancel_cutouts_button"),
+                                ) {
+                                    Text("Cancel")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (lastCutoutSummary != null && !isDetectingCutouts) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("triage_cutout_summary_banner"),
+                    ) {
+                        FlowRow(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            TriageSummaryPill(
+                                label = if (lastCutoutSummary.cancelled) {
+                                    "Cutouts Cancelled: ${lastCutoutSummary.processedCount}"
+                                } else {
+                                    "Cutouts: ${lastCutoutSummary.totalCutoutsSaved} on ${lastCutoutSummary.slidesWithCutouts} slide(s)"
+                                },
+                                highlighted = lastCutoutSummary.totalCutoutsSaved > 0,
+                            )
+                            if (lastCutoutSummary.droppedStrayCount > 0) {
+                                TriageSummaryPill("Stray dropped: ${lastCutoutSummary.droppedStrayCount}", highlighted = false)
+                            }
+                            if (lastCutoutSummary.modelPendingCount > 0) {
+                                TriageSummaryPill("Play Services model downloading", highlighted = true)
+                            }
+                            if (lastCutoutSummary.failedCount > 0) {
+                                TriageSummaryPill("Failed: ${lastCutoutSummary.failedCount}", highlighted = true)
                             }
                         }
                     }

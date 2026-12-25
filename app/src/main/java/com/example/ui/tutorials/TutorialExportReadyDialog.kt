@@ -108,10 +108,10 @@ fun TutorialExportReadyDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                if (result.options.exportFormat == TutorialExportFormat.CROPPED_IMAGES_ZIP) {
-                    "Cropped Zones Exported"
-                } else {
-                    "Slideshow Exported"
+                when (result.options.exportFormat) {
+                    TutorialExportFormat.CROPPED_IMAGES_ZIP -> "Cropped Zones Exported"
+                    TutorialExportFormat.SUBJECT_CUTOUTS_ZIP -> "Subject Cutouts Exported"
+                    else -> "Slideshow Exported"
                 },
             )
         },
@@ -127,8 +127,8 @@ fun TutorialExportReadyDialog(
                 } else {
                     ""
                 }
-                val summaryText = if (result.options.exportFormat == TutorialExportFormat.CROPPED_IMAGES_ZIP) {
-                    buildString {
+                val summaryText = when (result.options.exportFormat) {
+                    TutorialExportFormat.CROPPED_IMAGES_ZIP -> buildString {
                         append("Exported ${result.zipImageCount} image(s) for \"${result.projectTitle}\" ")
                         append("(${result.croppedCount} cropped")
                         if (result.fallbackFullImageCount > 0) {
@@ -142,10 +142,21 @@ fun TutorialExportReadyDialog(
                         }
                         append("$rangeNote) into /tutorials.")
                     }
-                } else {
-                    "Exported ${result.slideCount} active slide(s) for \"${result.projectTitle}\" " +
-                        "(${result.options.exportFormat.label} • ${result.options.contentMode.label}, " +
-                        "${result.options.pageSizePreset.label}, ${result.options.orientation.label}$rangeNote) into /tutorials."
+                    TutorialExportFormat.SUBJECT_CUTOUTS_ZIP -> buildString {
+                        append("Exported ${result.cutoutCount} transparent WebP cutout(s) across ${result.cutoutSlideCount} slide(s) for \"${result.projectTitle}\" ")
+                        append("(${result.options.cutoutWebpMode.label}")
+                        if (result.skippedNoZoneCount > 0) {
+                            append(", ${result.skippedNoZoneCount} slide(s) without cutouts skipped")
+                        }
+                        if (result.failedCropCount > 0) {
+                            append(", ${result.failedCropCount} failed")
+                        }
+                        append("$rangeNote) into /tutorials.")
+                    }
+                    else ->
+                        "Exported ${result.slideCount} active slide(s) for \"${result.projectTitle}\" " +
+                            "(${result.options.exportFormat.label} • ${result.options.contentMode.label}, " +
+                            "${result.options.pageSizePreset.label}, ${result.options.orientation.label}$rangeNote) into /tutorials."
                 }
                 Text(
                     summaryText,
@@ -229,10 +240,13 @@ fun TutorialExportReadyDialog(
                                     )
                                     val folder = result.zipRootFolderName ?: zipArtifact.name.removeSuffix(".zip")
                                     Text(
-                                        text = if (result.options.exportFormat == TutorialExportFormat.CROPPED_IMAGES_ZIP) {
-                                            "Unzips into subfolder: $folder/ (${result.croppedCount} cropped, ${result.fallbackFullImageCount} full + index.json)"
-                                        } else {
-                                            "Unzips into subfolder: $folder/ (${result.zipImageCount} image(s))"
+                                        text = when (result.options.exportFormat) {
+                                            TutorialExportFormat.CROPPED_IMAGES_ZIP ->
+                                                "Unzips into subfolder: $folder/ (${result.croppedCount} cropped, ${result.fallbackFullImageCount} full + index.json)"
+                                            TutorialExportFormat.SUBJECT_CUTOUTS_ZIP ->
+                                                "Unzips into subfolder: $folder/ (${result.cutoutCount} transparent .webp + index.json)"
+                                            else ->
+                                                "Unzips into subfolder: $folder/ (${result.zipImageCount} image(s))"
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,

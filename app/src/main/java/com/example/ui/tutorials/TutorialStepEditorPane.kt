@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.ViewSidebar
@@ -82,6 +84,7 @@ import com.example.capture.SlideLevel
 import com.example.capture.SlideOutline
 import com.example.capture.SlideOutlineItem
 import com.example.capture.SlideOutlineTree
+import com.example.capture.SubjectCutoutMath
 import com.example.data.local.TutorialStepEntity
 import com.example.ui.viewmodel.MobantViewModel
 
@@ -133,6 +136,11 @@ fun TutorialStepEditorPane(
     var isDividerDraft by remember(step.id, step.isDivider) { mutableStateOf(step.isDivider) }
     var showDeleteBranchDialog by remember(step.id) { mutableStateOf(false) }
     var activeOverlayLayer by remember(step.id) { mutableStateOf(OverlayVisualStyle.SAFE_ZONE) }
+    var showCutoutsLayer by remember(step.id) { mutableStateOf(false) }
+    val stepCutouts = remember(step.id, step.subjectCutoutsJson) {
+        SubjectCutoutMath.decodeCutoutRecords(step.subjectCutoutsJson)
+    }
+    var selectedCutoutId by remember(step.id) { mutableStateOf<String?>(null) }
     val currentOutlineNode = remember(allSteps, step.id, step.outlineLevel, step.isDivider) {
         if (allSteps.isEmpty()) {
             null
@@ -480,8 +488,8 @@ fun TutorialStepEditorPane(
                     )
                     SpotlightCalloutOverlay(
                         focusRect = focusRectDraft,
-                        dimmedBackdrop = dimmedBackdropPreview && activeOverlayLayer == OverlayVisualStyle.SPOTLIGHT,
-                        interactive = !isPanMode && activeOverlayLayer == OverlayVisualStyle.SPOTLIGHT,
+                        dimmedBackdrop = dimmedBackdropPreview && !showCutoutsLayer && activeOverlayLayer == OverlayVisualStyle.SPOTLIGHT,
+                        interactive = !isPanMode && !showCutoutsLayer && activeOverlayLayer == OverlayVisualStyle.SPOTLIGHT,
                         visualStyle = OverlayVisualStyle.SPOTLIGHT,
                         zoomScale = zoomScale,
                         onFocusPreviewChange = { updated -> focusRectDraft = updated },
@@ -495,7 +503,7 @@ fun TutorialStepEditorPane(
                         focusRect = freeZonesDraft.firstOrNull(),
                         secondaryRects = if (freeZonesDraft.size > 1) freeZonesDraft.drop(1) else emptyList(),
                         dimmedBackdrop = false,
-                        interactive = !isPanMode && activeOverlayLayer == OverlayVisualStyle.SAFE_ZONE,
+                        interactive = !isPanMode && !showCutoutsLayer && activeOverlayLayer == OverlayVisualStyle.SAFE_ZONE,
                         visualStyle = OverlayVisualStyle.SAFE_ZONE,
                         selectedZoneIndex = clampedSelectedZoneIndex,
                         overlappingZoneIndices = overlappingIndices,
@@ -527,6 +535,14 @@ fun TutorialStepEditorPane(
                         },
                         modifier = Modifier.fillMaxSize(),
                     )
+                    if (showCutoutsLayer && stepCutouts.isNotEmpty()) {
+                        SubjectCutoutOverlay(
+                            cutouts = stepCutouts,
+                            selectedCutoutId = selectedCutoutId,
+                            zoomScale = zoomScale,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
 
                 SlideZoomControlBar(
@@ -549,13 +565,20 @@ fun TutorialStepEditorPane(
 
             // Overlay Layer Switcher (Free Zones shown first and active by default)
             val zoneCount = freeZonesDraft.size
+            val totalDeckCutouts = remember(allSteps) {
+                allSteps.sumOf { SubjectCutoutMath.decodeCutoutRecords(it.subjectCutoutsJson).size }
+            }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
             ) {
                 FilterChip(
-                    selected = activeOverlayLayer == OverlayVisualStyle.SAFE_ZONE,
-                    onClick = { activeOverlayLayer = OverlayVisualStyle.SAFE_ZONE },
+                    selected = !showCutoutsLayer && activeOverlayLayer == OverlayVisualStyle.SAFE_ZONE,
+                    onClick = {
+                        showCutoutsLayer = false
+                        activeOverlayLayer = OverlayVisualStyle.SAFE_ZONE
+                    },
                     label = { Text(if (zoneCount > 0) "Free Zones ($zoneCount)" else "Free Zones") },
                     leadingIcon = {
                         Icon(Icons.Filled.CropFree, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -563,17 +586,52 @@ fun TutorialStepEditorPane(
                     modifier = Modifier.testTag("tutorial_layer_safe_zone_chip"),
                 )
                 FilterChip(
-                    selected = activeOverlayLayer == OverlayVisualStyle.SPOTLIGHT,
-                    onClick = { activeOverlayLayer = OverlayVisualStyle.SPOTLIGHT },
+                    selected = !showCutoutsLayer && activeOverlayLayer == OverlayVisualStyle.SPOTLIGHT,
+                    onClick = {
+                        showCutoutsLayer = false
+                        activeOverlayLayer = OverlayVisualStyle.SPOTLIGHT
+                    },
                     label = { Text("Spotlight") },
                     leadingIcon = {
                         Icon(Icons.Filled.CenterFocusStrong, contentDescription = null, modifier = Modifier.size(16.dp))
                     },
                     modifier = Modifier.testTag("tutorial_layer_spotlight_chip"),
                 )
+                FilterChip(
+                    selected = showCutoutsLayer,
+                    onClick = { showCutoutsLayer = true },
+                    label = { Text(if (stepCutouts.isNotEmpty()) "Cutouts (${stepCutouts.size})" else "Cutouts") },
+                    leadingIcon = {
+                        Icon(Icons.Filled.PersonSearch, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    modifier = Modifier.testTag("tutorial_layer_cutouts_chip"),
+                )
             }
 
-            if (activeOverlayLayer == OverlayVisualStyle.SPOTLIGHT) {
+            if (showCutoutsLayer) {
+                SubjectCutoutsPanel(
+                    cutouts = stepCutouts,
+                    selectedCutoutId = selectedCutoutId,
+                    cutoutStatus = step.subjectCutoutStatus,
+                    config = tutorialUiState.cutoutConfig,
+                    isDetecting = tutorialUiState.isDetectingCutouts,
+                    progressText = tutorialUiState.cutoutProgressText,
+                    totalDeckCutouts = totalDeckCutouts,
+                    resolveFile = { rel ->
+                        runCatching { viewModel.tutorialRepository.storageEngine.resolveFile(rel) }.getOrNull()
+                    },
+                    onSelectCutout = { id -> selectedCutoutId = id },
+                    onConfigChange = { nextCfg -> viewModel.updateCutoutConfig(nextCfg) },
+                    onDetectCurrentSlide = { viewModel.detectCutoutsForStep(step) },
+                    onRemoveCutout = { id -> viewModel.removeCutoutFromStep(step, id) },
+                    onClearAllCutouts = { viewModel.clearCutoutsForStep(step) },
+                    onQuickExportZip = {
+                        tutorialUiState.selectedProject?.let { proj ->
+                            viewModel.quickExportSubjectCutoutsZip(proj)
+                        }
+                    },
+                )
+            } else if (activeOverlayLayer == OverlayVisualStyle.SPOTLIGHT) {
                 SpotlightControlsPanel(
                     focusRect = focusRectDraft,
                     dimmedBackdropPreview = dimmedBackdropPreview,

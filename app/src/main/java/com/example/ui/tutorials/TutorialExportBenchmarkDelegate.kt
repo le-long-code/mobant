@@ -129,6 +129,8 @@ internal class TutorialExportBenchmarkDelegate(
                 val message = when {
                     result.options.exportFormat == TutorialExportFormat.CROPPED_IMAGES_ZIP ->
                         "Exported Cropped ZIP (${result.croppedCount} cropped, ${result.fallbackFullImageCount} full) to /tutorials"
+                    result.options.exportFormat == TutorialExportFormat.SUBJECT_CUTOUTS_ZIP ->
+                        "Exported Cutouts ZIP (${result.cutoutCount} WebP cutout(s)) to /tutorials"
                     result.zipArtifact != null && result.pdfArtifact != null ->
                         "Exported PDF, MD & ZIP (${result.slideCount} slides) to /tutorials"
                     result.zipArtifact != null ->

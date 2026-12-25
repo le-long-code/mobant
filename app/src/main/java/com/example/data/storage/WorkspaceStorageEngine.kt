@@ -252,6 +252,34 @@ class WorkspaceStorageEngine(private val context: Context) {
         }
     }
 
+    fun saveBytesToTutorialCutouts(
+        sessionSlug: String,
+        desiredName: String,
+        bytes: ByteArray,
+    ): String? {
+        val safeSlug = sanitizeFolderName(sessionSlug)
+        val cutoutsDir = File(rootDir, "$FOLDER_TUTORIALS/$safeSlug/cutouts").apply {
+            if (!exists()) mkdirs()
+        }
+        val safeName = sanitizeFileName(desiredName)
+        var target = File(cutoutsDir, safeName)
+        if (target.exists()) {
+            val base = safeName.substringBeforeLast('.', safeName)
+            val ext = safeName.substringAfterLast('.', "webp")
+            val suffix = System.nanoTime().toString().takeLast(5)
+            target = File(cutoutsDir, "${base}_$suffix.$ext")
+        }
+        return try {
+            target.outputStream().use { out ->
+                out.write(bytes)
+            }
+            relativePathFor(target)
+        } catch (_: IOException) {
+            target.delete()
+            null
+        }
+    }
+
     fun deleteTutorialSessionDir(sessionSlug: String) {
         val safeSlug = sanitizeFolderName(sessionSlug)
         val dir = resolveFile("$FOLDER_TUTORIALS/$safeSlug")

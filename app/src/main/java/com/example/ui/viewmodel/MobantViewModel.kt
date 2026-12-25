@@ -518,6 +518,20 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         tutorialsController.updateTutorialStepLevel(step, level)
     fun redactSensitiveTextOnStep(step: TutorialStepEntity, style: RedactionStyle = RedactionStyle.PIXELATE) =
         tutorialsController.redactSensitiveTextOnStep(step, style)
+    fun updateCutoutConfig(config: com.example.capture.SubjectCutoutConfig) =
+        tutorialsController.updateCutoutConfig(config)
+    fun detectCutoutsForStep(step: TutorialStepEntity) =
+        tutorialsController.detectCutoutsForStep(step)
+    fun detectCutoutsForProject(tutorialId: Long, overwriteExisting: Boolean = false) =
+        tutorialsController.detectCutoutsForProject(tutorialId, overwriteExisting)
+    fun cancelCutoutBatch() = tutorialsController.cancelCutoutBatch()
+    fun clearCutoutSummary() = tutorialsController.clearCutoutSummary()
+    fun removeCutoutFromStep(step: TutorialStepEntity, cutoutId: String) =
+        tutorialsController.removeCutoutFromStep(step, cutoutId)
+    fun clearCutoutsForStep(step: TutorialStepEntity) =
+        tutorialsController.clearCutoutsForStep(step)
+    fun quickExportSubjectCutoutsZip(project: TutorialProjectEntity) =
+        tutorialsController.quickExportSubjectCutoutsZip(project)
     fun createScreenCaptureConsentIntent(context: Context, mode: CaptureConsentMode): Intent =
         tutorialsController.createScreenCaptureConsentIntent(context, mode)
     fun startLiveCaptureWithResult(resultCode: Int, data: Intent?, preferredTutorialId: Long?, consentMode: CaptureConsentMode) =

@@ -599,4 +599,32 @@ class TutorialRepository(
         step: TutorialStepEntity,
         touchParentProject: Boolean = true,
     ): BorderCropStepOutcome = stepOpsDelegate.cropStepBordersIfNeeded(step, touchParentProject)
+
+    suspend fun getProjectSessionFolder(tutorialId: Long): String? = withContext(Dispatchers.IO) {
+        tutorialDao.getProjectById(tutorialId)?.sessionFolder
+    }
+
+    suspend fun saveCutoutWebpBytes(
+        sessionFolder: String,
+        fileName: String,
+        bytes: ByteArray,
+    ): String? = withContext(Dispatchers.IO) {
+        storageEngine.saveBytesToTutorialCutouts(sessionFolder, fileName, bytes)
+    }
+
+    suspend fun updateStepSubjectCutouts(
+        tutorialId: Long,
+        stepId: Long,
+        cutouts: List<com.example.capture.SubjectCutoutRecord>,
+        status: String,
+        previousCutoutsToDelete: List<com.example.capture.SubjectCutoutRecord> = emptyList(),
+        touchParentProject: Boolean = false,
+    ) = stepOpsDelegate.updateStepSubjectCutouts(
+        tutorialId = tutorialId,
+        stepId = stepId,
+        cutouts = cutouts,
+        status = status,
+        previousCutoutsToDelete = previousCutoutsToDelete,
+        touchParentProject = touchParentProject,
+    )
 }

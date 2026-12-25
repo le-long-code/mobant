@@ -293,6 +293,12 @@ internal fun TutorialsDialogsHost(
             lastSafeZoneSummary = tutorialState.lastSafeZoneSummary,
             isCroppingBorders = tutorialState.isCroppingBorders,
             cropBordersProgressText = tutorialState.cropBordersProgressText,
+            cutoutConfig = tutorialState.cutoutConfig,
+            isDetectingCutouts = tutorialState.isDetectingCutouts,
+            cutoutProgressDone = tutorialState.cutoutProgressDone,
+            cutoutProgressTotal = tutorialState.cutoutProgressTotal,
+            cutoutProgressText = tutorialState.cutoutProgressText,
+            lastCutoutSummary = tutorialState.lastCutoutSummary,
             resolveFile = viewModel.tutorialRepository.storageEngine::resolveFile,
             onRunTriage = { viewModel.runTutorialTriage(selectedProject.id) },
             onIndexOcr = { viewModel.indexOcrForProject(selectedProject.id) },
@@ -303,6 +309,13 @@ internal fun TutorialsDialogsHost(
                     overwriteManual = overwriteManual,
                 )
             },
+            onDetectCutouts = { overwriteExisting ->
+                viewModel.detectCutoutsForProject(
+                    tutorialId = selectedProject.id,
+                    overwriteExisting = overwriteExisting,
+                )
+            },
+            onCancelCutouts = viewModel::cancelCutoutBatch,
             onCropBorders = { viewModel.cropBordersForProject(selectedProject.id) },
             onCancelSafeZones = viewModel::cancelSafeZoneBatch,
             onExcludeSelected = { ids -> viewModel.excludeTutorialSteps(selectedProject.id, ids) },
@@ -313,6 +326,7 @@ internal fun TutorialsDialogsHost(
                 onDismissTriageDialog()
                 viewModel.clearTutorialTriageReport()
                 viewModel.clearSafeZoneSummary()
+                viewModel.clearCutoutSummary()
             },
         )
     }

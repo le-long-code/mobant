@@ -61,6 +61,10 @@ enum class TutorialExportFormat(val label: String, val description: String) {
         label = "Cropped ZIP",
         description = "ZIP of filtered slide images cropped to each slide's text-free rectangle + index.json",
     ),
+    SUBJECT_CUTOUTS_ZIP(
+        label = "Cutouts ZIP",
+        description = "ZIP of transparent WebP subject cutouts extracted via offline ML Kit + index.json",
+    ),
 }
 
 data class TutorialPdfExportOptions(
@@ -74,6 +78,8 @@ data class TutorialPdfExportOptions(
     val maxLevel: Int = 100,
     val cropImageFormat: CropImageFormat = CropImageFormat.PNG,
     val includeUnzonedFallback: Boolean = false,
+    val cutoutWebpMode: com.example.capture.CutoutWebpMode = com.example.capture.CutoutWebpMode.LOSSLESS,
+    val cutoutConfidenceThreshold: Float = com.example.capture.SubjectCutoutConfig.DEFAULT_CONFIDENCE_THRESHOLD,
 ) {
     val isLevelFiltered: Boolean
         get() = minLevel > 0 || maxLevel < 100
@@ -93,6 +99,8 @@ data class TutorialExportResult(
     val fallbackFullImageCount: Int = 0,
     val skippedNoZoneCount: Int = 0,
     val failedCropCount: Int = 0,
+    val cutoutCount: Int = 0,
+    val cutoutSlideCount: Int = 0,
     val repoVerified: Boolean = false,
     val repoRevision: Int = 0,
     val repoContentHash: String = "",

@@ -115,6 +115,67 @@ class TutorialExporter(
             )
         }
 
+        if (normalizedOptions.exportFormat == TutorialExportFormat.SUBJECT_CUTOUTS_ZIP) {
+            val totalCutouts = includedSteps.sumOf {
+                com.example.capture.SubjectCutoutMath.decodeCutoutRecords(it.subjectCutoutsJson).size
+            }
+            require(totalCutouts > 0) {
+                "No matching slides have extracted subject cutouts yet. Run Subject Cutouts first."
+            }
+            val cutoutsBaseName = "${slug}_cutouts_$suffix"
+            val zipFile = storageEngine.createTargetFile(
+                WorkspaceStorageEngine.FOLDER_TUTORIALS,
+                "$cutoutsBaseName.zip",
+            )
+            val rootFolder = storageEngine.sanitizeFolderName(cutoutsBaseName)
+            val cutoutSummary = TutorialCutoutZipExporter.writeCutoutsZip(
+                project = project,
+                filteredSteps = includedSteps,
+                options = normalizedOptions,
+                resolveFile = { rel -> runCatching { storageEngine.resolveFile(rel) }.getOrNull() },
+                zipFile = zipFile,
+                rootFolderName = rootFolder,
+                exportedAtMs = timestamp,
+            )
+            val filterNote = if (normalizedOptions.isLevelFiltered) ", L$minLvl–$maxLvl" else ""
+            val zipEntity = WorkspaceArtifactEntity(
+                name = zipFile.name,
+                folderName = WorkspaceStorageEngine.FOLDER_TUTORIALS,
+                relativePath = storageEngine.relativePathFor(zipFile),
+                kind = ArtifactKind.DOCUMENT.name,
+                mimeType = "application/zip",
+                sizeBytes = zipFile.length(),
+                sourceMiniApp = "TUTORIALS",
+                metadataSummary = "Subject cutouts WebP ZIP (${cutoutSummary.exportedCutoutCount} cutout(s) across ${cutoutSummary.slidesWithCutouts} slide(s), ${normalizedOptions.cutoutWebpMode.shortLabel}$filterNote) for ${project.title}",
+                tags = "tutorial,zip,cutouts,webp,mlkit,export,$slug",
+                createdAtEpochMs = timestamp,
+                updatedAtEpochMs = timestamp,
+            )
+            val savedZip = zipEntity.copy(id = artifactDao.insert(zipEntity))
+            handoffEventDao.insert(
+                HandoffEventEntity(
+                    fromMiniApp = "Tutorials",
+                    toMiniApp = "File Manager",
+                    actionLabel = "Export Cutouts ZIP (${cutoutSummary.exportedCutoutCount} WebP$filterNote)",
+                    artifactName = savedZip.name,
+                    timestampEpochMs = timestamp,
+                ),
+            )
+            return@withContext TutorialExportResult(
+                projectId = project.id,
+                projectTitle = project.title,
+                slideCount = cutoutSummary.slidesWithCutouts,
+                options = normalizedOptions,
+                zipArtifact = savedZip,
+                zipRootFolderName = rootFolder,
+                zipImageCount = cutoutSummary.exportedCutoutCount,
+                skippedNoZoneCount = cutoutSummary.skippedNoCutoutCount,
+                failedCropCount = cutoutSummary.failedCount,
+                cutoutCount = cutoutSummary.exportedCutoutCount,
+                cutoutSlideCount = cutoutSummary.slidesWithCutouts,
+            )
+        }
+
         val pdfFileName = "$bundleBaseName.pdf"
         val mdFileName = "$bundleBaseName.md"
         val zipFileName = "$bundleBaseName.zip"
@@ -269,6 +330,7 @@ class TutorialExporter(
             TutorialExportFormat.ZIP_ARCHIVE -> "Export ZIP ($modeSummary, ${includedSteps.size} slides)"
             TutorialExportFormat.PDF_MD_AND_ZIP -> "Export PDF, MD & ZIP ($modeSummary, ${includedSteps.size} slides)"
             TutorialExportFormat.CROPPED_IMAGES_ZIP -> "Export Cropped ZIP (${includedSteps.size} slides)"
+            TutorialExportFormat.SUBJECT_CUTOUTS_ZIP -> "Export Cutouts ZIP (${includedSteps.size} slides)"
         }
         handoffEventDao.insert(
             HandoffEventEntity(
