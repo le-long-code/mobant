@@ -17,6 +17,7 @@ class HandoffRouter(
     private val onInspectPdf: (HandoffAction.InspectPdfInEditor) -> Unit = {},
     private val onEditText: (HandoffAction.EditTextInEditor) -> Unit = {},
     private val onSendToRemoteServer: (HandoffAction.SendToRemoteServer) -> Unit = {},
+    private val onOpenUrlInBrowser: (HandoffAction.OpenUrlInBrowser) -> Unit = {},
 ) {
     /**
      * Dispatches [action] from [source], logs the audit event centrally, and navigates if required.
@@ -38,6 +39,7 @@ class HandoffRouter(
             is HandoffAction.InspectPdfInEditor -> onInspectPdf(action)
             is HandoffAction.EditTextInEditor -> onEditText(action)
             is HandoffAction.SendToRemoteServer -> onSendToRemoteServer(action)
+            is HandoffAction.OpenUrlInBrowser -> onOpenUrlInBrowser(action)
         }
 
         if (action.shouldLog) {

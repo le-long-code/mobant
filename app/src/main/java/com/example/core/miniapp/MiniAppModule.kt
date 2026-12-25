@@ -11,6 +11,7 @@ import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.AutoFixHigh
@@ -22,6 +23,7 @@ import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.MaterialTheme
@@ -34,6 +36,7 @@ import com.example.core.designsystem.MiniAppAccentTokens
 import com.example.core.designsystem.MobantLayoutClass
 import com.example.core.designsystem.MobantMiniAppAccents
 import com.example.core.profile.ProfileFeatureGroup
+import com.example.ui.browser.BrowserMiniAppScreen
 import com.example.ui.camera.CameraMiniAppScreen
 import com.example.ui.editor.ImageEditorMiniAppScreen
 import com.example.ui.files.FileManagerMiniAppScreen
@@ -334,6 +337,31 @@ object TutorialsMiniAppModule : MiniAppModule {
     @Composable
     override fun Content(hostContext: MiniAppHostContext, modifier: Modifier) {
         TutorialsMiniAppScreen(
+            uiState = hostContext.uiState,
+            viewModel = hostContext.viewModel,
+            modifier = modifier,
+        )
+    }
+}
+
+object BrowserMiniAppModule : MiniAppModule {
+    override val id = MiniAppId.BROWSER
+    override val navLabelRes = R.string.nav_browser
+    override val selectedIcon = Icons.Filled.Public
+    override val unselectedIcon = Icons.Outlined.Public
+    override val featureGroup = ProfileFeatureGroup.TUTORIALS
+    override val category = MiniAppCategory.CAPTURE
+    override val accentPalette = MobantMiniAppAccents.Browser
+    override val descriptor = MiniAppDescriptor(
+        id = MiniAppId.BROWSER,
+        title = "Browser",
+        shortDescription = "Built-in WebView browser to snap webpage screenshots directly into Tutorials and download multimedia links to the Workspace.",
+        capabilities = listOf("Snap to Tutorial", "Snap & Scroll", "Find Media & Batch Download", "Bookmarks & Privacy"),
+    )
+
+    @Composable
+    override fun Content(hostContext: MiniAppHostContext, modifier: Modifier) {
+        BrowserMiniAppScreen(
             uiState = hostContext.uiState,
             viewModel = hostContext.viewModel,
             modifier = modifier,

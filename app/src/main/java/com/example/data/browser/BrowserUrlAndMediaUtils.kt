@@ -1,0 +1,423 @@
+package com.example.data.browser
+
+import com.example.core.miniapp.ArtifactKind
+import java.net.URI
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.util.Locale
+import org.json.JSONArray
+
+enum class BrowserMediaKind(val label: String) {
+    IMAGE("Image"),
+    VIDEO("Video"),
+    AUDIO("Audio"),
+    LINK("File"),
+}
+
+data class BrowserMediaCandidate(
+    val url: String,
+    val label: String,
+    val kind: BrowserMediaKind,
+    val mimeHint: String = "",
+    val widthPx: Int = 0,
+    val heightPx: Int = 0,
+)
+
+sealed interface UrlValidationResult {
+    data class Valid(val normalizedUrl: String, val isCleartextHttp: Boolean) : UrlValidationResult
+    data class CleartextConfirmationRequired(val normalizedUrl: String) : UrlValidationResult
+    data class Blocked(val reason: String) : UrlValidationResult
+}
+
+/**
+ * Pure-Kotlin browser URL validation, download filename sanitization, MIME inference,
+ * and one-shot DOM media-scan parsing so core security rules are JVM-testable without WebView.
+ */
+object BrowserUrlAndMediaUtils {
+    const val DEFAULT_HOME_URL = "https://developer.android.com/docs"
+    const val DOWNLOAD_FOLDER_NAME = "imports"
+    const val DOWNLOAD_SUBFOLDER_NAME = "downloads"
+    const val MAX_DOWNLOAD_BYTES = 250L * 1024L * 1024L // 250 MB safety cap
+    const val MAX_TABS = 3
+
+    const val DESKTOP_USER_AGENT =
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+    private val BLOCKED_SCHEMES = setOf(
+        "javascript",
+        "data",
+        "file",
+        "content",
+        "intent",
+        "vbscript",
+        "about",
+        "jar",
+    )
+
+    private val MEDIA_EXTENSIONS_BY_KIND: Map<String, BrowserMediaKind> = mapOf(
+        "png" to BrowserMediaKind.IMAGE,
+        "jpg" to BrowserMediaKind.IMAGE,
+        "jpeg" to BrowserMediaKind.IMAGE,
+        "webp" to BrowserMediaKind.IMAGE,
+        "gif" to BrowserMediaKind.IMAGE,
+        "bmp" to BrowserMediaKind.IMAGE,
+        "svg" to BrowserMediaKind.IMAGE,
+        "avif" to BrowserMediaKind.IMAGE,
+        "mp4" to BrowserMediaKind.VIDEO,
+        "webm" to BrowserMediaKind.VIDEO,
+        "mov" to BrowserMediaKind.VIDEO,
+        "m4v" to BrowserMediaKind.VIDEO,
+        "mkv" to BrowserMediaKind.VIDEO,
+        "mp3" to BrowserMediaKind.AUDIO,
+        "m4a" to BrowserMediaKind.AUDIO,
+        "wav" to BrowserMediaKind.AUDIO,
+        "ogg" to BrowserMediaKind.AUDIO,
+        "flac" to BrowserMediaKind.AUDIO,
+        "aac" to BrowserMediaKind.AUDIO,
+        "pdf" to BrowserMediaKind.LINK,
+        "zip" to BrowserMediaKind.LINK,
+        "7z" to BrowserMediaKind.LINK,
+        "csv" to BrowserMediaKind.LINK,
+        "json" to BrowserMediaKind.LINK,
+        "md" to BrowserMediaKind.LINK,
+        "txt" to BrowserMediaKind.LINK,
+    )
+
+    private val MIME_TO_EXTENSION: Map<String, String> = mapOf(
+        "image/jpeg" to "jpg",
+        "image/png" to "png",
+        "image/webp" to "webp",
+        "image/gif" to "gif",
+        "image/svg+xml" to "svg",
+        "image/bmp" to "bmp",
+        "image/avif" to "avif",
+        "video/mp4" to "mp4",
+        "video/webm" to "webm",
+        "video/quicktime" to "mov",
+        "audio/mpeg" to "mp3",
+        "audio/mp4" to "m4a",
+        "audio/wav" to "wav",
+        "audio/ogg" to "ogg",
+        "audio/flac" to "flac",
+        "application/pdf" to "pdf",
+        "application/zip" to "zip",
+        "application/json" to "json",
+        "text/plain" to "txt",
+        "text/markdown" to "md",
+        "text/csv" to "csv",
+    )
+
+    /**
+     * Read-only one-shot DOM scanner executed only when the user taps "Find Media".
+     * Avoids exposing any permanent @JavascriptInterface bridge to untrusted web pages.
+     */
+    const val MEDIA_SCAN_JAVASCRIPT = """
+(function() {
+  var results = [];
+  var seen = {};
+  function add(url, label, kind, mime, w, h) {
+    if (!url || typeof url !== 'string') return;
+    var trimmed = url.trim();
+    if (!/^https?:\/\//i.test(trimmed)) return;
+    if (seen[trimmed]) return;
+    seen[trimmed] = true;
+    results.push({
+      url: trimmed,
+      label: (label || '').trim().slice(0, 120),
+      kind: kind,
+      mime: (mime || '').trim().slice(0, 64),
+      w: w || 0,
+      h: h || 0
+    });
+  }
+  document.querySelectorAll('img').forEach(function(el) {
+    var src = el.currentSrc || el.getAttribute('src') || el.getAttribute('data-src');
+    add(src, el.alt || el.title || '', 'IMAGE', '', el.naturalWidth || 0, el.naturalHeight || 0);
+  });
+  document.querySelectorAll('video').forEach(function(el) {
+    var src = el.currentSrc || el.getAttribute('src');
+    add(src, el.title || el.getAttribute('aria-label') || 'Video', 'VIDEO', el.getAttribute('type') || 'video/mp4', el.videoWidth || 0, el.videoHeight || 0);
+    el.querySelectorAll('source').forEach(function(s) {
+      add(s.src || s.getAttribute('src'), el.title || 'Video source', 'VIDEO', s.type || '', el.videoWidth || 0, el.videoHeight || 0);
+    });
+  });
+  document.querySelectorAll('audio').forEach(function(el) {
+    var src = el.currentSrc || el.getAttribute('src');
+    add(src, el.title || el.getAttribute('aria-label') || 'Audio', 'AUDIO', el.getAttribute('type') || 'audio/mpeg', 0, 0);
+    el.querySelectorAll('source').forEach(function(s) {
+      add(s.src || s.getAttribute('src'), el.title || 'Audio source', 'AUDIO', s.type || '', 0, 0);
+    });
+  });
+  var fileRe = /\.(png|jpe?g|webp|gif|svg|avif|mp4|webm|mov|m4v|mp3|m4a|wav|ogg|flac|pdf|zip|7z|csv|json|md|txt)(\?|#|$)/i;
+  document.querySelectorAll('a[href]').forEach(function(a) {
+    var href = a.href || a.getAttribute('href');
+    if (href && fileRe.test(href)) {
+      add(href, a.textContent || a.title || '', 'LINK', '', 0, 0);
+    }
+  });
+  return JSON.stringify(results.slice(0, 120));
+})();
+"""
+
+    fun isSafeWebScheme(url: String): Boolean {
+        val trimmed = url.trim()
+        val colonIdx = trimmed.indexOf(':')
+        if (colonIdx <= 0) return false
+        val scheme = trimmed.substring(0, colonIdx).lowercase(Locale.ROOT)
+        return scheme == "https" || scheme == "http"
+    }
+
+    fun isBlockedScheme(raw: String): Boolean {
+        val trimmed = raw.trim()
+        val colonIdx = trimmed.indexOf(':')
+        if (colonIdx <= 0) return false
+        val scheme = trimmed.substring(0, colonIdx).lowercase(Locale.ROOT)
+        return scheme in BLOCKED_SCHEMES
+    }
+
+    fun isCleartextHttp(url: String): Boolean =
+        url.trim().lowercase(Locale.ROOT).startsWith("http://")
+
+    fun normalizeAndValidateUrl(
+        rawInput: String,
+        allowCleartextHttp: Boolean = false,
+    ): UrlValidationResult {
+        val trimmed = rawInput.trim()
+        if (trimmed.isEmpty()) {
+            return UrlValidationResult.Blocked("Enter a web address or search query.")
+        }
+
+        val colonIdx = trimmed.indexOf(':')
+        val hasScheme = colonIdx > 0 && trimmed.substring(0, colonIdx).all {
+            it.isLetterOrDigit() || it == '+' || it == '-' || it == '.'
+        } && (trimmed.length > colonIdx + 1)
+
+        if (hasScheme) {
+            val scheme = trimmed.substring(0, colonIdx).lowercase(Locale.ROOT)
+            if (scheme in BLOCKED_SCHEMES) {
+                return UrlValidationResult.Blocked("Blocked unsafe link scheme: $scheme:")
+            }
+            if (scheme != "https" && scheme != "http") {
+                return UrlValidationResult.Blocked("Only http:// and https:// links can open here.")
+            }
+            val parsed = runCatching { URI(trimmed) }.getOrNull()
+            if (parsed == null || parsed.host.isNullOrBlank()) {
+                return UrlValidationResult.Blocked("Invalid web address.")
+            }
+            return if (scheme == "http" && !allowCleartextHttp) {
+                UrlValidationResult.CleartextConfirmationRequired(parsed.toString())
+            } else {
+                UrlValidationResult.Valid(parsed.toString(), isCleartextHttp = scheme == "http")
+            }
+        }
+
+        val looksLikeHost = !trimmed.contains(' ') &&
+            (trimmed.contains('.') || trimmed.equals("localhost", ignoreCase = true))
+
+        val candidate = if (looksLikeHost) {
+            "https://$trimmed"
+        } else {
+            val encoded = URLEncoder.encode(trimmed, Charsets.UTF_8.name())
+            "https://duckduckgo.com/?q=$encoded"
+        }
+        val parsed = runCatching { URI(candidate) }.getOrNull()
+            ?: return UrlValidationResult.Blocked("Could not parse address.")
+        return UrlValidationResult.Valid(parsed.toString(), isCleartextHttp = false)
+    }
+
+    fun isDownloadableBlobOrData(url: String): Boolean {
+        val lower = url.trim().lowercase(Locale.ROOT)
+        return lower.startsWith("blob:") || lower.startsWith("data:")
+    }
+
+    fun sanitizeDownloadFileName(
+        rawName: String?,
+        contentDisposition: String? = null,
+        url: String = "",
+        mimeType: String? = null,
+    ): String {
+        val fromDisposition = extractFileNameFromContentDisposition(contentDisposition)
+        val fromUrl = runCatching {
+            val path = URI(url).path.orEmpty()
+            val last = path.substringAfterLast('/', "")
+            if (last.isNotBlank()) URLDecoder.decode(last, Charsets.UTF_8.name()) else ""
+        }.getOrDefault("")
+
+        var baseName = listOf(rawName, fromDisposition, fromUrl)
+            .firstOrNull { !it.isNullOrBlank() }
+            .orEmpty()
+            .replace('\\', '/')
+            .substringAfterLast('/')
+            .replace(Regex("[\\r\\n\\t\\x00-\\x1F\\x7F]"), "")
+            .replace(Regex("[/:*?\"<>|]"), "_")
+            .replace("..", "_")
+            .trim()
+            .trimStart('.')
+
+        if (baseName.isBlank()) {
+            baseName = "download_${System.currentTimeMillis()}"
+        }
+
+        if (baseName.length > 100) {
+            val ext = baseName.substringAfterLast('.', "")
+            val stem = baseName.substringBeforeLast('.', baseName)
+            baseName = if (ext.isNotEmpty() && ext.length <= 8 && stem != baseName) {
+                "${stem.take(90)}.$ext"
+            } else {
+                baseName.take(100)
+            }
+        }
+
+        val currentExt = baseName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        val hasReasonableExt = currentExt.isNotEmpty() && currentExt != baseName.lowercase(Locale.ROOT) && currentExt.length <= 8
+        if (!hasReasonableExt) {
+            val normalizedMime = mimeType?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT).orEmpty()
+            val inferredExt = MIME_TO_EXTENSION[normalizedMime]
+            if (!inferredExt.isNullOrBlank()) {
+                baseName = "$baseName.$inferredExt"
+            }
+        }
+        return baseName
+    }
+
+    private fun extractFileNameFromContentDisposition(header: String?): String? {
+        if (header.isNullOrBlank()) return null
+        val utf8Match = Regex("filename\\*\\s*=\\s*UTF-8''([^;]+)", RegexOption.IGNORE_CASE)
+            .find(header)
+        if (utf8Match != null) {
+            val decoded = runCatching {
+                URLDecoder.decode(utf8Match.groupValues[1].trim().trim('"'), Charsets.UTF_8.name())
+            }.getOrNull()
+            if (!decoded.isNullOrBlank()) return decoded
+        }
+        val plainMatch = Regex("filename\\s*=\\s*\"?([^\";]+)\"?", RegexOption.IGNORE_CASE)
+            .find(header)
+        return plainMatch?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }
+    }
+
+    fun inferArtifactKindAndMime(
+        fileName: String,
+        headerMime: String?,
+    ): Pair<ArtifactKind, String> {
+        val cleanHeader = headerMime?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
+            ?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
+        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+
+        val resolvedMime = cleanHeader ?: when (ext) {
+            "png" -> "image/png"
+            "jpg", "jpeg" -> "image/jpeg"
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "svg" -> "image/svg+xml"
+            "bmp" -> "image/bmp"
+            "avif" -> "image/avif"
+            "mp4" -> "video/mp4"
+            "webm" -> "video/webm"
+            "mov" -> "video/quicktime"
+            "m4v" -> "video/x-m4v"
+            "mkv" -> "video/x-matroska"
+            "mp3" -> "audio/mpeg"
+            "m4a" -> "audio/mp4"
+            "wav" -> "audio/wav"
+            "ogg" -> "audio/ogg"
+            "flac" -> "audio/flac"
+            "aac" -> "audio/aac"
+            "pdf" -> "application/pdf"
+            "json" -> "application/json"
+            "md", "markdown" -> "text/markdown"
+            "csv" -> "text/csv"
+            "txt" -> "text/plain"
+            "zip" -> "application/zip"
+            else -> "application/octet-stream"
+        }
+
+        val kind = when {
+            resolvedMime.startsWith("image/") -> ArtifactKind.PHOTO
+            resolvedMime.startsWith("video/") -> ArtifactKind.VIDEO
+            resolvedMime == "application/pdf" ||
+                resolvedMime.startsWith("text/") ||
+                resolvedMime == "application/json" -> ArtifactKind.DOCUMENT
+            else -> ArtifactKind.OTHER
+        }
+        return kind to resolvedMime
+    }
+
+    fun parseMediaCandidatesJson(rawEvalResult: String): List<BrowserMediaCandidate> {
+        val unwrapped = unwrapEvaluateJsString(rawEvalResult) ?: return emptyList()
+        val array = runCatching { JSONArray(unwrapped) }.getOrNull() ?: return emptyList()
+        val seen = LinkedHashSet<String>()
+        val items = mutableListOf<BrowserMediaCandidate>()
+
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            val url = obj.optString("url").trim()
+            if (!isSafeWebScheme(url) || !seen.add(url)) continue
+            val rawKind = obj.optString("kind").uppercase(Locale.ROOT)
+            val ext = url.substringBefore('#').substringBefore('?')
+                .substringAfterLast('/', "")
+                .substringAfterLast('.', "")
+                .lowercase(Locale.ROOT)
+
+            val kind = when (rawKind) {
+                "IMAGE" -> BrowserMediaKind.IMAGE
+                "VIDEO" -> BrowserMediaKind.VIDEO
+                "AUDIO" -> BrowserMediaKind.AUDIO
+                else -> MEDIA_EXTENSIONS_BY_KIND[ext] ?: BrowserMediaKind.LINK
+            }
+            val fallbackName = sanitizeDownloadFileName(rawName = null, url = url)
+            val label = obj.optString("label").trim().ifEmpty { fallbackName }
+            items.add(
+                BrowserMediaCandidate(
+                    url = url,
+                    label = label.take(80),
+                    kind = kind,
+                    mimeHint = obj.optString("mime").trim(),
+                    widthPx = obj.optInt("w", 0).coerceAtLeast(0),
+                    heightPx = obj.optInt("h", 0).coerceAtLeast(0),
+                ),
+            )
+        }
+        return items
+    }
+
+    /**
+     * WebView.evaluateJavascript() returns a JSON-encoded string literal (e.g. "\"[{...}]\"").
+     * Safely unwraps one level of JSON string quoting without external dependencies.
+     */
+    internal fun unwrapEvaluateJsString(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed == "null") return null
+        if (trimmed.startsWith("[")) return trimmed
+        if (trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
+            return runCatching {
+                JSONArray("[$trimmed]").getString(0)
+            }.getOrNull()
+        }
+        return null
+    }
+
+    fun formatSourceAttribution(pageTitle: String, pageUrl: String): String {
+        val cleanTitle = pageTitle.trim().take(120)
+        val cleanUrl = pageUrl.trim().take(320)
+        return when {
+            cleanTitle.isNotEmpty() && cleanUrl.isNotEmpty() -> "Source: $cleanTitle ($cleanUrl)"
+            cleanUrl.isNotEmpty() -> "Source: $cleanUrl"
+            cleanTitle.isNotEmpty() -> "Source: $cleanTitle"
+            else -> ""
+        }
+    }
+
+    fun displayHostFor(url: String): String {
+        val parsed = runCatching { URI(url) }.getOrNull() ?: return url
+        return parsed.host?.removePrefix("www.")?.takeIf { it.isNotBlank() } ?: url
+    }
+
+    fun formatFileSize(bytes: Long): String {
+        if (bytes <= 0L) return "0 B"
+        if (bytes < 1024L) return "$bytes B"
+        val kb = bytes / 1024.0
+        if (kb < 1024.0) return String.format(Locale.US, "%.1f KB", kb)
+        val mb = kb / 1024.0
+        return String.format(Locale.US, "%.1f MB", mb)
+    }
+}

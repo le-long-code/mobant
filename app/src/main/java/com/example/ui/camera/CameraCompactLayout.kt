@@ -74,6 +74,7 @@ internal fun CameraCompactPortraitLayout(
     onEditLastImage: () -> Unit,
     onCopyQr: (String) -> Unit,
     onSaveQrAndOpen: () -> Unit,
+    onOpenQrInBrowser: (String) -> Unit = {},
     onDismissQr: () -> Unit,
 ) {
     Column(
@@ -184,6 +185,7 @@ internal fun CameraCompactPortraitLayout(
                 showPayloadType = features.cameraRawQrJson,
                 onCopy = { onCopyQr(qr.rawValue) },
                 onSaveAndOpen = onSaveQrAndOpen,
+                onOpenInBrowser = { onOpenQrInBrowser(qr.rawValue) },
                 onDismiss = onDismissQr,
             )
         }

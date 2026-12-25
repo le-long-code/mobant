@@ -246,4 +246,33 @@ data class RemoteActivityLogEntity(
     val timestampEpochMs: Long = System.currentTimeMillis(),
 )
 
+@Entity(
+    tableName = "browser_bookmarks",
+    indices = [Index(value = ["url"], unique = true)],
+)
+data class BrowserBookmarkEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val url: String,
+    val title: String,
+    val folder: String = "General",
+    val createdAtEpochMs: Long = System.currentTimeMillis(),
+    val updatedAtEpochMs: Long = System.currentTimeMillis(),
+)
+
+@Entity(tableName = "browser_downloads")
+data class BrowserDownloadEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val url: String,
+    val fileName: String,
+    val mimeType: String,
+    val sizeBytes: Long = 0L,
+    val status: String = "DOWNLOADING",
+    val errorMessage: String = "",
+    val artifactId: Long? = null,
+    val relativePath: String = "",
+    val sourcePageUrl: String = "",
+    val createdAtEpochMs: Long = System.currentTimeMillis(),
+    val completedAtEpochMs: Long? = null,
+)
+
 

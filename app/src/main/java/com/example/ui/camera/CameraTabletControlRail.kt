@@ -82,6 +82,7 @@ internal fun CameraTabletControlRail(
     onEditLastImage: () -> Unit,
     onCopyQr: (String) -> Unit,
     onSaveQr: (Boolean) -> Unit,
+    onOpenQrInBrowser: (String) -> Unit = {},
     onDismissQr: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -233,6 +234,7 @@ internal fun CameraTabletControlRail(
                     showPayloadType = features.cameraRawQrJson,
                     onCopy = { onCopyQr(qr.rawValue) },
                     onSaveAndOpen = { onSaveQr(true) },
+                    onOpenInBrowser = { onOpenQrInBrowser(qr.rawValue) },
                     onDismiss = onDismissQr,
                 )
             }

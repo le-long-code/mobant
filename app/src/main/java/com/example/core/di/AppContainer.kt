@@ -2,6 +2,7 @@ package com.example.core.di
 
 import android.content.Context
 import androidx.annotation.VisibleForTesting
+import com.example.data.repository.BrowserRepository
 import com.example.data.repository.MobantRepository
 import com.example.data.repository.TutorialRepository
 import java.lang.ref.WeakReference
@@ -13,6 +14,7 @@ import java.lang.ref.WeakReference
 interface AppContainer {
     val mobantRepository: MobantRepository
     val tutorialRepository: TutorialRepository
+    val browserRepository: BrowserRepository
 
     companion object {
         @Volatile
@@ -54,5 +56,9 @@ class DefaultAppContainer(private val appContext: Context) : AppContainer {
 
     override val tutorialRepository: TutorialRepository by lazy {
         TutorialRepository(appContext)
+    }
+
+    override val browserRepository: BrowserRepository by lazy {
+        BrowserRepository(appContext)
     }
 }

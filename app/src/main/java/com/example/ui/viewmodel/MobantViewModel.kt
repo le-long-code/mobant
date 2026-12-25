@@ -32,9 +32,11 @@ import com.example.data.local.PinnedFolderEntity
 import com.example.data.local.TutorialProjectEntity
 import com.example.data.local.TutorialStepEntity
 import com.example.data.local.WorkspaceArtifactEntity
+import com.example.data.repository.BrowserRepository
 import com.example.data.repository.MobantRepository
 import com.example.data.repository.TutorialRepository
 import com.example.data.storage.SafEntry
+import com.example.ui.browser.BrowserController
 import com.example.ui.editor.BatchImageOperationsController
 import com.example.ui.editor.ImageEditorController
 import com.example.ui.files.ArchiveOperationsController
@@ -66,6 +68,7 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
     val appContainer: AppContainer = AppContainer.get(application)
     val repository: MobantRepository = appContainer.mobantRepository
     val tutorialRepository: TutorialRepository = appContainer.tutorialRepository
+    val browserRepository: BrowserRepository = appContainer.browserRepository
 
     private val _currentMiniApp = MutableStateFlow(MiniAppId.HUB)
     private val _focusedSettingsGroup = MutableStateFlow<ProfileFeatureGroup?>(null)
@@ -78,6 +81,7 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         scope = viewModelScope,
         repository = repository,
         tutorialRepository = tutorialRepository,
+        browserRepository = browserRepository,
         navigateTo = { target -> _currentMiniApp.value = target },
         emitMessage = { _messages.tryEmit(it) },
         activeTargetFolderProvider = { uiState.value.activeTargetFolder },
@@ -94,6 +98,7 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
     val textEditorController: TextEditorController get() = graph.textEditorController
     val handoffRouter: HandoffRouter get() = graph.handoffRouter
     val remoteServersController: RemoteServersController get() = graph.remoteServersController
+    val browserController: BrowserController get() = graph.browserController
     val safFilesController: SafFilesController get() = graph.safFilesController
     val tutorialsController: TutorialsController get() = graph.tutorialsController
     val archiveController: ArchiveOperationsController get() = graph.archiveController
@@ -337,6 +342,8 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         handoffCoordinator.handoffSendArtifactToServer(artifact, fromMiniApp)
     fun handoffOpenDownloadedRemoteArtifact(artifactId: Long, folderName: String, mimeType: String?) =
         handoffCoordinator.handoffOpenDownloadedRemoteArtifact(artifactId, folderName, mimeType)
+    fun handoffOpenUrlInBrowser(url: String, fromMiniApp: String = "MOBANT") =
+        handoffCoordinator.handoffOpenUrlInBrowser(url, fromMiniApp)
 
     // --- Archive & Batch Image ---
 

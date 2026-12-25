@@ -121,18 +121,20 @@ private fun TabletApkInstallGuideSection(onCopy: (String) -> Unit) {
     DocSectionCard(
         title = "1. Get & Update MOBANT on Your Tablet",
         bullets = listOf(
-            "Push to GitHub (Recommended): .github/workflows/build-apk.yml runs Node.js 24 actions and Gradle 9.9.4 to compile a download-optimized arm64-v8a mobant.apk (~34 MB, down from ~69 MB), sign it consistently with debug.keystore.base64, bump version (1.0.<run>), and publish directly to GitHub Releases.",
-            "In-App Updates Mini-App: Automatically checks your GitHub repo releases, compares installed version code/SemVer, shows release notes, and launches 1-tap APK upgrades.",
+            "Push to GitHub (Recommended): .github/workflows/build-apk.yml runs Node.js 24 actions and Gradle 9.9.4 to compile a download-optimized arm64-v8a mobant.apk (~34 MB, down from ~69 MB), sign it consistently from the DEBUG_KEYSTORE_BASE64 Repository secret (with debug.keystore.base64 fallback and SHA256 verification), bump version (1.0.<run>), and publish directly to GitHub Releases.",
+            "In-App Updates Mini-App: Automatically checks your GitHub repo releases, compares installed version code/SemVer, shows release notes, and saves APKs to Workspace (open via Files, Downloads, or Obtainium).",
             "Direct Browser / Obtainium: Bookmark /releases/latest/download/mobant.apk or add the repo URL in Obtainium for automatic updates.",
-            "Missing Toolbar Menu on Tablet? Enable 'Desktop site' in your tablet browser to reveal Download ZIP and Install on Device (WebUSB).",
+            "AI Studio Downloads: Enable 'Desktop site' on tablet to reveal Settings -> APK/AAB, Download ZIP, or WebUSB. Note: debug.keystore.base64 is hidden in AI Studio and omitted from ZIP exports, and AI Studio builds stay at versionCode 1.",
         ),
     )
 
     DocSectionCard(
-        title = "2. Sideload & Update mobant.apk",
+        title = "2. Sideload, Update & Troubleshooting",
         bullets = listOf(
-            "Tap mobant.apk in Android Files or start the upgrade from the Updates mini-app. If prompted about unknown apps, tap Settings -> Allow from this source -> go back -> Install.",
-            "Consistent CI signing lets future versions update in place without losing Workspace files, SAF folder pins, image edit recipes, or Tutorial projects.",
+            "Tap mobant.apk in Files, browser Downloads, or Obtainium. If prompted about unknown apps, tap Settings -> Allow from this source -> go back -> Install.",
+            "Play Protect or Samsung Auto Blocker: Tap More details -> Install anyway for Play Protect, or temporarily pause Settings -> Security and privacy -> Auto Blocker on Galaxy Tabs.",
+            "Forced uninstall on update: Check that DEBUG_KEYSTORE_BASE64 is a Repository secret (not Environment secret) and SHA256 matches in Actions logs. Also avoid downgrading from GitHub (1.0.<run>) to AI Studio (versionCode 1).",
+            "Consistent CI signing lets future GitHub Releases update in place without losing Workspace files, SAF folder pins, image edit recipes, or Tutorial projects.",
             "Optional local build commands:",
         ),
     )
@@ -201,6 +203,15 @@ private fun UserGuideSection() {
     )
 
     DocSectionCard(
+        title = "Browser Mini-App (Web Capture & Media Downloads)",
+        bullets = listOf(
+            "Snap to Tutorials: Pinned Active Tutorial Quick-Snap bar saves viewport PNGs (Snap) or sequential sections (Snap & Scroll) with optional URL attribution, duplicate skip, and offline PII checks.",
+            "Media Scanner & Downloads: Tap Find Media to batch-download images, video, audio, or file links via OkHttp straight into /imports/downloads, or long-press any image/link.",
+            "Safe Browsing & Privacy: HTTPS-first URL guard, cleartext HTTP prompt, up to 3 lightweight tabs, Room bookmarks & download history, Desktop View toggle, Privacy Mode, and 1-tap Clear Cookies.",
+        ),
+    )
+
+    DocSectionCard(
         title = "Updates Mini-App (GitHub Releases)",
         bullets = listOf(
             "Auto-configured from DEFAULT_GITHUB_REPO in CI builds, or set any public owner/repo URL manually.",
@@ -214,15 +225,16 @@ private fun DeveloperGuideSection() {
     DocSectionCard(
         title = "Architecture & Android 17+ (API 37) Compliance",
         bullets = listOf(
-            "Plugin Registry: 7 registered MiniAppModule entries (including ImageEditorMiniAppModule) auto-wire navigation, Hub cards, badges, and routing.",
+            "Plugin Registry: Registered MiniAppModule entries (including BrowserMiniAppModule) auto-wire navigation, Hub cards, badges, and routing.",
             "Adaptive UI: NavigationSuiteScaffold + BoxWithConstraints split-pane (>=720dp) and sidebar (<360dp) layouts support Android 17+ unrestricted resizability.",
+            "Browser Mini-App (0 MB APK Added): Built-in WebView with strict WebSettings (no file/content access, no JS bridge, Safe Browsing on API 26+), pure-Kotlin BrowserUrlAndMediaUtils, one-shot DOM media scan, and OkHttp downloads to /imports/downloads.",
             "Tutorials UX & Immersive Player: TutorialWorkspaceMode switches between TutorialRecordingPanel and Edit mode; TutorialSlideshowPlayer + TutorialSlideshowOverlays combine instant far-jumps, scrubber, Overview Grid, zoom gestures, WindowInsetsControllerCompat fullscreen, and FLAG_KEEP_SCREEN_ON with DisposableEffect cleanup.",
             "Smart Capture Pipeline: TutorialCaptureService handles ACTION_UPDATE_SMART_CONFIG live, running PerceptualFrameHasher (system-bar mask, blank/settle/diff) + RollingSignatureWindow (A→B→A revisit detection).",
             "Triage & Offline OCR: TutorialSlideTriage runs two-pass slide analysis; OcrAndRedactionEngine wraps bundled ML Kit Text Recognition 16.0.1 + pure-Kotlin regex PII classifier and redactor (reused by ImageBatchProcessor).",
-            "Persistence (Room v11 + KSP): MIGRATION_9_10 added normalized safeZone* columns and MIGRATION_10_11 added tutorial_steps.level (0–100, default 0) alongside workspace_artifacts, pinned_folders, handoff_events, tutorial_projects, image_edit_recipes, pdf_edit_recipes, text_documents, and remote_* tables.",
+            "Persistence (Room v15 + KSP): MIGRATION_14_15 added browser_bookmarks and browser_downloads alongside tutorial_steps (through v14 subject cutouts), image_edit_recipes, pdf_edit_recipes, text_documents, and remote_* tables.",
             "Slide Levels & Cropped Free-Zone ZIP: SlideLevel & FreeZoneCropMath centralize rounding, clamping, and >=1x1 safe crop bounds; TutorialCroppedZoneZipExporter streams EXIF-aware PNG/JPEG crops + mobant.cropped_zones/v1 index.json with immediate bitmap recycling; PdfRepoHashAndJson appends |L<n> only when level != 0 for backward-compatible hashes.",
-            "CI/CD & Testing: .github/workflows/build-apk.yml runs Node.js 24 actions and Gradle 9.9.4; MobantSmartCapturePhase12Test runs with @GraphicsMode(NATIVE) in Robolectric alongside SlideLevelAndCropExportTest and PdfRepoCodecTest.",
-            "Full documentation: See docs/DEVELOPER_GUIDE.md in the repository.",
+            "CI/CD & Testing: .github/workflows/build-apk.yml runs Node.js 24 actions, Gradle 9.9.4, and fail-closed DEBUG_KEYSTORE_BASE64 signing (keytool SHA256 verification; fails instead of random key generation). BrowserUrlAndMediaUtilsTest runs pure-JVM alongside Robolectric tests.",
+            "Full documentation: See docs/DEVELOPER_GUIDE.md and docs/BROWSER_MINI_APP_PLAN.md in the repository.",
         ),
     )
 
@@ -244,7 +256,8 @@ private fun AgentContractSection() {
         bullets = listOf(
             "App Identity: MOBANT (applicationId com.aistudio.mobant.k7vpxm, namespace com.example).",
             "Plugin & Handoff Protocol: Register new mini-apps via MiniAppModule; route cross-app jumps through MobantViewModel and log HandoffEventEntity.",
-            "Storage, FGS & Migration Invariants: Never request MANAGE_EXTERNAL_STORAGE or READ_MEDIA_*; keep startForeground() before getMediaProjection(); Room is at v11 (MIGRATION_1_2..MIGRATION_10_11) with explicit migrations only.",
+            "Storage, FGS & Migration Invariants: Never request MANAGE_EXTERNAL_STORAGE or READ_MEDIA_*; keep startForeground() before getMediaProjection(); Room is at v15 (MIGRATION_1_2..MIGRATION_14_15) with explicit migrations only.",
+            "Browser Security: Enforce HTTPS-first validation, disable file/content access and JS bridges in WebView, and confine OkHttp downloads inside /imports/downloads.",
             "Offline ML Kit & Redaction: Use bundled text-recognition:16.0.1 locally; keep PII regex helpers pure Kotlin; Redact writes a new timestamped PNG so Coil reloads automatically.",
             "CI & APK Size Guardrails: Keep GitHub Actions on Node.js 24 tags, local gradle-wrapper.properties at 9.3.1, and preserve opt-in -PmobantAbiFilters / -PmobantCompressNativeLibs flags (CI ~34 MB arm64-v8a; local universal).",
             "Optional Cloud AI Extension: When requested, use Firebase AI Logic (Firebase.ai) + App Check with gemini-4-hydrogen (ThinkingLevel.LOW) and gemini-3.5-flash-lite fallback after local triage & redaction.",
@@ -257,7 +270,7 @@ private fun CostAnalysisSection() {
     DocSectionCard(
         title = "Annual AI Cost Estimation (300 Active Days/Yr)",
         bullets = listOf(
-            "Current On-Device Baseline (CameraX, ZXing QR, Image Editor & Batch Processor, Smart Capture/Triage, Bundled ML Kit OCR & PII Redaction, zip4j, PDF/ZIP/Cropped-Zone Export, Room v11, Updater): $0 / year.",
+            "Current On-Device Baseline (CameraX, ZXing QR, Browser, Image Editor & Batch Processor, Smart Capture/Triage, Bundled ML Kit OCR & PII Redaction, zip4j, PDF/ZIP/Cropped-Zone Export, Room v15, Updater): $0 / year.",
             "Firebase AI Logic SDK + App Check: $0 platform markup (pay only for underlying Gemini tokens).",
             "Solo Operator (15 AI ops/day = 4,500/yr): $0/yr on AI Studio Free Tier, ~$4.29/yr on Flash-Lite, ~$11.60-$23.19/yr on Flash, ~$34.32/yr on Pro.",
             "5-User Team (100 AI ops/day = 30,000/yr): ~$28.33/yr on Flash-Lite, ~$76.47-$152.93/yr on Flash, ~$226.56/yr on Pro.",

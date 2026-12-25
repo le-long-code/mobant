@@ -368,6 +368,7 @@ object ProfileFeatureResolver {
      */
     val DEFAULT_LAUNCH_ORDER: List<MiniAppId> = listOf(
         MiniAppId.TUTORIALS,
+        MiniAppId.BROWSER,
         MiniAppId.FILES,
         MiniAppId.TEXT_EDITOR,
         MiniAppId.IMAGE_EDITOR,

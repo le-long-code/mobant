@@ -63,6 +63,9 @@ MainActivity (enableEdgeToEdge + MobantTheme + Intent deep-link routing)
               │                               CameraTutorialCaptureDialog, VideoFrameExtractorDialog,
               │                               LiveCaptureControlCard, TutorialTriageDialog,
               │                               SpotlightCalloutOverlay)
+              ├── BrowserMiniAppModule     -> BrowserMiniAppScreen (BrowserController,
+              │                               BrowserWebViewHost, BrowserSidePane,
+              │                               BrowserToolbars)
               ├── UpdatesMiniAppModule     -> UpdaterMiniAppScreen (badge via hasBadge(), UpdaterController)
               └── DocsMiniAppModule        -> GuideDocsMiniAppScreen
                     ▲
@@ -70,13 +73,13 @@ MainActivity (enableEdgeToEdge + MobantTheme + Intent deep-link routing)
               MobantViewModel
                     ▲
       ┌─────────────┼──────────────────────┬─────────────────────────────────┐
-MobantRepository  TutorialRepository   AppUpdateManager       Capture, Triage & OCR Pipeline
-  ├── MobantDatabase (Room v11 + KSP)  ├── GitHub Releases    ├── TutorialCaptureService
-  │   ├── workspace_artifacts          │   API + SemVer/code  ├── TutorialCaptureTileService
-  │   ├── pinned_folders               ├── Streaming APK dl   ├── TutorialCaptureController
-  │   ├── handoff_events               └── FileProvider handoff├── PerceptualFrameHasher (dHash + mask)
-  │   ├── tutorial_projects (v2->v3, v6)                      ├── RollingSignatureWindow (A->B->A)
-  │   ├── tutorial_steps (v4->v5, v9->v11)                    ├── TutorialSlideTriage (batch analysis)
+MobantRepository  TutorialRepository   BrowserRepository      Capture, Triage & OCR Pipeline
+  ├── MobantDatabase (Room v15 + KSP)  ├── BrowserDownloadEng.├── TutorialCaptureService
+  │   ├── workspace_artifacts          │   (OkHttp -> /imports├── TutorialCaptureTileService
+  │   ├── pinned_folders               │    /downloads)       ├── TutorialCaptureController
+  │   ├── handoff_events               └── browser_bookmarks  ├── PerceptualFrameHasher (dHash + mask)
+  │   ├── tutorial_projects (v2->v3, v6)   browser_downloads  ├── RollingSignatureWindow (A->B->A)
+  │   ├── tutorial_steps (v4->v5, v9->v14)                    ├── TutorialSlideTriage (batch analysis)
   │   ├── image_edit_recipes (v3->v4)                         ├── OcrAndRedactionEngine (ML Kit 16.0.1)
   │   ├── pdf_edit_recipes (v6->v7)                           ├── TextFreeSafeZoneSolver + SlideLevel
   │   ├── text_documents (v7->v8)                             ├── VideoFrameExtractor
@@ -90,7 +93,7 @@ MobantRepository  TutorialRepository   AppUpdateManager       Capture, Triage & 
 
 ---
 
-## 4. Database Schema & Migrations (`MobantDatabase`, v13)
+## 4. Database Schema & Migrations (`MobantDatabase`, v15)
 
 - **v1 → v2 (`MIGRATION_1_2`):** Added `tutorial_projects` and `tutorial_steps` (with `FOREIGN KEY ... ON DELETE CASCADE` and index on `tutorialId`).
 - **v2 → v3 (`MIGRATION_2_3`):** Added `captureIntervalMs` (`INTEGER NOT NULL DEFAULT 10000`, clamped to `100L..60_000L`) to `tutorial_projects`.
@@ -104,7 +107,10 @@ MobantRepository  TutorialRepository   AppUpdateManager       Capture, Triage & 
 - **v10 → v11 (`MIGRATION_10_11`):** Added `level` (`INTEGER NOT NULL DEFAULT 0`) to `tutorial_steps` to persist each slide's `0–100` open-surface score.
 - **v11 → v12 (`MIGRATION_11_12`):** Added `extraSafeZonesJson` (`TEXT NOT NULL DEFAULT ''`) to `tutorial_steps` for multi-zone safe rectangles.
 - **v12 → v13 (`MIGRATION_12_13`):** Added `outlineLevel` (`INTEGER NOT NULL DEFAULT 0`, clamped `0..6`) and `isDivider` (`INTEGER NOT NULL DEFAULT 0`) to `tutorial_steps` for implicit slide tree hierarchy and chapter cover dividers.
+- **v13 → v14 (`MIGRATION_13_14`):** Added `subjectCutoutsJson` and `subjectCutoutStatus` to `tutorial_steps` for extracted subject cutout silhouettes.
+- **v14 → v15 (`MIGRATION_14_15`):** Added `browser_bookmarks` (unique index on `url`) and `browser_downloads` to support the built-in **Browser** mini-app (`BrowserRepository` + `BrowserDownloadEngine`).
 - **Key DAO / Repository Additions:**
+  - `BrowserBookmarkDao` / `BrowserDownloadDao` & `BrowserRepository` (wired via `AppContainer.browserRepository`): reactive bookmark & download history, safe URL normalization (`BrowserUrlAndMediaUtils`), one-shot DOM media scan parser, and OkHttp streaming to `/imports/downloads` with canonical path-traversal checks and 250 MB safety cap.
   - `TutorialDao`: `deleteStepsByIds(stepIds)`, `updateStepsIncluded(stepIds, isIncluded)`, `updateStepOcr(stepId, ocrText, ocrStatus)`, `updateStepSafeZoneAndLevel(...)`, `updateStepLevel(...)`, `updateStepOutline(...)`
   - `TutorialRepository`: `addCapturedFrameStep(...)` (optional `focusX/Y/Width/Height`), `setStepsIncluded(...)`, `deleteStepsByIds(...)` (with re-indexing), `updateStepOcr(...)`, `applyAutoFocusSuggestions(...)`, `replaceStepWithRedactedBitmap(...)` (writes a new timestamped `redacted_<stepId>_<ts>.png` so Coil reloads cleanly without cache-bust tokens, resetting `level = 0`), clamped `updateStep(..., level, outlineLevel, isDivider)`, `updateStepSafeZoneAndLevel(...)`, `updateStepLevel(...)`, `updateStepOutline(...)`, `moveStepSubtree(...)`, `deleteHeadingKeepSlides(...)`, `deleteSubtree(...)`, `setSubtreeIncluded(...)`, and `shiftSubtreeOutlineLevel(...)`.
 - **Rule:** Never fall back to destructive migrations—always add an explicit `Migration(x, y)` and register it in `.addMigrations(...)`.
@@ -190,6 +196,46 @@ All actions run natively on **Node.js 24** (no Node.js 20 deprecation warnings):
 | Gradle Setup & Cache | `gradle/actions/setup-gradle` | `@v6` (`gradle-version: "9.9.4"`) |
 | APK Artifact Upload | `actions/upload-artifact` | `@v7` |
 | Release Publish | GitHub CLI (`gh release`) | Runner pre-installed |
+
+### Consistent APK Signing (`DEBUG_KEYSTORE_BASE64`)
+
+`.github/workflows/build-apk.yml` restores `debug.keystore` using this strict precedence order and **fails loudly** instead of generating a random throwaway key (which breaks in-place tablet updates):
+
+1. **`secrets.DEBUG_KEYSTORE_BASE64` (recommended, Repository secret)** — passed via `env:`, stripped of whitespace (`tr -d '[:space:]'`), and base64-decoded to `debug.keystore`.
+2. **`debug.keystore.base64` file at repo root** — fallback if present (note: AI Studio hides this file in the UI and omits it from ZIP exports).
+3. **Existing `debug.keystore` on disk** — retained if already present.
+4. **Hard error (`exit 1`)** — stops the build with setup instructions if no keystore source is found.
+
+After restoring, the workflow runs `keytool -list -v` and prints only `Alias name:` and the public `SHA256:` fingerprint so you can verify every release shares the exact same signing identity.
+
+> **Repository Secret vs. Environment Secret:** Store `DEBUG_KEYSTORE_BASE64` under **Settings → Secrets and variables → Actions → Repository secrets**—*not* Environment secrets. The `build-apk` job does not declare `environment:`, so Environment secrets resolve to empty strings.
+
+#### One-Time Setup via GitHub Codespaces (Works from a Tablet)
+
+1. Open your repo on GitHub → **Code → Codespaces → Create codespace on main**.
+2. Generate a permanent debug keystore:
+   ```bash
+   keytool -genkeypair -keystore /tmp/debug.keystore \
+     -storepass android -alias androiddebugkey -keypass android \
+     -keyalg RSA -keysize 2048 -validity 10000 \
+     -dname "CN=Android Debug,O=Android,C=US"
+   ```
+3. Save it to **`DEBUG_KEYSTORE_BASE64`** using either method:
+   - **Copy & paste via editor (most reliable):**
+     ```bash
+     base64 -w 0 /tmp/debug.keystore > /tmp/debug.keystore.b64 && code /tmp/debug.keystore.b64
+     ```
+     Select all, copy, and paste into **Settings → Secrets and variables → Actions → Repository secrets → `DEBUG_KEYSTORE_BASE64`**.
+   - **Upload via `gh` CLI:** Codespaces injects a restricted `GITHUB_TOKEN` that fails with `failed to fetch public key` when writing secrets. Unset it first so `gh` uses your own login:
+     ```bash
+     unset GITHUB_TOKEN
+     gh auth login
+     base64 -w 0 /tmp/debug.keystore | gh secret set DEBUG_KEYSTORE_BASE64 --repo <owner>/<repo>
+     ```
+4. Clean up temporary files (`rm -f /tmp/debug.keystore /tmp/debug.keystore.b64`) and delete the Codespace. Never commit the keystore to a public repo or paste its raw base64 contents into chat logs.
+5. Uninstall any older APK signed with a different key **once**; all subsequent GitHub Releases will update in place.
+
+> **Versioning & Cross-Source Caveat:** `app/build.gradle.kts` sets `versionCode = GITHUB_RUN_NUMBER` on GitHub Actions (`1.0.<run>`) and defaults to `1` (`1.0`) in AI Studio builds. Android blocks downgrades, so an AI Studio APK cannot update over a higher-numbered GitHub Release without uninstalling first, and moving to a brand-new GitHub repo resets `GITHUB_RUN_NUMBER` to `1`. Never commit or modify the local `debug.keystore` or `debug.keystore.base64` managed by AI Studio.
 
 ### Local Build & Test Commands
 

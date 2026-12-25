@@ -4,9 +4,11 @@ import android.app.Application
 import com.example.core.miniapp.HandoffRouter
 import com.example.core.miniapp.MiniAppId
 import com.example.data.local.WorkspaceArtifactEntity
+import com.example.data.repository.BrowserRepository
 import com.example.data.repository.MobantRepository
 import com.example.data.repository.TutorialRepository
 import com.example.data.storage.WorkspaceStorageEngine
+import com.example.ui.browser.BrowserController
 import com.example.ui.editor.BatchImageOperationsController
 import com.example.ui.editor.ImageEditorController
 import com.example.ui.files.ArchiveOperationsController
@@ -28,6 +30,7 @@ internal class MobantViewModelGraph(
     scope: CoroutineScope,
     repository: MobantRepository,
     tutorialRepository: TutorialRepository,
+    browserRepository: BrowserRepository,
     navigateTo: (MiniAppId) -> Unit,
     emitMessage: (UiMessage) -> Unit,
     activeTargetFolderProvider: () -> String,
@@ -154,6 +157,24 @@ internal class MobantViewModelGraph(
         emitMessage = emitMessage,
     )
 
+    val browserController: BrowserController = BrowserController(
+        scope = scope,
+        browserRepository = browserRepository,
+        tutorialRepository = tutorialRepository,
+        onOpenTutorialStep = { tutorialId, stepId ->
+            tutorialsController.selectTutorialProject(tutorialId)
+            tutorialsController.selectTutorialStep(stepId)
+            navigateTo(MiniAppId.TUTORIALS)
+        },
+        onEditTutorialStep = { step ->
+            handoffCoordinator.handoffEditTutorialStepImage(step, fromMiniApp = "Browser")
+        },
+        onOpenDownloadedArtifact = { artifactId, folderName, mimeType ->
+            handoffCoordinator.handoffOpenDownloadedBrowserArtifact(artifactId, folderName, mimeType)
+        },
+        emitMessage = emitMessage,
+    )
+
     val handoffCoordinator: MobantHandoffCoordinator = MobantHandoffCoordinator(
         scope = scope,
         repository = repository,
@@ -165,6 +186,7 @@ internal class MobantViewModelGraph(
         textEditorController = textEditorController,
         tutorialsController = tutorialsController,
         remoteServersController = remoteServersController,
+        browserController = browserController,
         artifactsProvider = artifactsProvider,
         isTextReadable = isTextReadable,
     )

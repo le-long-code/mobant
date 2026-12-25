@@ -1,6 +1,6 @@
 # MOBANT User Guide & Tablet APK Installation
 
-Welcome to **MOBANT** (*Mobile Assistant for Agent Native Teams*). This guide explains how to install and update the MOBANT APK on your Android tablet and how to use all embedded mini-apps: **Hub**, **Camera & QR**, **File Manager**, **Image Editor**, **Tutorials**, **Updates**, and **Guide & Docs**.
+Welcome to **MOBANT** (*Mobile Assistant for Agent Native Teams*). This guide explains how to install and update the MOBANT APK on your Android tablet and how to use all embedded mini-apps: **Hub**, **Camera & QR**, **File Manager**, **Image Editor**, **Tutorials**, **Browser**, **Updates**, and **Guide & Docs**.
 
 ---
 
@@ -10,19 +10,30 @@ Google AI Studio previews Android apps in a cloud emulator and does not always s
 
 1. **Method A — Push to GitHub + Direct APK Release (Recommended for Tablets)**
    - Push this project to GitHub using the **GitHub** workspace action in Google AI Studio.
-   - `.github/workflows/build-apk.yml` automatically builds a download-optimized **`arm64-v8a` `mobant.apk` (~34 MB, compressed native libs + offline ML Kit OCR included)** with **Gradle 9.9.4** and Node.js 24-native GitHub Actions, signs it consistently using `debug.keystore.base64`, increments the version (`1.0.<run>`), embeds `DEFAULT_GITHUB_REPO`, and publishes directly to **GitHub Releases**. *(For older 32-bit `armeabi-v7a` tablets, see the ABI note in `docs/DEVELOPER_GUIDE.md`.)*
-   - **In-App Updates:** Open the **Updates** mini-app inside MOBANT to automatically detect new releases, read release notes, and launch 1-tap upgrades.
+   - Add a **Repository secret** (not an Environment secret) named **`DEBUG_KEYSTORE_BASE64`** under **Settings → Secrets and variables → Actions → Repository secrets**. See [Developer Guide §7](DEVELOPER_GUIDE.md#7-github-actions-cicd-githubworkflowsbuild-apkyml) for the one-time setup command.
+   - `.github/workflows/build-apk.yml` automatically builds a download-optimized **`arm64-v8a` `mobant.apk` (~34 MB, compressed native libs + offline ML Kit OCR included)** with **Gradle 9.9.4** and Node.js 24-native GitHub Actions, signs it consistently from `DEBUG_KEYSTORE_BASE64` (falling back to `debug.keystore.base64` if present, and failing clearly instead of generating a random key), increments the version (`1.0.<run>`), embeds `DEFAULT_GITHUB_REPO`, prints the `SHA256` fingerprint in the build log, and publishes directly to **GitHub Releases**. *(For older 32-bit `armeabi-v7a` tablets, see the ABI note in `docs/DEVELOPER_GUIDE.md`.)*
    - **Browser 1-Tap Bookmark:** Bookmark `https://github.com/<your-user>/<your-repo>/releases/latest/download/mobant.apk` on your tablet to fetch the newest build directly.
    - **Obtainium Auto-Updater:** Install [Obtainium](https://obtainium.im/) and add your GitHub repository URL for automatic release checks.
 2. **Method B — Publish / Google Play Internal Testing**
    - Use the **Publish** panel in Google AI Studio to check available deployment tracks.
-3. **Method C — Desktop Site / WebUSB / Export ZIP**
-   - Enable **Desktop site** in Chrome/Edge on your tablet if toolbar icons are hidden, exposing **Download ZIP** and **Install on Device** (WebUSB).
+3. **Method C — Google AI Studio Settings Menu / Desktop Site / WebUSB**
+   - Enable **Desktop site** in Chrome/Edge on your tablet if toolbar icons are hidden, then open **Settings** to generate an **APK/AAB**, **Download ZIP**, or **Install on Device** (WebUSB).
+   - **Note:** AI Studio hides `debug.keystore.base64` from the file explorer and omits it from ZIP exports. Also, AI Studio builds always use `versionCode = 1` (`1.0`), so they cannot update over a higher-numbered GitHub Release (`1.0.<run>`) without uninstalling first.
 
 ### Sideloading & Updating `mobant.apk`
-1. Tap the downloaded `mobant.apk` (or start the upgrade from **Updates** / Obtainium).
+1. Tap the downloaded `mobant.apk` from **Files**, browser **Downloads**, or **Obtainium**.
 2. If prompted with *"For your security, your tablet isn't allowed to install unknown apps from this source"*, tap **Settings** → toggle **Allow from this source** → return.
-3. Tap **Install** (or **Update**). Consistent CI signing lets future versions update **in place** without losing Workspace files, SAF folder pins, saved image edit recipes, or Tutorial projects.
+3. Tap **Install** (or **Update**). Consistent CI signing lets future GitHub Releases update **in place** without losing Workspace files, SAF folder pins, saved image edit recipes, or Tutorial projects.
+
+### Troubleshooting Blocked Installs & Forced Uninstalls
+- **Unknown apps blocked:** Go to **Settings → Apps → Special app access → Install unknown apps** and enable it for the app opening the APK (Chrome, Files, Obtainium, etc.).
+- **Google Play Protect warning:** Tap **More details** → **Install anyway**. If blocked outright, temporarily disable **Play Store → Profile → Play Protect → Settings → Scan apps with Play Protect**, install, then re-enable it.
+- **Samsung Auto Blocker (Galaxy Tabs):** Temporarily turn off **Settings → Security and privacy → Auto Blocker**, install the APK, then turn it back on.
+- **Can't update without uninstalling ("package conflicts with an existing package" / "App not installed"):**
+  - **Different signing key:** Verify the **Restore consistent debug.keystore for debugConfig signing** step in your GitHub Actions run says `Restoring debug.keystore from DEBUG_KEYSTORE_BASE64 secret...` and prints the same `SHA256` fingerprint on every build. After switching to a consistent secret, uninstall the old copy **once** (export anything you want to keep first); all future updates will install in place.
+  - **Version downgrade:** Android blocks installing a lower `versionCode` over a higher one (for example, an AI Studio build at `1` over a GitHub Release at `5`, or moving to a fresh repo where run numbers reset to `1`).
+- **Incompatible tablet:** The GitHub Release `mobant.apk` targets 64-bit **`arm64-v8a`** tablets; older 32-bit tablets will reject it. Also confirm the download finished completely.
+- **Installing from inside MOBANT:** MOBANT does not currently declare `REQUEST_INSTALL_PACKAGES`, so launch downloaded APKs from **Files**, browser **Downloads**, or **Obtainium**.
 
 > **Least-Privilege Permissions:** MOBANT never requests invasive "All files access" or broad media-library permissions. It asks for **Camera** only when opening Camera/Camera Stream, **Microphone** only when enabling audio in Video mode, and **Notifications** only when starting live screen capture so you can access Snap Now / Pause / Stop controls.
 
@@ -176,3 +187,21 @@ Organize large tutorial decks into collapsible sections using HTML-style implici
 - **Repository Tracking:** Auto-populated from `BuildConfig.DEFAULT_GITHUB_REPO` on CI builds, or enter any public `owner/repo` slug / GitHub URL manually.
 - **Auto-Check & Navigation Badge:** Compares installed version code / SemVer against the latest GitHub Release (ignoring drafts) and shows a badge on the **Updates** nav item when a newer build is ready.
 - **Upgrade Options:** Inspect release notes per version, download `mobant.apk` directly with progress tracking, save a copy into the Workspace, launch **1-tap APK upgrade**, or open Releases in your browser (useful for private repos or API rate limits).
+
+---
+
+## 8. Browser Mini-App (Web Capture & Media Downloads)
+
+- **Safe Browsing & Lightweight Tabs:** Opens `https://` pages by default (with a confirmation dialog before unencrypted `http://` links) and blocks unsafe external/script schemes. Keep up to **3 lightweight tabs** open simultaneously to conserve tablet RAM.
+- **Snap Webpages Directly to Tutorial Slides:** Use the pinned **Active Tutorial Quick-Snap Bar** to pick a target deck (or auto-create one), see the current `#N` step count, and tap:
+  - **Snap** — Saves the current viewport as a PNG slide in the deck.
+  - **Snap & Scroll** — Captures the viewport and scrolls down automatically for multi-step documentation pages.
+  - **URL Note Toggle** — Appends `Source: <Title> (<URL>)` to slide notes when enabled.
+  - **Duplicate & PII Checks:** Skips accidental duplicate snaps using `PerceptualFrameHasher` and runs an offline sensitive-text check with a post-capture banner to **Edit** or **View** the new slide.
+- **Download Multimedia from Pages & Links:**
+  - **Direct Links & Long-Press:** Tap file download links or long-press any image/link to download directly into `/imports/downloads` (zero extra storage permissions needed).
+  - **Find Media Scanner:** Tap the **Media** icon to run an on-demand page scan listing `<img>`, `<video>`, `<audio>`, `<source>`, and media anchor links. Filter by type, multi-select, and batch-download straight to the Workspace.
+  - **Automatic Artifact Registration:** Completed downloads appear immediately in **File Manager**, and tapping **Open** routes images to **Image Editor**, PDFs to **PDF Studio**, and text files to **Text Studio**.
+- **Bookmarks, Desktop View & Privacy Mode:** Save/manage bookmarks in the **Inspector Panel** (split-pane on tablets `>= 720dp`, bottom sheet on phones), toggle **Desktop Site View** for wide dashboards, enable **Privacy Mode** to disable cookies, or tap **Clear Cookies & Cache** in one click.
+- **QR Code Handoff:** When scanning a URL QR code in **Camera & QR**, tap **Browser** to open it directly inside MOBANT.
+

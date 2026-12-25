@@ -259,4 +259,21 @@ object MobantMiniAppAccents {
             shortLabel = "Servers",
         ),
     )
+
+    val Browser = MiniAppAccentPalette(
+        light = MiniAppAccentTokens(
+            containerStart = Color(0xFF2563EB),
+            containerEnd = Color(0xFF0EA5E9),
+            iconTint = Color.White,
+            softChipBg = Color(0xFFEFF6FF),
+            shortLabel = "Browser",
+        ),
+        dark = MiniAppAccentTokens(
+            containerStart = Color(0xFF1D4ED8),
+            containerEnd = Color(0xFF0284C7),
+            iconTint = Color.White,
+            softChipBg = Color(0xFF1E3A8A).copy(alpha = 0.55f),
+            shortLabel = "Browser",
+        ),
+    )
 }

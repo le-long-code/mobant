@@ -9,6 +9,7 @@
     <string name="nav_text_editor">Text Studio</string>
     <string name="nav_remote_servers">Servers</string>
     <string name="nav_tutorials">Tutorials</string>
+    <string name="nav_browser">Browser</string>
     <string name="nav_updates">Updates</string>
     <string name="nav_docs">Guide &amp; Docs</string>
     <string name="nav_profile">Profile</string>

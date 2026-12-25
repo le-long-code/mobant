@@ -9,6 +9,7 @@ enum class MiniAppId(val route: String) {
     TEXT_EDITOR("text_editor"),
     REMOTE_SERVERS("remote_servers"),
     TUTORIALS("tutorials"),
+    BROWSER("browser"),
     UPDATES("updates"),
     DOCS("docs"),
     PROFILE_SETTINGS("profile_settings"),
@@ -34,6 +35,7 @@ object MiniAppRegistry {
     val modules: List<MiniAppModule> = listOf(
         HubMiniAppModule,
         TutorialsMiniAppModule,
+        BrowserMiniAppModule,
         FilesMiniAppModule,
         ImageEditorMiniAppModule,
         PdfEditorMiniAppModule,
@@ -132,5 +134,14 @@ sealed interface HandoffAction {
         override val artifactName: String = fileName
         override val shouldNavigate: Boolean = false
         override val shouldLog: Boolean = false
+    }
+
+    data class OpenUrlInBrowser(
+        val url: String,
+        val fromMiniApp: String,
+    ) : HandoffAction {
+        override val targetMiniApp: MiniAppId = MiniAppId.BROWSER
+        override val actionLabel: String = "Open URL in Browser"
+        override val artifactName: String = url.take(64)
     }
 }

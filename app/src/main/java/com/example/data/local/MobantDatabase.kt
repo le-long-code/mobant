@@ -22,8 +22,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SshSnippetEntity::class,
         HttpsPresetEntity::class,
         RemoteActivityLogEntity::class,
+        BrowserBookmarkEntity::class,
+        BrowserDownloadEntity::class,
     ],
-    version = 14,
+    version = 15,
     exportSchema = false,
 )
 abstract class MobantDatabase : RoomDatabase() {
@@ -39,6 +41,8 @@ abstract class MobantDatabase : RoomDatabase() {
     abstract fun sshSnippetDao(): SshSnippetDao
     abstract fun httpsPresetDao(): HttpsPresetDao
     abstract fun remoteActivityLogDao(): RemoteActivityLogDao
+    abstract fun browserBookmarkDao(): BrowserBookmarkDao
+    abstract fun browserDownloadDao(): BrowserDownloadDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -341,6 +345,44 @@ abstract class MobantDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `browser_bookmarks` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `url` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `folder` TEXT NOT NULL,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        `updatedAtEpochMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_browser_bookmarks_url` ON `browser_bookmarks` (`url`)",
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `browser_downloads` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `url` TEXT NOT NULL,
+                        `fileName` TEXT NOT NULL,
+                        `mimeType` TEXT NOT NULL,
+                        `sizeBytes` INTEGER NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `errorMessage` TEXT NOT NULL,
+                        `artifactId` INTEGER,
+                        `relativePath` TEXT NOT NULL,
+                        `sourcePageUrl` TEXT NOT NULL,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        `completedAtEpochMs` INTEGER
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: MobantDatabase? = null
 
@@ -365,6 +407,7 @@ abstract class MobantDatabase : RoomDatabase() {
                         MIGRATION_11_12,
                         MIGRATION_12_13,
                         MIGRATION_13_14,
+                        MIGRATION_14_15,
                     )
                     .build()
                     .also { INSTANCE = it }

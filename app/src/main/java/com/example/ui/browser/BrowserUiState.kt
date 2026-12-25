@@ -1,0 +1,111 @@
+package com.example.ui.browser
+
+import com.example.data.browser.BrowserMediaCandidate
+import com.example.data.browser.BrowserMediaKind
+import com.example.data.browser.BrowserUrlAndMediaUtils
+import com.example.data.local.BrowserBookmarkEntity
+import com.example.data.local.BrowserDownloadEntity
+import com.example.data.local.TutorialStepEntity
+
+enum class BrowserSideTab(val label: String) {
+    MEDIA("Media"),
+    BOOKMARKS("Bookmarks"),
+    DOWNLOADS("Downloads"),
+}
+
+data class BrowserTabState(
+    val id: String,
+    val url: String = BrowserUrlAndMediaUtils.DEFAULT_HOME_URL,
+    val title: String = "New Tab",
+    val isLoading: Boolean = false,
+    val progress: Int = 0,
+    val canGoBack: Boolean = false,
+    val canGoForward: Boolean = false,
+    val allowCleartextForTab: Boolean = false,
+    val lastError: String? = null,
+)
+
+data class BrowserDownloadProgress(
+    val downloadedBytes: Long,
+    val totalBytes: Long,
+)
+
+data class BrowserCaptureFeedback(
+    val tutorialId: Long,
+    val step: TutorialStepEntity,
+    val stepNumber: Int,
+    val sensitiveCount: Int,
+    val capturedAtMs: Long = System.currentTimeMillis(),
+)
+
+data class BrowserPendingUrlCommand(
+    val tabId: String,
+    val url: String,
+    val nonce: Long = System.nanoTime(),
+)
+
+enum class BrowserWebAction {
+    BACK,
+    FORWARD,
+    RELOAD,
+    STOP,
+    SCAN_MEDIA,
+    CAPTURE_VIEWPORT,
+    CAPTURE_AND_SCROLL,
+    CLEAR_SESSION,
+}
+
+data class BrowserPendingAction(
+    val tabId: String,
+    val action: BrowserWebAction,
+    val nonce: Long = System.nanoTime(),
+)
+
+data class BrowserUiState(
+    val tabs: List<BrowserTabState> = listOf(BrowserTabState(id = "tab_1")),
+    val activeTabId: String = "tab_1",
+    val addressBarText: String = BrowserUrlAndMediaUtils.DEFAULT_HOME_URL,
+    val isAddressFocused: Boolean = false,
+    val isDesktopMode: Boolean = false,
+    val isPrivacyMode: Boolean = false,
+    val appendSourceAttribution: Boolean = true,
+    val skipDuplicateScreenshots: Boolean = true,
+    val checkSensitiveTextOnCapture: Boolean = true,
+    val showQuickSnapBar: Boolean = true,
+    val selectedTutorialId: Long? = null,
+    val isCapturing: Boolean = false,
+    val lastCaptureFeedback: BrowserCaptureFeedback? = null,
+    val bookmarks: List<BrowserBookmarkEntity> = emptyList(),
+    val downloads: List<BrowserDownloadEntity> = emptyList(),
+    val downloadProgress: Map<Long, BrowserDownloadProgress> = emptyMap(),
+    val mediaCandidates: List<BrowserMediaCandidate> = emptyList(),
+    val selectedMediaUrls: Set<String> = emptySet(),
+    val mediaFilterKind: BrowserMediaKind? = null,
+    val isScanningMedia: Boolean = false,
+    val isPanelOpen: Boolean = false,
+    val activeSideTab: BrowserSideTab = BrowserSideTab.MEDIA,
+    val pendingCleartextUrl: String? = null,
+    val pendingUrlCommand: BrowserPendingUrlCommand? = null,
+    val pendingAction: BrowserPendingAction? = null,
+    val pendingLinkMenuUrl: String? = null,
+    val pendingLinkMenuLabel: String? = null,
+    val pendingLinkIsImage: Boolean = false,
+    val showBookmarkDialog: Boolean = false,
+    val sessionClearToken: Long = 0L,
+) {
+    val activeTab: BrowserTabState
+        get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
+
+    val isCurrentUrlBookmarked: Boolean
+        get() = bookmarks.any { it.url == activeTab.url }
+
+    val activeDownloadsCount: Int
+        get() = downloads.count { it.status == "DOWNLOADING" }
+
+    val filteredMediaCandidates: List<BrowserMediaCandidate>
+        get() = if (mediaFilterKind == null) {
+            mediaCandidates
+        } else {
+            mediaCandidates.filter { it.kind == mediaFilterKind }
+        }
+}

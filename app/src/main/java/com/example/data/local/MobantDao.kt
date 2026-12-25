@@ -323,4 +323,69 @@ interface RemoteActivityLogDao {
     suspend fun clearAll()
 }
 
+@Dao
+interface BrowserBookmarkDao {
+    @Query("SELECT * FROM browser_bookmarks ORDER BY updatedAtEpochMs DESC")
+    fun observeAll(): Flow<List<BrowserBookmarkEntity>>
+
+    @Query("SELECT * FROM browser_bookmarks WHERE url = :url LIMIT 1")
+    suspend fun getByUrl(url: String): BrowserBookmarkEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(bookmark: BrowserBookmarkEntity): Long
+
+    @Query("DELETE FROM browser_bookmarks WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM browser_bookmarks WHERE url = :url")
+    suspend fun deleteByUrl(url: String)
+}
+
+@Dao
+interface BrowserDownloadDao {
+    @Query("SELECT * FROM browser_downloads ORDER BY createdAtEpochMs DESC LIMIT 200")
+    fun observeAll(): Flow<List<BrowserDownloadEntity>>
+
+    @Query("SELECT * FROM browser_downloads WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): BrowserDownloadEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(download: BrowserDownloadEntity): Long
+
+    @Update
+    suspend fun update(download: BrowserDownloadEntity)
+
+    @Query(
+        """
+        UPDATE browser_downloads
+        SET status = :status,
+            sizeBytes = :sizeBytes,
+            mimeType = :mimeType,
+            fileName = :fileName,
+            artifactId = :artifactId,
+            relativePath = :relativePath,
+            errorMessage = :errorMessage,
+            completedAtEpochMs = :completedAtEpochMs
+        WHERE id = :id
+        """,
+    )
+    suspend fun updateCompletion(
+        id: Long,
+        status: String,
+        sizeBytes: Long,
+        mimeType: String,
+        fileName: String,
+        artifactId: Long?,
+        relativePath: String,
+        errorMessage: String,
+        completedAtEpochMs: Long?,
+    )
+
+    @Query("DELETE FROM browser_downloads WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM browser_downloads WHERE status != 'DOWNLOADING'")
+    suspend fun clearCompleted()
+}
+
 

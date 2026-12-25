@@ -11,6 +11,7 @@ import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.repository.MobantRepository
 import com.example.data.repository.TutorialRepository
 import com.example.data.storage.SafEntry
+import com.example.ui.browser.BrowserController
 import com.example.ui.editor.ImageEditorController
 import com.example.ui.pdfeditor.PdfEditorController
 import com.example.ui.pdfeditor.PdfWorkspaceMode
@@ -36,6 +37,7 @@ internal class MobantHandoffCoordinator(
     private val textEditorController: TextEditorController,
     private val tutorialsController: TutorialsController,
     private val remoteServersController: RemoteServersController,
+    private val browserController: BrowserController,
     private val artifactsProvider: () -> List<WorkspaceArtifactEntity>,
     private val isTextReadable: (mimeType: String, name: String) -> Boolean,
 ) {
@@ -231,6 +233,32 @@ internal class MobantHandoffCoordinator(
                 handoffEditWorkspacePdf(artifact, fromMiniApp = "Remote Servers")
             artifact != null && isTextReadable(artifact.mimeType, artifact.name) ->
                 handoffEditWorkspaceText(artifact, fromMiniApp = "Remote Servers")
+            else -> handoffOpenArtifactById(artifactId, folderName)
+        }
+    }
+
+    fun handoffOpenUrlInBrowser(url: String, fromMiniApp: String) {
+        browserController.openExternalUrlInBrowser(url)
+        handoffRouter.dispatch(
+            source = MiniAppId.HUB,
+            overrideSourceLabel = fromMiniApp,
+            action = HandoffAction.OpenUrlInBrowser(url = url, fromMiniApp = fromMiniApp),
+        )
+    }
+
+    fun handoffOpenDownloadedBrowserArtifact(
+        artifactId: Long,
+        folderName: String,
+        mimeType: String?,
+    ) {
+        val artifact = artifactsProvider().firstOrNull { it.id == artifactId }
+        when {
+            artifact != null && mimeType?.startsWith("image/") == true ->
+                handoffEditWorkspaceImage(artifact, fromMiniApp = "Browser")
+            artifact != null && mimeType == "application/pdf" ->
+                handoffEditWorkspacePdf(artifact, fromMiniApp = "Browser")
+            artifact != null && isTextReadable(artifact.mimeType, artifact.name) ->
+                handoffEditWorkspaceText(artifact, fromMiniApp = "Browser")
             else -> handoffOpenArtifactById(artifactId, folderName)
         }
     }

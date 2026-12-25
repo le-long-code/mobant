@@ -220,6 +220,7 @@ internal fun QrResultBanner(
     showPayloadType: Boolean = true,
     onCopy: () -> Unit,
     onSaveAndOpen: () -> Unit,
+    onOpenInBrowser: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     Card(
@@ -268,6 +269,14 @@ internal fun QrResultBanner(
                     Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Copy")
+                }
+                if (payloadType.equals("url", ignoreCase = true) && onOpenInBrowser != null) {
+                    OutlinedButton(
+                        onClick = onOpenInBrowser,
+                        modifier = Modifier.testTag("qr_open_browser_button"),
+                    ) {
+                        Text("Browser")
+                    }
                 }
                 Button(
                     onClick = onSaveAndOpen,
