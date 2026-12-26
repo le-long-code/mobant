@@ -434,11 +434,12 @@ private fun RepoEntryCard(
                     )
                 }
 
-                val canExportUpdate = entry.matchedProjectId != null &&
+                val matchedProjectId = entry.matchedProjectId
+                val canExportUpdate = matchedProjectId != null &&
                     (entry.syncStatus == RepoSyncStatus.LOCAL_CHANGES || entry.syncStatus == RepoSyncStatus.DIVERGED)
-                if (canExportUpdate && entry.matchedProjectId != null) {
+                if (canExportUpdate) {
                     OutlinedButton(
-                        onClick = { onExportMatched(entry.matchedProjectId) },
+                        onClick = { onExportMatched(matchedProjectId) },
                         modifier = Modifier
                             .weight(1f)
                             .testTag("repo_entry_export_${entry.id}"),

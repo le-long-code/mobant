@@ -88,7 +88,16 @@ fun TutorialSlideshowPlayer(
     var overlayVisible by remember { mutableStateOf(true) }
     var overviewOpen by remember { mutableStateOf(false) }
     var showFilmstrip by rememberSaveable { mutableStateOf(includedSteps.size >= 3) }
-    var overlayMode by rememberSaveable { mutableStateOf(SlideshowOverlayMode.FREE_ZONES) }
+    val initialOverlayMode = remember(includedSteps) {
+        val hasAnyFreeZone = includedSteps.any { NormalizedFocusRect.fromStepSafeZone(it) != null }
+        val hasAnySpotlight = includedSteps.any { NormalizedFocusRect.fromStep(it) != null }
+        when {
+            hasAnyFreeZone -> SlideshowOverlayMode.FREE_ZONES
+            hasAnySpotlight -> SlideshowOverlayMode.SPOTLIGHT
+            else -> SlideshowOverlayMode.FREE_ZONES
+        }
+    }
+    var overlayMode by rememberSaveable { mutableStateOf(initialOverlayMode) }
     var isAutoPlaying by remember { mutableStateOf(false) }
     var loopPlayback by rememberSaveable { mutableStateOf(false) }
     var speedIndex by rememberSaveable { mutableIntStateOf(1) } // 4s default
@@ -407,6 +416,10 @@ fun TutorialSlideshowPlayer(
                     onZoomIn = ::triggerZoomIn,
                     onZoomOut = ::triggerZoomOut,
                     isEditingFreeZones = isEditingFreeZones,
+                    onExitEditFreeZones = {
+                        isPanMode = false
+                        isEditingFreeZones = false
+                    },
                     onUndoZone = handleUndoZone,
                     onRedoZone = handleRedoZone,
                     onNudgeZone = handleNudgeZone,

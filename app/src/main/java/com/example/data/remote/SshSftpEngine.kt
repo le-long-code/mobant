@@ -125,9 +125,7 @@ class SshSftpEngine {
             val channel = session.openChannel("sftp") as ChannelSftp
             try {
                 channel.connect(12_000)
-                @Suppress("UNCHECKED_CAST")
-                val entries = channel.ls(safePath) as? java.util.Vector<ChannelSftp.LsEntry>
-                    ?: java.util.Vector()
+                val entries = channel.ls(safePath) ?: emptyList()
                 entries
                     .filter { it.filename != "." && it.filename != ".." }
                     .map { entry ->

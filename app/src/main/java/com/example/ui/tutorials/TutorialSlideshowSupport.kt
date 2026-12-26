@@ -147,6 +147,7 @@ internal fun handleSlideshowKeyEvent(
     onZoomIn: () -> Unit = {},
     onZoomOut: () -> Unit = {},
     isEditingFreeZones: Boolean = false,
+    onExitEditFreeZones: () -> Unit = {},
     onUndoZone: () -> Unit = {},
     onRedoZone: () -> Unit = {},
     onNudgeZone: (dx: Float, dy: Float) -> Unit = { _, _ -> },
@@ -187,6 +188,7 @@ internal fun handleSlideshowKeyEvent(
             when {
                 overviewOpen -> onDismissOverview()
                 isZoomed -> onResetZoom()
+                isEditingFreeZones -> onExitEditFreeZones()
                 isFullscreen -> onExitFullscreen()
                 else -> onClose()
             }

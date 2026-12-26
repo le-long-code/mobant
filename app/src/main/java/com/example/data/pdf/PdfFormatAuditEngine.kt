@@ -238,7 +238,7 @@ object PdfFormatAuditEngine {
                 }
 
                 val fallbackHint = when {
-                    !isKeyframe -> "Patch → ${step.baseStepUid?.take(8)}"
+                    !isKeyframe -> "Patch → ${step.baseStepUid.take(8)}"
                     i == 0 -> "Initial Keyframe"
                     i % maxOf(1, m.keyframeInterval) == 0 -> "Interval Keyframe"
                     m.repoAssetEncoding.contains("PATCH") -> "Fallback/New Keyframe"
