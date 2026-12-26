@@ -23,6 +23,23 @@ data class BrowserMediaCandidate(
     val heightPx: Int = 0,
 )
 
+enum class BrowserMediaSort(val label: String) {
+    DOM_ORDER("Page Order"),
+    LARGEST_FIRST("Largest First"),
+    SMALLEST_FIRST("Smallest First"),
+    NAME_ASC("Name A–Z"),
+    NAME_DESC("Name Z–A"),
+    TYPE("Type"),
+    HOST("Domain"),
+}
+
+enum class BrowserMediaSizeFilter(val label: String) {
+    ALL("All Sizes"),
+    NO_TINY("No Tiny (≥100px)"),
+    MEDIUM_PLUS("≥ 300px"),
+    LARGE_PLUS("≥ 800px"),
+}
+
 sealed interface UrlValidationResult {
     data class Valid(val normalizedUrl: String, val isCleartextHttp: Boolean) : UrlValidationResult
     data class CleartextConfirmationRequired(val normalizedUrl: String) : UrlValidationResult
@@ -410,6 +427,135 @@ object BrowserUrlAndMediaUtils {
     fun displayHostFor(url: String): String {
         val parsed = runCatching { URI(url) }.getOrNull() ?: return url
         return parsed.host?.removePrefix("www.")?.takeIf { it.isNotBlank() } ?: url
+    }
+
+    fun extractExtension(url: String): String {
+        val cleanPath = runCatching { URI(url).path.orEmpty() }
+            .getOrElse { url.substringBefore('#').substringBefore('?') }
+        val fileName = cleanPath.substringAfterLast('/', "")
+        val dotIdx = fileName.lastIndexOf('.')
+        if (dotIdx <= 0 || dotIdx == fileName.lastIndex) return ""
+        val ext = fileName.substring(dotIdx + 1).lowercase(Locale.ROOT)
+        return if (ext.length in 1..6 && ext.all { it.isLetterOrDigit() }) ext else ""
+    }
+
+    fun distinctMediaHostsWithCounts(candidates: List<BrowserMediaCandidate>): List<Pair<String, Int>> {
+        if (candidates.isEmpty()) return emptyList()
+        val counts = LinkedHashMap<String, Int>()
+        candidates.forEach { candidate ->
+            val host = displayHostFor(candidate.url).trim()
+            if (host.isNotEmpty()) {
+                counts[host] = (counts[host] ?: 0) + 1
+            }
+        }
+        return counts.entries
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key.lowercase(Locale.ROOT) })
+            .map { it.key to it.value }
+    }
+
+    fun distinctMediaExtensionsWithCounts(candidates: List<BrowserMediaCandidate>): List<Pair<String, Int>> {
+        if (candidates.isEmpty()) return emptyList()
+        val counts = LinkedHashMap<String, Int>()
+        candidates.forEach { candidate ->
+            val ext = extractExtension(candidate.url)
+            if (ext.isNotEmpty()) {
+                counts[ext] = (counts[ext] ?: 0) + 1
+            }
+        }
+        return counts.entries
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+            .map { it.key to it.value }
+    }
+
+    fun filterAndSortMediaCandidates(
+        candidates: List<BrowserMediaCandidate>,
+        kindFilter: BrowserMediaKind? = null,
+        query: String = "",
+        sizeFilter: BrowserMediaSizeFilter = BrowserMediaSizeFilter.ALL,
+        hostFilter: String? = null,
+        extensionFilter: String? = null,
+        selectedOnly: Boolean = false,
+        selectedUrls: Set<String> = emptySet(),
+        sort: BrowserMediaSort = BrowserMediaSort.DOM_ORDER,
+    ): List<BrowserMediaCandidate> {
+        val normalizedQuery = query.trim().lowercase(Locale.ROOT)
+        val normalizedHost = hostFilter?.trim()?.takeIf { it.isNotEmpty() }?.lowercase(Locale.ROOT)
+        val normalizedExt = extensionFilter?.trim()?.takeIf { it.isNotEmpty() }?.lowercase(Locale.ROOT)
+
+        val filtered = candidates.filter { item ->
+            if (kindFilter != null && item.kind != kindFilter) return@filter false
+            if (selectedOnly && item.url !in selectedUrls) return@filter false
+
+            val maxDim = maxOf(item.widthPx, item.heightPx)
+            when (sizeFilter) {
+                BrowserMediaSizeFilter.ALL -> Unit
+                BrowserMediaSizeFilter.NO_TINY -> {
+                    if (maxDim in 1 until 100) return@filter false
+                }
+                BrowserMediaSizeFilter.MEDIUM_PLUS -> {
+                    if (maxDim < 300) return@filter false
+                }
+                BrowserMediaSizeFilter.LARGE_PLUS -> {
+                    if (maxDim < 800) return@filter false
+                }
+            }
+
+            if (normalizedHost != null) {
+                val itemHost = displayHostFor(item.url).lowercase(Locale.ROOT)
+                if (itemHost != normalizedHost) return@filter false
+            }
+
+            if (normalizedExt != null) {
+                if (extractExtension(item.url) != normalizedExt) return@filter false
+            }
+
+            if (normalizedQuery.isNotEmpty()) {
+                val matchesLabel = item.label.lowercase(Locale.ROOT).contains(normalizedQuery)
+                val matchesUrl = item.url.lowercase(Locale.ROOT).contains(normalizedQuery)
+                val matchesMime = item.mimeHint.lowercase(Locale.ROOT).contains(normalizedQuery)
+                val matchesHost = displayHostFor(item.url).lowercase(Locale.ROOT).contains(normalizedQuery)
+                if (!matchesLabel && !matchesUrl && !matchesMime && !matchesHost) return@filter false
+            }
+
+            true
+        }
+
+        return when (sort) {
+            BrowserMediaSort.DOM_ORDER -> filtered
+            BrowserMediaSort.LARGEST_FIRST -> filtered.sortedWith(
+                compareByDescending<BrowserMediaCandidate> { it.widthPx.toLong() * it.heightPx.toLong() }
+                    .thenBy { it.label.lowercase(Locale.ROOT) },
+            )
+            BrowserMediaSort.SMALLEST_FIRST -> filtered.sortedWith(
+                compareBy<BrowserMediaCandidate> {
+                    val area = it.widthPx.toLong() * it.heightPx.toLong()
+                    if (area > 0L) 0 else 1
+                }.thenBy { it.widthPx.toLong() * it.heightPx.toLong() }
+                    .thenBy { it.label.lowercase(Locale.ROOT) },
+            )
+            BrowserMediaSort.NAME_ASC -> filtered.sortedBy { it.label.lowercase(Locale.ROOT) }
+            BrowserMediaSort.NAME_DESC -> filtered.sortedByDescending { it.label.lowercase(Locale.ROOT) }
+            BrowserMediaSort.TYPE -> filtered.sortedWith(
+                compareBy<BrowserMediaCandidate> { it.kind.ordinal }
+                    .thenBy { it.label.lowercase(Locale.ROOT) },
+            )
+            BrowserMediaSort.HOST -> filtered.sortedWith(
+                compareBy<BrowserMediaCandidate> { displayHostFor(it.url).lowercase(Locale.ROOT) }
+                    .thenBy { it.label.lowercase(Locale.ROOT) },
+            )
+        }
+    }
+
+    fun formatUrlsForCopy(
+        candidates: List<BrowserMediaCandidate>,
+        includeLabels: Boolean = false,
+    ): String {
+        if (candidates.isEmpty()) return ""
+        return if (includeLabels) {
+            candidates.joinToString("\n") { "${it.label}\n${it.url}" }
+        } else {
+            candidates.joinToString("\n") { it.url }
+        }
     }
 
     fun formatFileSize(bytes: Long): String {

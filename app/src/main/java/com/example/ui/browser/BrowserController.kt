@@ -8,6 +8,8 @@ import com.example.capture.PerceptualSignature
 import com.example.core.camera.FrameOutputFormat
 import com.example.data.browser.BrowserDownloadEngine
 import com.example.data.browser.BrowserMediaKind
+import com.example.data.browser.BrowserMediaSizeFilter
+import com.example.data.browser.BrowserMediaSort
 import com.example.data.browser.BrowserUrlAndMediaUtils
 import com.example.data.browser.UrlValidationResult
 import com.example.data.local.BrowserDownloadEntity
@@ -214,6 +216,11 @@ class BrowserController(
                 addressBarText = safeUrl,
                 mediaCandidates = emptyList(),
                 selectedMediaUrls = emptySet(),
+                mediaFilterKind = null,
+                mediaSearchQuery = "",
+                mediaHostFilter = null,
+                mediaExtensionFilter = null,
+                mediaSelectedOnly = false,
                 pendingUrlCommand = BrowserPendingUrlCommand(tabId = id, url = safeUrl),
             )
         }
@@ -228,6 +235,11 @@ class BrowserController(
                 isAddressFocused = false,
                 mediaCandidates = emptyList(),
                 selectedMediaUrls = emptySet(),
+                mediaFilterKind = null,
+                mediaSearchQuery = "",
+                mediaHostFilter = null,
+                mediaExtensionFilter = null,
+                mediaSelectedOnly = false,
             )
         }
     }
@@ -393,6 +405,10 @@ class BrowserController(
                 mediaCandidates = candidates,
                 selectedMediaUrls = emptySet(),
                 mediaFilterKind = null,
+                mediaSearchQuery = "",
+                mediaHostFilter = null,
+                mediaExtensionFilter = null,
+                mediaSelectedOnly = false,
             )
         }
         if (candidates.isEmpty()) {
@@ -404,11 +420,55 @@ class BrowserController(
         _state.update { it.copy(mediaFilterKind = kind) }
     }
 
+    fun setMediaSearchQuery(query: String) {
+        _state.update { it.copy(mediaSearchQuery = query) }
+    }
+
+    fun setMediaSort(sort: BrowserMediaSort) {
+        _state.update { it.copy(mediaSort = sort) }
+    }
+
+    fun setMediaSizeFilter(sizeFilter: BrowserMediaSizeFilter) {
+        _state.update { it.copy(mediaSizeFilter = sizeFilter) }
+    }
+
+    fun setMediaHostFilter(host: String?) {
+        _state.update { it.copy(mediaHostFilter = host) }
+    }
+
+    fun setMediaExtensionFilter(ext: String?) {
+        _state.update { it.copy(mediaExtensionFilter = ext) }
+    }
+
+    fun toggleMediaSelectedOnly() {
+        _state.update { it.copy(mediaSelectedOnly = !it.mediaSelectedOnly) }
+    }
+
+    fun toggleMediaFiltersExpanded() {
+        _state.update { it.copy(isMediaFiltersExpanded = !it.isMediaFiltersExpanded) }
+    }
+
+    fun clearMediaFilters() {
+        _state.update {
+            it.copy(
+                mediaFilterKind = null,
+                mediaSearchQuery = "",
+                mediaSizeFilter = BrowserMediaSizeFilter.ALL,
+                mediaHostFilter = null,
+                mediaExtensionFilter = null,
+                mediaSelectedOnly = false,
+            )
+        }
+    }
+
     fun toggleMediaSelection(url: String) {
         _state.update { current ->
             val next = current.selectedMediaUrls.toMutableSet()
             if (!next.add(url)) next.remove(url)
-            current.copy(selectedMediaUrls = next)
+            current.copy(
+                selectedMediaUrls = next,
+                mediaSelectedOnly = if (next.isEmpty()) false else current.mediaSelectedOnly,
+            )
         }
     }
 

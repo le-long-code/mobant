@@ -2,6 +2,8 @@ package com.example.ui.browser
 
 import com.example.data.browser.BrowserMediaCandidate
 import com.example.data.browser.BrowserMediaKind
+import com.example.data.browser.BrowserMediaSizeFilter
+import com.example.data.browser.BrowserMediaSort
 import com.example.data.browser.BrowserUrlAndMediaUtils
 import com.example.data.local.BrowserBookmarkEntity
 import com.example.data.local.BrowserDownloadEntity
@@ -81,6 +83,13 @@ data class BrowserUiState(
     val mediaCandidates: List<BrowserMediaCandidate> = emptyList(),
     val selectedMediaUrls: Set<String> = emptySet(),
     val mediaFilterKind: BrowserMediaKind? = null,
+    val mediaSearchQuery: String = "",
+    val mediaSort: BrowserMediaSort = BrowserMediaSort.DOM_ORDER,
+    val mediaSizeFilter: BrowserMediaSizeFilter = BrowserMediaSizeFilter.ALL,
+    val mediaHostFilter: String? = null,
+    val mediaExtensionFilter: String? = null,
+    val mediaSelectedOnly: Boolean = false,
+    val isMediaFiltersExpanded: Boolean = false,
     val isScanningMedia: Boolean = false,
     val isPanelOpen: Boolean = false,
     val activeSideTab: BrowserSideTab = BrowserSideTab.MEDIA,
@@ -103,9 +112,28 @@ data class BrowserUiState(
         get() = downloads.count { it.status == "DOWNLOADING" }
 
     val filteredMediaCandidates: List<BrowserMediaCandidate>
-        get() = if (mediaFilterKind == null) {
-            mediaCandidates
-        } else {
-            mediaCandidates.filter { it.kind == mediaFilterKind }
-        }
+        get() = BrowserUrlAndMediaUtils.filterAndSortMediaCandidates(
+            candidates = mediaCandidates,
+            kindFilter = mediaFilterKind,
+            query = mediaSearchQuery,
+            sizeFilter = mediaSizeFilter,
+            hostFilter = mediaHostFilter,
+            extensionFilter = mediaExtensionFilter,
+            selectedOnly = mediaSelectedOnly,
+            selectedUrls = selectedMediaUrls,
+            sort = mediaSort,
+        )
+
+    val activeAdvancedMediaFilterCount: Int
+        get() = listOf(
+            mediaSizeFilter != BrowserMediaSizeFilter.ALL,
+            !mediaHostFilter.isNullOrBlank(),
+            !mediaExtensionFilter.isNullOrBlank(),
+            mediaSelectedOnly,
+        ).count { it }
+
+    val hasAnyMediaFilter: Boolean
+        get() = mediaFilterKind != null ||
+            mediaSearchQuery.isNotBlank() ||
+            activeAdvancedMediaFilterCount > 0
 }

@@ -1,7 +1,10 @@
 package com.example.browser
 
 import com.example.core.miniapp.ArtifactKind
+import com.example.data.browser.BrowserMediaCandidate
 import com.example.data.browser.BrowserMediaKind
+import com.example.data.browser.BrowserMediaSizeFilter
+import com.example.data.browser.BrowserMediaSort
 import com.example.data.browser.BrowserUrlAndMediaUtils
 import com.example.data.browser.UrlValidationResult
 import org.junit.Assert.assertEquals
@@ -106,6 +109,94 @@ class BrowserUrlAndMediaUtilsTest {
         assertEquals(
             "Source: Android Docs (https://developer.android.com)",
             BrowserUrlAndMediaUtils.formatSourceAttribution("Android Docs", "https://developer.android.com"),
+        )
+    }
+
+    @Test
+    fun extractExtension_parsesUrlPathSafely() {
+        assertEquals("png", BrowserUrlAndMediaUtils.extractExtension("https://cdn.example.com/a/hero.PNG?w=800#top"))
+        assertEquals("mp4", BrowserUrlAndMediaUtils.extractExtension("https://media.example.org/clip.mp4"))
+        assertEquals("", BrowserUrlAndMediaUtils.extractExtension("https://example.com/no-extension"))
+        assertEquals("", BrowserUrlAndMediaUtils.extractExtension("https://example.com/file.verylongextension"))
+    }
+
+    @Test
+    fun filterAndSortMediaCandidates_filtersByQuerySizeHostExtensionAndSelected() {
+        val items = listOf(
+            BrowserMediaCandidate("https://www.cdn.example.com/icon.png", "Tiny Icon", BrowserMediaKind.IMAGE, widthPx = 32, heightPx = 32),
+            BrowserMediaCandidate("https://cdn.example.com/hero.jpg", "Hero Banner", BrowserMediaKind.IMAGE, widthPx = 1600, heightPx = 900),
+            BrowserMediaCandidate("https://assets.other.dev/mid.png", "Mid Diagram", BrowserMediaKind.IMAGE, widthPx = 500, heightPx = 400),
+            BrowserMediaCandidate("https://assets.other.dev/guide.pdf", "Guide PDF", BrowserMediaKind.LINK, mimeHint = "application/pdf"),
+        )
+
+        val noTiny = BrowserUrlAndMediaUtils.filterAndSortMediaCandidates(
+            candidates = items,
+            sizeFilter = BrowserMediaSizeFilter.NO_TINY,
+        )
+        assertEquals(3, noTiny.size)
+        assertFalse(noTiny.any { it.label == "Tiny Icon" })
+
+        val largePlus = BrowserUrlAndMediaUtils.filterAndSortMediaCandidates(
+            candidates = items,
+            sizeFilter = BrowserMediaSizeFilter.LARGE_PLUS,
+        )
+        assertEquals(listOf("Hero Banner"), largePlus.map { it.label })
+
+        val byHost = BrowserUrlAndMediaUtils.filterAndSortMediaCandidates(
+            candidates = items,
+            hostFilter = "cdn.example.com",
+        )
+        assertEquals(2, byHost.size)
+
+        val byExt = BrowserUrlAndMediaUtils.filterAndSortMediaCandidates(
+            candidates = items,
+            extensionFilter = "png",
+        )
+        assertEquals(2, byExt.size)
+
+        val byQuery = BrowserUrlAndMediaUtils.filterAndSortMediaCandidates(
+            candidates = items,
+            query = "pdf",
+        )
+        assertEquals(listOf("Guide PDF"), byQuery.map { it.label })
+
+        val selectedOnly = BrowserUrlAndMediaUtils.filterAndSortMediaCandidates(
+            candidates = items,
+            selectedOnly = true,
+            selectedUrls = setOf("https://assets.other.dev/mid.png"),
+        )
+        assertEquals(listOf("Mid Diagram"), selectedOnly.map { it.label })
+
+        val largestFirst = BrowserUrlAndMediaUtils.filterAndSortMediaCandidates(
+            candidates = items,
+            sort = BrowserMediaSort.LARGEST_FIRST,
+        )
+        assertEquals("Hero Banner", largestFirst.first().label)
+        assertEquals("Mid Diagram", largestFirst[1].label)
+
+        val nameAsc = BrowserUrlAndMediaUtils.filterAndSortMediaCandidates(
+            candidates = items,
+            sort = BrowserMediaSort.NAME_ASC,
+        )
+        assertEquals(listOf("Guide PDF", "Hero Banner", "Mid Diagram", "Tiny Icon"), nameAsc.map { it.label })
+    }
+
+    @Test
+    fun distinctHostsExtensionsAndFormatUrlsForCopy_workAsExpected() {
+        val items = listOf(
+            BrowserMediaCandidate("https://www.alpha.com/a.png", "Alpha A", BrowserMediaKind.IMAGE),
+            BrowserMediaCandidate("https://alpha.com/b.jpg", "Alpha B", BrowserMediaKind.IMAGE),
+            BrowserMediaCandidate("https://beta.com/c.png", "Beta C", BrowserMediaKind.IMAGE),
+        )
+        assertEquals(listOf("alpha.com" to 2, "beta.com" to 1), BrowserUrlAndMediaUtils.distinctMediaHostsWithCounts(items))
+        assertEquals(listOf("png" to 2, "jpg" to 1), BrowserUrlAndMediaUtils.distinctMediaExtensionsWithCounts(items))
+        assertEquals(
+            "https://www.alpha.com/a.png\nhttps://alpha.com/b.jpg\nhttps://beta.com/c.png",
+            BrowserUrlAndMediaUtils.formatUrlsForCopy(items, includeLabels = false),
+        )
+        assertEquals(
+            "Alpha A\nhttps://www.alpha.com/a.png\nAlpha B\nhttps://alpha.com/b.jpg\nBeta C\nhttps://beta.com/c.png",
+            BrowserUrlAndMediaUtils.formatUrlsForCopy(items, includeLabels = true),
         )
     }
 }

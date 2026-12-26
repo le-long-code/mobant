@@ -234,6 +234,14 @@ fun BrowserMiniAppScreen(
                         onClose = { controller.setPanelOpen(false) },
                         onRescanMedia = { controller.triggerAction(BrowserWebAction.SCAN_MEDIA) },
                         onSetMediaFilter = controller::setMediaFilter,
+                        onMediaSearchQueryChange = controller::setMediaSearchQuery,
+                        onSetMediaSort = controller::setMediaSort,
+                        onSetMediaSizeFilter = controller::setMediaSizeFilter,
+                        onSetMediaHostFilter = controller::setMediaHostFilter,
+                        onSetMediaExtensionFilter = controller::setMediaExtensionFilter,
+                        onToggleMediaSelectedOnly = controller::toggleMediaSelectedOnly,
+                        onToggleMediaFiltersExpanded = controller::toggleMediaFiltersExpanded,
+                        onClearMediaFilters = controller::clearMediaFilters,
                         onToggleMediaSelection = controller::toggleMediaSelection,
                         onToggleSelectAllMedia = controller::selectAllFilteredMedia,
                         onDownloadSelectedMedia = { controller.downloadSelectedMedia(userAgent) },
@@ -246,6 +254,11 @@ fun BrowserMiniAppScreen(
                                 userAgent = userAgent,
                             )
                         },
+                        onCopyText = { text, notice ->
+                            clipboard.setText(AnnotatedString(text))
+                            viewModel.showNotice(notice)
+                        },
+                        onOpenUrlInNewTab = { url -> controller.newTab(url) },
                         onOpenBookmark = { bm -> controller.submitUrl(bm.url) },
                         onDeleteBookmark = controller::deleteBookmark,
                         onAddBookmark = controller::openBookmarkDialog,
@@ -254,7 +267,7 @@ fun BrowserMiniAppScreen(
                         onOpenDownloadArtifact = controller::openDownloadArtifact,
                         onDeleteDownload = controller::deleteDownload,
                         onClearCompletedDownloads = controller::clearCompletedDownloads,
-                        modifier = Modifier.width(340.dp).fillMaxHeight(),
+                        modifier = Modifier.width(360.dp).fillMaxHeight(),
                     )
                 }
             }
@@ -267,13 +280,21 @@ fun BrowserMiniAppScreen(
                 onDismissRequest = { controller.setPanelOpen(false) },
                 sheetState = sheetState,
             ) {
-                Box(modifier = Modifier.fillMaxWidth().height(480.dp)) {
+                Box(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.82f)) {
                     BrowserInspectorPanel(
                         state = browserState,
                         onSelectTab = controller::selectSideTab,
                         onClose = { controller.setPanelOpen(false) },
                         onRescanMedia = { controller.triggerAction(BrowserWebAction.SCAN_MEDIA) },
                         onSetMediaFilter = controller::setMediaFilter,
+                        onMediaSearchQueryChange = controller::setMediaSearchQuery,
+                        onSetMediaSort = controller::setMediaSort,
+                        onSetMediaSizeFilter = controller::setMediaSizeFilter,
+                        onSetMediaHostFilter = controller::setMediaHostFilter,
+                        onSetMediaExtensionFilter = controller::setMediaExtensionFilter,
+                        onToggleMediaSelectedOnly = controller::toggleMediaSelectedOnly,
+                        onToggleMediaFiltersExpanded = controller::toggleMediaFiltersExpanded,
+                        onClearMediaFilters = controller::clearMediaFilters,
                         onToggleMediaSelection = controller::toggleMediaSelection,
                         onToggleSelectAllMedia = controller::selectAllFilteredMedia,
                         onDownloadSelectedMedia = { controller.downloadSelectedMedia(userAgent) },
@@ -285,6 +306,14 @@ fun BrowserMiniAppScreen(
                                 mimeTypeHint = candidate.mimeHint.ifBlank { null },
                                 userAgent = userAgent,
                             )
+                        },
+                        onCopyText = { text, notice ->
+                            clipboard.setText(AnnotatedString(text))
+                            viewModel.showNotice(notice)
+                        },
+                        onOpenUrlInNewTab = { url ->
+                            controller.setPanelOpen(false)
+                            controller.newTab(url)
                         },
                         onOpenBookmark = { bm ->
                             controller.submitUrl(bm.url)

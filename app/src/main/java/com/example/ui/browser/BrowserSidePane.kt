@@ -2,13 +2,11 @@ package com.example.ui.browser
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,10 +15,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
@@ -30,14 +26,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.InsertDriveFile
-import androidx.compose.material.icons.filled.PermMedia
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.VideoFile
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,17 +40,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.example.core.designsystem.LocalMobantExtendedColors
 import com.example.core.designsystem.MobantSpacing
 import com.example.data.browser.BrowserDownloadEngine
 import com.example.data.browser.BrowserMediaCandidate
 import com.example.data.browser.BrowserMediaKind
+import com.example.data.browser.BrowserMediaSizeFilter
+import com.example.data.browser.BrowserMediaSort
 import com.example.data.browser.BrowserUrlAndMediaUtils
 import com.example.data.local.BrowserBookmarkEntity
 import com.example.data.local.BrowserDownloadEntity
@@ -73,10 +61,20 @@ fun BrowserInspectorPanel(
     onClose: () -> Unit,
     onRescanMedia: () -> Unit,
     onSetMediaFilter: (BrowserMediaKind?) -> Unit,
+    onMediaSearchQueryChange: (String) -> Unit,
+    onSetMediaSort: (BrowserMediaSort) -> Unit,
+    onSetMediaSizeFilter: (BrowserMediaSizeFilter) -> Unit,
+    onSetMediaHostFilter: (String?) -> Unit,
+    onSetMediaExtensionFilter: (String?) -> Unit,
+    onToggleMediaSelectedOnly: () -> Unit,
+    onToggleMediaFiltersExpanded: () -> Unit,
+    onClearMediaFilters: () -> Unit,
     onToggleMediaSelection: (String) -> Unit,
     onToggleSelectAllMedia: () -> Unit,
     onDownloadSelectedMedia: () -> Unit,
     onDownloadSingleMedia: (BrowserMediaCandidate) -> Unit,
+    onCopyText: (text: String, notice: String) -> Unit,
+    onOpenUrlInNewTab: (String) -> Unit,
     onOpenBookmark: (BrowserBookmarkEntity) -> Unit,
     onDeleteBookmark: (Long) -> Unit,
     onAddBookmark: () -> Unit,
@@ -142,10 +140,20 @@ fun BrowserInspectorPanel(
                         state = state,
                         onRescan = onRescanMedia,
                         onSetFilter = onSetMediaFilter,
+                        onSearchQueryChange = onMediaSearchQueryChange,
+                        onSetSort = onSetMediaSort,
+                        onSetSizeFilter = onSetMediaSizeFilter,
+                        onSetHostFilter = onSetMediaHostFilter,
+                        onSetExtensionFilter = onSetMediaExtensionFilter,
+                        onToggleSelectedOnly = onToggleMediaSelectedOnly,
+                        onToggleFiltersExpanded = onToggleMediaFiltersExpanded,
+                        onClearFilters = onClearMediaFilters,
                         onToggleSelect = onToggleMediaSelection,
                         onToggleSelectAll = onToggleSelectAllMedia,
                         onDownloadSelected = onDownloadSelectedMedia,
                         onDownloadSingle = onDownloadSingleMedia,
+                        onCopyText = onCopyText,
+                        onOpenUrlInNewTab = onOpenUrlInNewTab,
                     )
                     BrowserSideTab.BOOKMARKS -> BookmarksTabContent(
                         bookmarks = state.bookmarks,
@@ -168,187 +176,6 @@ fun BrowserInspectorPanel(
     }
 }
 
-@Composable
-private fun MediaScannerTabContent(
-    state: BrowserUiState,
-    onRescan: () -> Unit,
-    onSetFilter: (BrowserMediaKind?) -> Unit,
-    onToggleSelect: (String) -> Unit,
-    onToggleSelectAll: () -> Unit,
-    onDownloadSelected: () -> Unit,
-    onDownloadSingle: (BrowserMediaCandidate) -> Unit,
-) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(MobantSpacing.sm),
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = MobantSpacing.md, vertical = MobantSpacing.sm),
-        ) {
-            FilterChip(
-                selected = state.mediaFilterKind == null,
-                onClick = { onSetFilter(null) },
-                label = { Text("All (${state.mediaCandidates.size})") },
-            )
-            BrowserMediaKind.entries.forEach { kind ->
-                val count = state.mediaCandidates.count { it.kind == kind }
-                if (count > 0) {
-                    FilterChip(
-                        selected = state.mediaFilterKind == kind,
-                        onClick = { onSetFilter(if (state.mediaFilterKind == kind) null else kind) },
-                        label = { Text("${kind.label} ($count)") },
-                    )
-                }
-            }
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = MobantSpacing.md),
-        ) {
-            TextButton(onClick = onRescan, modifier = Modifier.testTag("browser_rescan_media_button")) {
-                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Scan Page")
-            }
-            if (state.filteredMediaCandidates.isNotEmpty()) {
-                TextButton(onClick = onToggleSelectAll) {
-                    Text(
-                        if (state.filteredMediaCandidates.all { it.url in state.selectedMediaUrls }) {
-                            "Deselect All"
-                        } else {
-                            "Select All"
-                        },
-                    )
-                }
-            }
-            Spacer(Modifier.weight(1f))
-            if (state.selectedMediaUrls.isNotEmpty()) {
-                Button(
-                    onClick = onDownloadSelected,
-                    modifier = Modifier.testTag("browser_download_selected_button"),
-                ) {
-                    Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Get (${state.selectedMediaUrls.size})")
-                }
-            }
-        }
-
-        when {
-            state.isScanningMedia -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator()
-                        Spacer(Modifier.height(MobantSpacing.sm))
-                        Text("Scanning page for media…", style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-            }
-            state.filteredMediaCandidates.isEmpty() -> {
-                EmptyPanelMessage(
-                    icon = Icons.Filled.PermMedia,
-                    title = "No media listed",
-                    subtitle = "Tap Scan Page to list images, video, audio, and downloadable links on the current webpage.",
-                )
-            }
-            else -> {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(MobantSpacing.xs),
-                ) {
-                    items(state.filteredMediaCandidates, key = { it.url }) { candidate ->
-                        val selected = candidate.url in state.selectedMediaUrls
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selected) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                            } else {
-                                MaterialTheme.colorScheme.surface
-                            },
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = MobantSpacing.md)
-                                .clickable { onToggleSelect(candidate.url) },
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(MobantSpacing.xs),
-                            ) {
-                                Checkbox(
-                                    checked = selected,
-                                    onCheckedChange = { onToggleSelect(candidate.url) },
-                                )
-                                if (candidate.kind == BrowserMediaKind.IMAGE) {
-                                    AsyncImage(
-                                        model = candidate.url,
-                                        contentDescription = candidate.label,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .clip(RoundedCornerShape(8.dp)),
-                                    )
-                                } else {
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                        modifier = Modifier.size(44.dp),
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = when (candidate.kind) {
-                                                    BrowserMediaKind.VIDEO -> Icons.Filled.VideoFile
-                                                    BrowserMediaKind.AUDIO -> Icons.Filled.AudioFile
-                                                    else -> Icons.Filled.InsertDriveFile
-                                                },
-                                                contentDescription = null,
-                                                modifier = Modifier.size(22.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                                Spacer(Modifier.width(MobantSpacing.sm))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = candidate.label,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    val dimLabel = if (candidate.widthPx > 0 && candidate.heightPx > 0) {
-                                        " • ${candidate.widthPx}×${candidate.heightPx}"
-                                    } else {
-                                        ""
-                                    }
-                                    Text(
-                                        text = "${candidate.kind.label}$dimLabel • ${BrowserUrlAndMediaUtils.displayHostFor(candidate.url)}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                IconButton(onClick = { onDownloadSingle(candidate) }) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Download,
-                                        contentDescription = "Download ${candidate.label}",
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    item { Spacer(Modifier.height(MobantSpacing.lg)) }
-                }
-            }
-        }
-    }
-}
 
 @Composable
 private fun BookmarksTabContent(
@@ -588,10 +415,12 @@ private fun DownloadsTabContent(
 }
 
 @Composable
-private fun EmptyPanelMessage(
+internal fun EmptyPanelMessage(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
     subtitle: String,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -617,5 +446,11 @@ private fun EmptyPanelMessage(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (actionLabel != null && onAction != null) {
+            Spacer(Modifier.height(MobantSpacing.sm))
+            TextButton(onClick = onAction) {
+                Text(actionLabel)
+            }
+        }
     }
 }
