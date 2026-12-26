@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Crop
+import androidx.compose.material.icons.filled.DashboardCustomize
 import androidx.compose.material.icons.filled.DataObject
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ExpandLess
@@ -85,6 +86,7 @@ internal fun DomInspectorTabContent(
     onSelectChild: (Int) -> Unit,
     onRefreshComposition: () -> Unit,
     onClearSelection: () -> Unit,
+    onOpenComposer: () -> Unit,
     onStitchComposition: () -> Unit,
     onCancelStitch: () -> Unit,
     onCaptureNodeRender: () -> Unit,
@@ -215,6 +217,7 @@ internal fun DomInspectorTabContent(
                     DomCompositionCard(
                         composition = composition,
                         stitchProgress = state.domStitchProgress,
+                        onOpenComposer = onOpenComposer,
                         onStitch = onStitchComposition,
                         onCancelStitch = onCancelStitch,
                         onCopyUrls = {
@@ -496,6 +499,7 @@ private fun SelectedDomNodeCard(
 private fun DomCompositionCard(
     composition: DomContainerComposition,
     stitchProgress: DomStitchProgress?,
+    onOpenComposer: () -> Unit,
     onStitch: () -> Unit,
     onCancelStitch: () -> Unit,
     onCopyUrls: () -> Unit,
@@ -666,15 +670,28 @@ private fun DomCompositionCard(
                     }
                 }
             } else {
-                Button(
-                    onClick = onStitch,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("browser_dom_stitch_button"),
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(MobantSpacing.xs),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Icon(Icons.Filled.Layers, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Download & Recompose (${composition.tiles.size} tiles)")
+                    OutlinedButton(
+                        onClick = onOpenComposer,
+                        modifier = Modifier.testTag("browser_dom_open_composer_button"),
+                    ) {
+                        Icon(Icons.Filled.DashboardCustomize, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Compose")
+                    }
+                    Button(
+                        onClick = onStitch,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("browser_dom_stitch_button"),
+                    ) {
+                        Icon(Icons.Filled.Layers, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Recompose (${composition.tiles.size})", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))

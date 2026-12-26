@@ -245,6 +245,9 @@ fun BrowserMiniAppScreen(
                         onToggleLiveMonitor = controller::toggleLiveMediaMonitor,
                         onToggleAutoTileScan = controller::toggleAutoTileScan,
                         onToggleTileAxisOrder = controller::toggleTiledImageAxisOrder,
+                        onOpenTileComposerForGroup = controller::openTileComposerForGroup,
+                        onOpenMediaTileComposer = controller::openTileComposerForSelectedMedia,
+                        onOpenDomTileComposer = controller::openTileComposerForDomComposition,
                         onStitchTiledImage = { group -> controller.stitchTiledImage(group, userAgent) },
                         onCancelTileStitch = controller::cancelTileStitch,
                         onRemoveTileGroup = controller::removeTiledImageGroup,
@@ -322,6 +325,18 @@ fun BrowserMiniAppScreen(
                         onToggleLiveMonitor = controller::toggleLiveMediaMonitor,
                         onToggleAutoTileScan = controller::toggleAutoTileScan,
                         onToggleTileAxisOrder = controller::toggleTiledImageAxisOrder,
+                        onOpenTileComposerForGroup = { group ->
+                            controller.setPanelOpen(false)
+                            controller.openTileComposerForGroup(group)
+                        },
+                        onOpenMediaTileComposer = {
+                            controller.setPanelOpen(false)
+                            controller.openTileComposerForSelectedMedia()
+                        },
+                        onOpenDomTileComposer = {
+                            controller.setPanelOpen(false)
+                            controller.openTileComposerForDomComposition()
+                        },
                         onStitchTiledImage = { group -> controller.stitchTiledImage(group, userAgent) },
                         onCancelTileStitch = controller::cancelTileStitch,
                         onRemoveTileGroup = controller::removeTiledImageGroup,
@@ -533,6 +548,35 @@ fun BrowserMiniAppScreen(
                     Text("Cancel")
                 }
             },
+        )
+    }
+
+    // Manual Tile Composer sheet
+    browserState.composerSession?.let { session ->
+        val userAgent = if (browserState.isDesktopMode) BrowserUrlAndMediaUtils.DESKTOP_USER_AGENT else null
+        BrowserTileComposerSheet(
+            session = session,
+            savedPatterns = browserState.savedTilePatterns,
+            stitchProgress = browserState.manualStitchProgress,
+            onDismiss = controller::closeTileComposer,
+            onCellTapped = controller::onComposerCellTapped,
+            onSetGridSize = controller::setComposerGridSize,
+            onSetSortMode = controller::setComposerSortMode,
+            onSetFillDirection = controller::setComposerFillDirection,
+            onToggleFlipH = controller::toggleComposerFlipH,
+            onToggleFlipV = controller::toggleComposerFlipV,
+            onToggleReverse = controller::toggleComposerReverse,
+            onRotateSelectedCell = controller::rotateSelectedComposerCell,
+            onRotateAllTiles = controller::rotateAllComposerTiles,
+            onRotateOutput = controller::rotateComposerOutput,
+            onSetTileSize = controller::setComposerTileSize,
+            onSetGapOrOverlap = controller::setComposerGapOrOverlap,
+            onResetOrder = controller::resetComposerOrder,
+            onApplyPattern = controller::applyTilePatternToComposer,
+            onSavePattern = controller::saveCurrentComposerPattern,
+            onDeletePattern = controller::deleteSavedTilePattern,
+            onStitchAndSave = { controller.stitchManualComposerSession(userAgent) },
+            onCancelStitch = controller::cancelManualTileStitch,
         )
     }
 }

@@ -5,15 +5,20 @@ import com.example.data.browser.BrowserDomInspectorUtils
 import com.example.data.browser.BrowserDomTileStitcher
 import com.example.data.browser.BrowserDownloadEngine
 import com.example.data.browser.BrowserDownloadOutcome
+import com.example.data.browser.BrowserManualComposerStitcher
 import com.example.data.browser.BrowserTiledImageGroup
 import com.example.data.browser.BrowserTiledImageStitcher
 import com.example.data.browser.BrowserTiledImageUtils
 import com.example.data.browser.BrowserUrlAndMediaUtils
 import com.example.data.browser.DomContainerComposition
 import com.example.data.browser.DomStitchProgress
+import com.example.data.browser.ManualStitchProgress
+import com.example.data.browser.ManualTileComposerSession
+import com.example.data.browser.TilePatternPreset
 import com.example.data.browser.TileStitchOutcome
 import com.example.data.browser.TileStitchProgress
 import android.graphics.Bitmap
+import kotlinx.coroutines.flow.first
 import com.example.data.local.BrowserBookmarkEntity
 import com.example.data.local.BrowserDownloadEntity
 import com.example.data.local.MobantDatabase
@@ -49,9 +54,16 @@ class BrowserRepository(
         artifactDao = artifactDao,
         downloadDao = downloadDao,
     )
+    private val manualComposerStitcher = BrowserManualComposerStitcher(
+        storageEngine = storageEngine,
+        artifactDao = artifactDao,
+        downloadDao = downloadDao,
+    )
+    private val preferencesStore = MobantPreferencesStore(context.applicationContext)
 
     val bookmarks: Flow<List<BrowserBookmarkEntity>> = bookmarkDao.observeAll()
     val downloads: Flow<List<BrowserDownloadEntity>> = downloadDao.observeAll()
+    val tilePatternPresets: Flow<List<TilePatternPreset>> = preferencesStore.tilePatternPresets
 
     suspend fun toggleBookmark(url: String, title: String): Boolean = withContext(Dispatchers.IO) {
         val existing = bookmarkDao.getByUrl(url)
@@ -229,6 +241,32 @@ class BrowserRepository(
         bitmap = bitmap,
         nodeLabel = nodeLabel,
         sourcePageUrl = sourcePageUrl,
+    )
+
+    suspend fun saveTilePatternPreset(preset: TilePatternPreset) = withContext(Dispatchers.IO) {
+        val current = preferencesStore.tilePatternPresets.first()
+        val updated = (listOf(preset) + current.filterNot { it.id == preset.id })
+            .take(com.example.data.browser.TileComposerMath.MAX_SAVED_PATTERNS)
+        preferencesStore.saveTilePatternPresets(updated)
+    }
+
+    suspend fun deleteTilePatternPreset(patternId: String) = withContext(Dispatchers.IO) {
+        val current = preferencesStore.tilePatternPresets.first()
+        preferencesStore.saveTilePatternPresets(current.filterNot { it.id == patternId })
+    }
+
+    suspend fun stitchManualComposition(
+        downloadId: Long,
+        session: ManualTileComposerSession,
+        cookieHeader: String?,
+        userAgent: String?,
+        onProgress: (ManualStitchProgress) -> Unit,
+    ): TileStitchOutcome = manualComposerStitcher.stitchSession(
+        downloadId = downloadId,
+        session = session,
+        cookieHeader = cookieHeader,
+        userAgent = userAgent,
+        onProgress = onProgress,
     )
 
     suspend fun deleteDownload(id: Long) = withContext(Dispatchers.IO) {

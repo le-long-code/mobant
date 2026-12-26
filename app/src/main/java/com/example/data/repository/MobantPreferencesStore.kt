@@ -90,6 +90,17 @@ internal class MobantPreferencesStore(private val context: Context) {
             com.example.capture.SubjectCutoutMath.decodeConfig(prefs[KEY_SUBJECT_CUTOUT_CONFIG])
         }
 
+    val tilePatternPresets: Flow<List<com.example.data.browser.TilePatternPreset>> =
+        context.mobantPrefsDataStore.data.map { prefs ->
+            com.example.data.browser.TileComposerMath.decodePatterns(prefs[KEY_BROWSER_TILE_PATTERNS])
+        }
+
+    suspend fun saveTilePatternPresets(patterns: List<com.example.data.browser.TilePatternPreset>) {
+        context.mobantPrefsDataStore.edit { prefs ->
+            prefs[KEY_BROWSER_TILE_PATTERNS] = com.example.data.browser.TileComposerMath.encodePatterns(patterns)
+        }
+    }
+
     suspend fun isWorkspaceSeeded(): Boolean {
         return context.mobantPrefsDataStore.data.first()[KEY_WORKSPACE_SEEDED] == true
     }
@@ -250,5 +261,6 @@ internal class MobantPreferencesStore(private val context: Context) {
         private val KEY_PROFILE_PINNED_APPS = stringPreferencesKey("profile_pinned_apps")
         private val KEY_PROFILE_LAUNCH_COUNTS = stringPreferencesKey("profile_launch_counts")
         private val KEY_SUBJECT_CUTOUT_CONFIG = stringPreferencesKey("subject_cutout_config_v2")
+        private val KEY_BROWSER_TILE_PATTERNS = stringPreferencesKey("browser_tile_patterns_v1")
     }
 }

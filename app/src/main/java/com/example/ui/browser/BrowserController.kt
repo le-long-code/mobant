@@ -21,6 +21,10 @@ import com.example.data.browser.BrowserUrlAndMediaUtils
 import com.example.data.browser.DomContainerComposition
 import com.example.data.browser.DomNodeSummary
 import com.example.data.browser.TileAxisOrder
+import com.example.data.browser.TileComposerMath
+import com.example.data.browser.TileFillDirection
+import com.example.data.browser.TilePatternPreset
+import com.example.data.browser.TileSortMode
 import com.example.data.browser.UrlValidationResult
 import com.example.data.local.BrowserDownloadEntity
 import com.example.data.local.TutorialStepEntity
@@ -75,6 +79,7 @@ class BrowserController(
     private val activeTileStitchJobs = ConcurrentHashMap<String, Job>()
     private var domPickPollJob: Job? = null
     private var activeDomStitchJob: Job? = null
+    private var activeManualStitchJob: Job? = null
     private var liveFlushJob: Job? = null
     private var tileFlushJob: Job? = null
     private var metadataProbeJob: Job? = null
@@ -88,6 +93,11 @@ class BrowserController(
         scope.launch {
             browserRepository.downloads.collect { downloads ->
                 _state.update { it.copy(downloads = downloads) }
+            }
+        }
+        scope.launch {
+            browserRepository.tilePatternPresets.collect { patterns ->
+                _state.update { it.copy(savedTilePatterns = patterns) }
             }
         }
     }
@@ -459,6 +469,8 @@ class BrowserController(
         domPickPollJob = null
         activeDomStitchJob?.cancel()
         activeDomStitchJob = null
+        activeManualStitchJob?.cancel()
+        activeManualStitchJob = null
         liveFlushJob?.cancel()
         liveFlushJob = null
         tileFlushJob?.cancel()
@@ -743,6 +755,315 @@ class BrowserController(
                 _state.update { it.copy(isDomBusy = false) }
             }
         }
+    }
+
+    // --- Manual Tile Composer & Saved Pattern Presets ---
+
+    fun openTileComposerForGroup(group: BrowserTiledImageGroup) {
+        val session = TileComposerMath.fromTiledImageGroup(group, _state.value.activeTab.url)
+        _state.update { it.copy(composerSession = session, manualStitchProgress = null) }
+    }
+
+    fun openTileComposerForDomComposition() {
+        val comp = _state.value.domComposition ?: return
+        val session = TileComposerMath.fromDomComposition(comp, _state.value.activeTab.url)
+        _state.update { it.copy(composerSession = session, manualStitchProgress = null) }
+    }
+
+    fun openTileComposerForSelectedMedia() {
+        val current = _state.value
+        val selected = current.mediaCandidates.filter { it.url in current.selectedMediaUrls && it.kind == BrowserMediaKind.IMAGE }
+        if (selected.size < 2) {
+            emitMessage(UiMessage.Snackbar("Select at least 2 images to compose a tile grid."))
+            return
+        }
+        val session = TileComposerMath.fromMediaCandidates(selected, current.activeTab.url)
+        _state.update { it.copy(composerSession = session, manualStitchProgress = null) }
+    }
+
+    fun closeTileComposer() {
+        activeManualStitchJob?.cancel()
+        activeManualStitchJob = null
+        _state.update { it.copy(composerSession = null, manualStitchProgress = null) }
+    }
+
+    fun onComposerCellTapped(cellIndex: Int) {
+        _state.update { state ->
+            val session = state.composerSession ?: return@update state
+            val selected = session.selectedCellIndex
+            val updated = if (selected == null) {
+                session.copy(selectedCellIndex = cellIndex)
+            } else {
+                TileComposerMath.swapCells(session, selected, cellIndex)
+            }
+            state.copy(composerSession = updated)
+        }
+    }
+
+    fun setComposerGridSize(cols: Int, rows: Int) {
+        _state.update { state ->
+            val session = state.composerSession ?: return@update state
+            state.copy(
+                composerSession = TileComposerMath.recomputeCells(
+                    session.copy(
+                        gridCols = cols.coerceIn(TileComposerMath.MIN_GRID_SIDE, TileComposerMath.MAX_GRID_SIDE),
+                        gridRows = rows.coerceIn(TileComposerMath.MIN_GRID_SIDE, TileComposerMath.MAX_GRID_SIDE),
+                        sortMode = if (session.sortMode == TileSortMode.CUSTOM_ORDER) TileSortMode.COORDS_ROW_COL else session.sortMode,
+                        activePatternId = null,
+                        activePatternName = null,
+                    ),
+                ),
+            )
+        }
+    }
+
+    fun setComposerSortMode(sortMode: TileSortMode) {
+        _state.update { state ->
+            val session = state.composerSession ?: return@update state
+            state.copy(
+                composerSession = TileComposerMath.recomputeCells(
+                    session.copy(sortMode = sortMode, activePatternId = null, activePatternName = null),
+                ),
+            )
+        }
+    }
+
+    fun setComposerFillDirection(direction: TileFillDirection) {
+        _state.update { state ->
+            val session = state.composerSession ?: return@update state
+            val nextSort = if (session.sortMode == TileSortMode.CUSTOM_ORDER) TileSortMode.COORDS_ROW_COL else session.sortMode
+            state.copy(
+                composerSession = TileComposerMath.recomputeCells(
+                    session.copy(
+                        sortMode = nextSort,
+                        fillDirection = direction,
+                        activePatternId = null,
+                        activePatternName = null,
+                    ),
+                ),
+            )
+        }
+    }
+
+    fun toggleComposerFlipH() {
+        _state.update { state ->
+            val session = state.composerSession ?: return@update state
+            val nextSort = if (session.sortMode == TileSortMode.CUSTOM_ORDER) TileSortMode.COORDS_ROW_COL else session.sortMode
+            state.copy(
+                composerSession = TileComposerMath.recomputeCells(
+                    session.copy(
+                        sortMode = nextSort,
+                        flipHorizontal = !session.flipHorizontal,
+                        activePatternId = null,
+                        activePatternName = null,
+                    ),
+                ),
+            )
+        }
+    }
+
+    fun toggleComposerFlipV() {
+        _state.update { state ->
+            val session = state.composerSession ?: return@update state
+            val nextSort = if (session.sortMode == TileSortMode.CUSTOM_ORDER) TileSortMode.COORDS_ROW_COL else session.sortMode
+            state.copy(
+                composerSession = TileComposerMath.recomputeCells(
+                    session.copy(
+                        sortMode = nextSort,
+                        flipVertical = !session.flipVertical,
+                        activePatternId = null,
+                        activePatternName = null,
+                    ),
+                ),
+            )
+        }
+    }
+
+    fun toggleComposerReverse() {
+        _state.update { state ->
+            val session = state.composerSession ?: return@update state
+            val nextSort = if (session.sortMode == TileSortMode.CUSTOM_ORDER) TileSortMode.COORDS_ROW_COL else session.sortMode
+            state.copy(
+                composerSession = TileComposerMath.recomputeCells(
+                    session.copy(
+                        sortMode = nextSort,
+                        reverseSequence = !session.reverseSequence,
+                        activePatternId = null,
+                        activePatternName = null,
+                    ),
+                ),
+            )
+        }
+    }
+
+    fun setComposerTileSize(widthPx: Int, heightPx: Int) {
+        _state.update { state ->
+            val session = state.composerSession ?: return@update state
+            state.copy(
+                composerSession = session.copy(
+                    tileWidthPx = widthPx.coerceIn(16, 4096),
+                    tileHeightPx = heightPx.coerceIn(16, 4096),
+                ),
+            )
+        }
+    }
+
+    fun setComposerGapOrOverlap(gapPx: Int) {
+        _state.update { state ->
+            val session = state.composerSession ?: return@update state
+            state.copy(composerSession = session.copy(gapOrOverlapPx = gapPx.coerceIn(-100, 100)))
+        }
+    }
+
+    fun rotateSelectedComposerCell(deltaDeg: Int = 90) {
+        _state.update { state ->
+            val session = state.composerSession ?: return@update state
+            val selected = session.selectedCellIndex ?: return@update state
+            state.copy(composerSession = TileComposerMath.rotateCell(session, selected, deltaDeg))
+        }
+    }
+
+    fun rotateAllComposerTiles(deltaDeg: Int = 90) {
+        _state.update { state ->
+            val session = state.composerSession ?: return@update state
+            state.copy(composerSession = TileComposerMath.rotateAllTiles(session, deltaDeg))
+        }
+    }
+
+    fun rotateComposerOutput(deltaDeg: Int = 90) {
+        _state.update { state ->
+            val session = state.composerSession ?: return@update state
+            state.copy(composerSession = TileComposerMath.rotateOutput(session, deltaDeg))
+        }
+    }
+
+    fun resetComposerOrder() {
+        _state.update { state ->
+            val session = state.composerSession ?: return@update state
+            state.copy(
+                composerSession = TileComposerMath.recomputeCells(
+                    session.copy(
+                        sortMode = TileSortMode.DOM_ORDER,
+                        fillDirection = TileFillDirection.ROW_MAJOR,
+                        flipHorizontal = false,
+                        flipVertical = false,
+                        reverseSequence = false,
+                        gapOrOverlapPx = 0,
+                        globalTileRotationDeg = 0,
+                        outputRotationDeg = 0,
+                        cellRotationDeg = emptyList(),
+                        activePatternId = null,
+                        activePatternName = null,
+                    ),
+                ),
+            )
+        }
+    }
+
+    fun applyTilePatternToComposer(pattern: TilePatternPreset) {
+        _state.update { state ->
+            val session = state.composerSession ?: return@update state
+            state.copy(composerSession = TileComposerMath.applyPattern(session, pattern))
+        }
+        emitMessage(UiMessage.Snackbar("Applied pattern \"${pattern.name}\""))
+    }
+
+    fun saveCurrentComposerPattern(name: String, hostHint: String, saveExactSlotOrder: Boolean) {
+        val session = _state.value.composerSession ?: return
+        val preset = TileComposerMath.buildPatternFromSession(
+            session = session,
+            name = name,
+            hostHint = hostHint,
+            saveExactSlotOrder = saveExactSlotOrder,
+        )
+        scope.launch {
+            browserRepository.saveTilePatternPreset(preset)
+            _state.update { state ->
+                state.copy(
+                    composerSession = state.composerSession?.copy(
+                        activePatternId = preset.id,
+                        activePatternName = preset.name,
+                    ),
+                )
+            }
+            emitMessage(UiMessage.Snackbar("Saved tile pattern \"${preset.name}\""))
+        }
+    }
+
+    fun deleteSavedTilePattern(patternId: String) {
+        scope.launch {
+            browserRepository.deleteTilePatternPreset(patternId)
+            _state.update { state ->
+                val session = state.composerSession
+                if (session?.activePatternId == patternId) {
+                    state.copy(composerSession = session.copy(activePatternId = null, activePatternName = null))
+                } else {
+                    state
+                }
+            }
+            emitMessage(UiMessage.Snackbar("Deleted saved pattern."))
+        }
+    }
+
+    fun cancelManualTileStitch() {
+        activeManualStitchJob?.cancel()
+    }
+
+    fun stitchManualComposerSession(userAgent: String?) {
+        val session = _state.value.composerSession ?: return
+        if (activeManualStitchJob?.isActive == true) return
+        val firstUrl = session.resolveCellUrls().firstOrNull { !it.isNullOrBlank() }.orEmpty()
+        val cookieHeader = if (_state.value.isPrivacyMode || firstUrl.isBlank()) {
+            null
+        } else {
+            runCatching { CookieManager.getInstance().getCookie(firstUrl) }.getOrNull()
+        }
+        val job = scope.launch {
+            val pending = browserRepository.createPendingDomDownload(
+                fileName = session.toOutputFileName(),
+                mimeType = "image/jpeg",
+                sourceUrl = session.sourcePageUrl,
+                sourcePageUrl = session.sourcePageUrl,
+            )
+            activeDownloadJobs[pending.id] = currentCoroutineContext()[Job]!!
+            try {
+                val outcome = browserRepository.stitchManualComposition(
+                    downloadId = pending.id,
+                    session = session,
+                    cookieHeader = cookieHeader,
+                    userAgent = userAgent,
+                    onProgress = { progress ->
+                        _state.update { it.copy(manualStitchProgress = progress) }
+                    },
+                )
+                if (outcome.status == BrowserDownloadEngine.STATUS_COMPLETED && outcome.artifactId != null) {
+                    val scaleNote = if (outcome.wasScaled) " (auto-scaled)" else ""
+                    emitMessage(
+                        UiMessage.Snackbar(
+                            text = "Saved composed ${outcome.widthPx}×${outcome.heightPx} (${outcome.stitchedTiles} tiles)$scaleNote",
+                            actionLabel = "Open",
+                            onAction = {
+                                onOpenDownloadedArtifact(
+                                    outcome.artifactId,
+                                    BrowserUrlAndMediaUtils.DOWNLOAD_FOLDER_NAME,
+                                    outcome.mimeType,
+                                )
+                            },
+                        ),
+                    )
+                    _state.update { it.copy(composerSession = null, manualStitchProgress = null) }
+                } else if (outcome.status == BrowserDownloadEngine.STATUS_FAILED) {
+                    emitMessage(UiMessage.Snackbar("Composition stitch failed: ${outcome.errorMessage}"))
+                }
+            } catch (_: CancellationException) {
+                emitMessage(UiMessage.Snackbar("Manual tile stitching cancelled."))
+            } finally {
+                activeDownloadJobs.remove(pending.id)
+                activeManualStitchJob = null
+                _state.update { it.copy(manualStitchProgress = null) }
+            }
+        }
+        activeManualStitchJob = job
     }
 
     fun toggleAutoTileScan() {

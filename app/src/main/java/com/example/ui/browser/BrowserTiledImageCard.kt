@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DashboardCustomize
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Layers
@@ -59,6 +60,7 @@ internal fun TiledImageGroupCard(
     group: BrowserTiledImageGroup,
     stitchProgress: TileStitchProgress?,
     onToggleAxisOrder: () -> Unit,
+    onOpenComposer: () -> Unit,
     onStitchAndSave: () -> Unit,
     onCancelStitch: () -> Unit,
     onCopyTileUrls: () -> Unit,
@@ -304,6 +306,16 @@ internal fun TiledImageGroupCard(
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(group.axisOrder.shortLabel)
+                    }
+                    IconButton(
+                        onClick = onOpenComposer,
+                        modifier = Modifier.testTag("browser_tile_open_composer_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DashboardCustomize,
+                            contentDescription = "Manual tile composer",
+                            modifier = Modifier.size(19.dp),
+                        )
                     }
                     Spacer(Modifier.weight(1f))
                     Button(

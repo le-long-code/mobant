@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DashboardCustomize
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FilterAltOff
@@ -81,6 +82,8 @@ internal fun MediaScannerTabContent(
     onToggleLiveMonitor: () -> Unit,
     onToggleAutoTileScan: () -> Unit,
     onToggleTileAxisOrder: (String) -> Unit,
+    onOpenTileComposerForGroup: (BrowserTiledImageGroup) -> Unit,
+    onOpenMediaTileComposer: () -> Unit,
     onStitchTiledImage: (BrowserTiledImageGroup) -> Unit,
     onCancelTileStitch: (String) -> Unit,
     onRemoveTileGroup: (String) -> Unit,
@@ -369,6 +372,16 @@ internal fun MediaScannerTabContent(
                             onProbeBulkMetadata()
                         },
                         modifier = Modifier.testTag("browser_media_probe_bulk_menu_item"),
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Compose Grid from Selected (${selectedCandidates.count { it.kind == BrowserMediaKind.IMAGE }})") },
+                        leadingIcon = { Icon(Icons.Filled.DashboardCustomize, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        enabled = selectedCandidates.count { it.kind == BrowserMediaKind.IMAGE } >= 2,
+                        onClick = {
+                            copyMenuExpanded = false
+                            onOpenMediaTileComposer()
+                        },
+                        modifier = Modifier.testTag("browser_media_compose_selected_menu_item"),
                     )
                 }
             }
@@ -752,6 +765,7 @@ internal fun MediaScannerTabContent(
                                 group = group,
                                 stitchProgress = state.tileStitchProgress[group.groupId],
                                 onToggleAxisOrder = { onToggleTileAxisOrder(group.groupId) },
+                                onOpenComposer = { onOpenTileComposerForGroup(group) },
                                 onStitchAndSave = { onStitchTiledImage(group) },
                                 onCancelStitch = { onCancelTileStitch(group.groupId) },
                                 onCopyTileUrls = {
