@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -20,7 +21,10 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -182,56 +186,91 @@ internal fun stepCaptureInterval(currentMs: Long, deltaSign: Int): Long {
 fun SmartCaptureFiltersPanel(
     config: SmartCaptureConfig,
     onConfigChange: (SmartCaptureConfig) -> Unit,
+    activeIntervalMs: Long = 10_000L,
+    lastMetrics: List<com.example.capture.LayerRunMetric> = emptyList(),
+    lastDurationMs: Long = 0L,
+    modelPendingNotice: String? = null,
     modifier: Modifier = Modifier,
 ) {
+    var showPipelineEditor by remember { mutableStateOf(false) }
+    val enabledLayers = config.pipelineConfig.enabledLayers().size
+    val costLabel = if (lastDurationMs > 0L) {
+        "Layers ($enabledLayers) • ${lastDurationMs}ms"
+    } else {
+        "Layers ($enabledLayers)"
+    }
+
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text("Smart Capture Filters (On-Device)", style = MaterialTheme.typography.labelLarge)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Smart Capture Filters (On-Device)",
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.weight(1f),
+            )
+            FilterChip(
+                selected = showPipelineEditor,
+                onClick = { showPipelineEditor = true },
+                label = { Text(costLabel) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = androidx.compose.material.icons.Icons.Filled.Layers,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+                modifier = Modifier.testTag("smart_open_pipeline_editor_chip"),
+            )
+        }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             FilterChip(
                 selected = config.ignoreSystemBars,
-                onClick = { onConfigChange(config.copy(ignoreSystemBars = !config.ignoreSystemBars)) },
+                onClick = { onConfigChange(config.copy(ignoreSystemBars = !config.ignoreSystemBars).syncedFromLegacyToggles()) },
                 label = { Text("Mask Status Bar") },
                 modifier = Modifier.testTag("smart_filter_mask_bars"),
             )
             FilterChip(
                 selected = config.detectRevisits,
-                onClick = { onConfigChange(config.copy(detectRevisits = !config.detectRevisits)) },
+                onClick = { onConfigChange(config.copy(detectRevisits = !config.detectRevisits).syncedFromLegacyToggles()) },
                 label = { Text("Skip Revisits") },
                 modifier = Modifier.testTag("smart_filter_revisits"),
             )
             FilterChip(
                 selected = config.requireSettleFrame,
-                onClick = { onConfigChange(config.copy(requireSettleFrame = !config.requireSettleFrame)) },
+                onClick = { onConfigChange(config.copy(requireSettleFrame = !config.requireSettleFrame).syncedFromLegacyToggles()) },
                 label = { Text("Settle Filter") },
                 modifier = Modifier.testTag("smart_filter_settle"),
             )
             FilterChip(
                 selected = config.skipBlankFrames,
-                onClick = { onConfigChange(config.copy(skipBlankFrames = !config.skipBlankFrames)) },
+                onClick = { onConfigChange(config.copy(skipBlankFrames = !config.skipBlankFrames).syncedFromLegacyToggles()) },
                 label = { Text("Skip Blanks") },
                 modifier = Modifier.testTag("smart_filter_blank"),
             )
             FilterChip(
                 selected = config.autoSpotlightDiff,
-                onClick = { onConfigChange(config.copy(autoSpotlightDiff = !config.autoSpotlightDiff)) },
+                onClick = { onConfigChange(config.copy(autoSpotlightDiff = !config.autoSpotlightDiff).syncedFromLegacyToggles()) },
                 label = { Text("Auto-Spotlight") },
                 modifier = Modifier.testTag("smart_filter_auto_spotlight"),
             )
             FilterChip(
                 selected = config.recursiveCropBorders,
-                onClick = { onConfigChange(config.copy(recursiveCropBorders = !config.recursiveCropBorders)) },
+                onClick = { onConfigChange(config.copy(recursiveCropBorders = !config.recursiveCropBorders).syncedFromLegacyToggles()) },
                 label = { Text("Crop Borders") },
                 modifier = Modifier.testTag("smart_filter_crop_borders"),
             )
         }
         Text(
-            text = "Crop Borders recursively trims uniform or nearly constant-hue outer margins.",
+            text = "Crop Borders recursively trims uniform margins. Open Layers to reorder or add Face Detection, OCR, PII Redact, Blur, or QR gates.",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -265,5 +304,17 @@ fun SmartCaptureFiltersPanel(
                 )
             }
         }
+    }
+
+    if (showPipelineEditor) {
+        FramePipelineEditorSheet(
+            smartConfig = config,
+            activeIntervalMs = activeIntervalMs,
+            lastMetrics = lastMetrics,
+            lastDurationMs = lastDurationMs,
+            modelPendingNotice = modelPendingNotice,
+            onConfigChange = onConfigChange,
+            onDismiss = { showPipelineEditor = false },
+        )
     }
 }

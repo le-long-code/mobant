@@ -127,6 +127,13 @@ MobantRepository  TutorialRepository   BrowserRepository      Capture, Triage & 
 - **Auto-Spotlight Diff:** `computeChangedRegion` returns `ChangedRegion(x, y, width, height, changedCellRatio)` used both during live capture (`autoSpotlightDiff`) and on-demand in `TutorialStepEditorPane` / `TutorialSlideTriage`.
 - **Session Guardrails:** `SmartCaptureConfig` enforces `maxSessionSteps` (`50`, `100`, `200`, or `0` = off; default `100`) and `idleAutoPauseMs` (`2m`, `3m`, `5m`, or `0` = off; default `3m`), surfacing `autoPausedReason` in UI and notification state.
 
+### `FramePipelineEngine` (Ordered Live-Capture Layer Stack — [FRAME_PIPELINE_PLAN.md](FRAME_PIPELINE_PLAN.md))
+- **Pipeline Contract (`capture/FramePipelineModels.kt`, `FramePipelineEngine.kt`, `FramePipelineLayers.kt`):** Replaces the hardcoded `BorderCropFilter → TutorialCaptureFrameFilter` chain in `TutorialCaptureSessionHelper.evaluateAndSaveFrame()` with an ordered sequence of `FrameLayer` nodes operating on a shared `FrameContext`. Any `FrameLayerOutcome.Skip` short-circuits immediately so expensive downstream ML layers never run.
+- **Caching & Memory Safety:** `FrameContext` lazily caches both `PerceptualSignature` (invalidated on geometry/pixel transforms) and `OcrExtractionResult` (so `OCR_GATE` + `PII_REDACT` execute ML Kit OCR at most once per frame). Intermediate owned bitmaps are recycled on replacement and in `finally` blocks.
+- **Unbundled ML Kit Face Detection (`capture/FramePipelineDetectors.kt`):** Uses `play-services-mlkit-face-detection:17.1.0` (~800 KB APK impact) configured with `PERFORMANCE_MODE_FAST` and landmarks/contours/classification disabled on a `<= 720 px` downscaled copy. Supports `SKIP_IF_PRESENT`, `REQUIRE_PRESENT`, and `BLUR_FACES` with a `minFaceAreaPercent` threshold (default `4%`) and fails open (`PENDING` pass + notice) while Google Play Services downloads the model.
+- **Manual `Snap Now` Semantics:** `forceCapture = true` bypasses gate checks (`BYPASSED` metric) while still executing enabled **transforms** (`RESIZE_CLAMP`, `BORDER_CROP`, `BLUR_FACES`, `PII_REDACT`, and `AUTO_SPOTLIGHT`).
+- **IPC & Legacy Parity:** `FramePipelineConfig` serializes via compact `org.json` inside `EXTRA_PIPELINE_CONFIG_JSON` and stays synchronized with `SmartCaptureConfig` boolean toggles (`withPipelineConfig` / `syncedFromLegacyToggles`).
+
 ### `TutorialSlideTriage`
 - Two-pass on-device analyzer producing `TutorialTriageReport`:
   - Pass 1 flags `BLANK`, `DUPLICATE`, and `REVISIT` slides and computes `suggestedFocusRect` diffs between consecutive accepted frames.

@@ -170,6 +170,7 @@ dependencies {
   implementation(libs.tukaani.xz)
   implementation(libs.mlkit.text.recognition)
   implementation(libs.mlkit.subject.segmentation)
+  implementation(libs.mlkit.face.detection)
   implementation(libs.pdfbox.android)
   implementation(libs.jsch) {
     exclude(group = "com.jcraft", module = "jsch")

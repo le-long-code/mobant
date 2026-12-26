@@ -10,7 +10,7 @@ This document is the authoritative contract for AI coding agents (including Goog
 - **Package Namespace:** `com.example` (DO NOT rename directories or `namespace`)
 - **Application ID:** `com.aistudio.mobant.k7vpxm` (DO NOT change once set)
 - **Target Platform:** Android 17+ (`compileSdk = 37`, `targetSdk = 37`, `minSdk = 24`)
-- **Build Toolchain:** AGP `9.1.1`, Kotlin `2.4.21`, KSP `2.3.14`, Compose BOM `2026.06.01`, Room `2.7.0`, CameraX `1.5.0`, ZXing `3.5.3`, zip4j `2.11.5`, bundled ML Kit Text Recognition `16.0.1`, unbundled ML Kit Subject Segmentation `16.0.0-beta1`, CI Gradle `9.9.4` (Node.js 24 GitHub Actions)
+- **Build Toolchain:** AGP `9.1.1`, Kotlin `2.4.21`, KSP `2.3.14`, Compose BOM `2026.06.01`, Room `2.7.0`, CameraX `1.5.0`, ZXing `3.5.3`, zip4j `2.11.5`, bundled ML Kit Text Recognition `16.0.1`, unbundled ML Kit Subject Segmentation `16.0.0-beta1`, unbundled ML Kit Face Detection `17.1.0`, CI Gradle `9.9.4` (Node.js 24 GitHub Actions)
 - **Local Wrapper Note:** Keep `gradle/wrapper/gradle-wrapper.properties` at `9.3.1` inside AI Studio so builds use the pre-cached container distribution; CI pins `gradle-version: "9.9.4"` in `.github/workflows/build-apk.yml`.
 - **UI Framework:** Jetpack Compose + Material 3 + `MobantTheme` (Studio Command Deck palette; bundled local fonts `Space Grotesk`, `Plus Jakarta Sans`, `JetBrains Mono` in `res/font/`)
 - **Registered Mini-Apps (`MiniAppId`):** `HUB`, `CAMERA`, `FILES`, `IMAGE_EDITOR`, `PDF_EDITOR`, `TEXT_EDITOR`, `REMOTE_SERVERS`, `TUTORIALS`, `BROWSER`, `UPDATES`, `DOCS`, `PROFILE_SETTINGS`
@@ -92,7 +92,8 @@ This document is the authoritative contract for AI coding agents (including Goog
 - **`FrameOutputFormat`:** `PNG` | `JPEG_92` | `JPEG_80`
 - **`VideoMaxResolution`:** `P720` | `P1080` | `ORIGINAL`
 - **`TitleCardStyle`:** `STUDIO_DARK` | `BLUEPRINT_TEAL` | `WARM_LIGHT` (`1280×720`)
-- **`SmartCaptureConfig` (`capture/TutorialCaptureState.kt`):** `ignoreSystemBars`, `detectRevisits`, `requireSettleFrame`, `skipBlankFrames`, `autoSpotlightDiff`, `maxSessionSteps` (`100` default; `0` = off), `idleAutoPauseMs` (`180_000L` default; `0` = off)
+- **`SmartCaptureConfig` (`capture/TutorialCaptureState.kt`):** `ignoreSystemBars`, `detectRevisits`, `requireSettleFrame`, `skipBlankFrames`, `autoSpotlightDiff`, `recursiveCropBorders`, `maxSessionSteps` (`100` default; `0` = off), `idleAutoPauseMs` (`180_000L` default; `0` = off), `pipelineConfig` (`FramePipelineConfig`, synced via `withPipelineConfig(...)` / `syncedFromLegacyToggles()` and serialized via `EXTRA_PIPELINE_CONFIG_JSON`).
+- **`FramePipelineEngine` (`capture/FramePipeline*.kt`, `docs/FRAME_PIPELINE_PLAN.md`):** Ordered linear layer stack (`RESIZE_CLAMP`, `BORDER_CROP`, `SKIP_BLANK`, `SKIP_DUPLICATE`, `SKIP_REVISIT`, `REQUIRE_SETTLE`, `BRIGHTNESS_GATE`, `ORIENTATION_GATE`, `BLUR_GATE`, `QR_GATE`, `FACE_DETECTION`, `OCR_GATE`, `PII_REDACT`, `AUTO_SPOTLIGHT`) with presets (`DEFAULT_TUTORIAL`, `NO_FACES`, `PRIVACY_SAFE`, `FAST_RAW`). Uses unbundled ML Kit Face Detection (`PERFORMANCE_MODE_FAST`, fail-open `ModelPending`), caches OCR per frame inside `FrameContext`, recycles intermediate bitmaps immediately, and bypasses gates (while keeping transforms) on manual `Snap Now`.
 - **`TriageFlagReason` (`capture/TutorialSlideTriage.kt`):** `BLANK` | `DUPLICATE` | `REVISIT` | `BURST_INTERMEDIATE`
 - **`RedactionStyle` (`capture/OcrAndRedactionEngine.kt`):** `PIXELATE` (`Blur Mosaic`) | `SOLID_BAR` (`Solid Bar`)
 - **`SensitiveKind` (`capture/OcrAndRedactionEngine.kt`):** `EMAIL` | `API_KEY_OR_TOKEN` | `CARD_NUMBER` | `PHONE` | `IPV4`

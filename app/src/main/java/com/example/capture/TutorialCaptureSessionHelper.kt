@@ -35,11 +35,15 @@ internal object TutorialCaptureSessionHelper {
             skippedRevisitCount = 0,
             skippedBlankCount = 0,
             skippedUnstableCount = 0,
+            skippedLayerCount = 0,
             captureWidth = width,
             captureHeight = height,
             isContentVisible = true,
-            lastFrameSummary = "Capturing every $intervalText with smart duplicate filtering",
+            lastFrameSummary = "Capturing every $intervalText (${smartConfig.pipelineConfig.enabledLayers().size} layers active)",
             lastSampleEpochMs = nowMs,
+            lastPipelineMetrics = emptyList(),
+            lastPipelineDurationMs = 0L,
+            modelPendingNotice = null,
             autoPausedReason = null,
         )
     }
@@ -48,7 +52,8 @@ internal object TutorialCaptureSessionHelper {
         appContext: Context,
         tutorialRepository: TutorialRepository,
         tutorialId: Long,
-        frameFilter: TutorialCaptureFrameFilter,
+        pipelineEngine: FramePipelineEngine,
+        pipelineSessionState: FramePipelineSessionState,
         snapshotCopy: Bitmap,
         cfg: SmartCaptureConfig,
         forceCapture: Boolean,
@@ -57,43 +62,47 @@ internal object TutorialCaptureSessionHelper {
         onNotificationUpdate: () -> Unit,
     ): Boolean {
         val nowMs = System.currentTimeMillis()
-        val cropped = if (cfg.recursiveCropBorders) {
-            BorderCropFilter.cropBordersOrNull(snapshotCopy)
-        } else {
-            null
-        }
-        val frameToUse = cropped ?: snapshotCopy
-        try {
-            val decision = frameFilter.evaluate(
-                bitmap = frameToUse,
-                cfg = cfg,
-                forceCapture = forceCapture,
-                triggerLabel = triggerLabel,
-            )
+        val result = pipelineEngine.evaluate(
+            rawBitmap = snapshotCopy,
+            config = cfg.pipelineConfig,
+            ignoreSystemBars = cfg.ignoreSystemBars,
+            forceCapture = forceCapture,
+            triggerLabel = triggerLabel,
+            sessionState = pipelineSessionState,
+        )
 
-            val accepted = when (decision) {
-                is FrameFilterDecision.Accept -> decision
-                else -> {
-                    TutorialCaptureController.updateState(appContext) { state ->
-                        TutorialCaptureIntentHelper.applySkipDecision(state, decision, nowMs)
-                    }
-                    frameFilter.idleAutoPauseMessage(cfg, nowMs)?.let(onAutoPause)
-                    onNotificationUpdate()
-                    return true
+        val accepted = when (result) {
+            is FramePipelineResult.Accepted -> result
+            is FramePipelineResult.Skipped -> {
+                TutorialCaptureController.updateState(appContext) { state ->
+                    TutorialCaptureIntentHelper.applyPipelineSkip(state, result, nowMs)
                 }
+                pipelineSessionState.idleAutoPauseMessage(cfg, nowMs)?.let(onAutoPause)
+                onNotificationUpdate()
+                return true
             }
+        }
 
+        try {
+            val frameToUse = accepted.finalBitmap
             val autoRegion = accepted.autoRegion
-            val cropTag = if (cropped != null) " • border-cropped" else ""
-            val note = if (forceCapture) {
-                "Manual Snap Now (${frameToUse.width}x${frameToUse.height}$cropTag)"
+            val detailSuffix = if (accepted.notes.isNotEmpty()) {
+                " • ${accepted.notes.joinToString(" • ")}"
             } else {
-                "Auto-captured screen state (${frameToUse.width}x${frameToUse.height}$cropTag)"
+                ""
             }
+            val note = if (forceCapture) {
+                "Manual Snap Now (${frameToUse.width}x${frameToUse.height}$detailSuffix)"
+            } else {
+                "Auto-captured screen state (${frameToUse.width}x${frameToUse.height}$detailSuffix)"
+            }
+            val sourceTag = (listOf("screen_capture") + accepted.tags).distinct().joinToString(",")
             val savedStep = tutorialRepository.addCapturedFrameStep(
                 tutorialId = tutorialId,
                 bitmap = frameToUse,
                 captureNote = note,
+                sourceTag = sourceTag,
+                customStepTitle = accepted.suggestedTitle,
                 focusX = autoRegion?.x,
                 focusY = autoRegion?.y,
                 focusWidth = autoRegion?.width,
@@ -101,16 +110,18 @@ internal object TutorialCaptureSessionHelper {
             )
 
             if (savedStep != null) {
-                frameFilter.recordAccepted(accepted.signature, nowMs)
+                pipelineSessionState.recordAccepted(accepted.rawSignature, nowMs)
                 var newCapturedCount = 0
                 TutorialCaptureController.updateState(appContext) { state ->
                     newCapturedCount = state.capturedCount + 1
-                    val focusTag = if (autoRegion != null) " • spotlight" else ""
                     state.copy(
                         capturedCount = newCapturedCount,
                         lastCapturedStepId = savedStep.id,
-                        lastFrameSummary = "Saved ${savedStep.stepTitle} ($triggerLabel$cropTag$focusTag)",
+                        lastFrameSummary = "Saved ${savedStep.stepTitle} ($triggerLabel • ${accepted.totalDurationMs}ms$detailSuffix)",
                         lastSampleEpochMs = nowMs,
+                        lastPipelineMetrics = accepted.metrics,
+                        lastPipelineDurationMs = accepted.totalDurationMs,
+                        modelPendingNotice = accepted.modelPendingNotice,
                     )
                 }
                 if (!forceCapture && cfg.maxSessionSteps > 0 && newCapturedCount >= cfg.maxSessionSteps) {
@@ -122,9 +133,7 @@ internal object TutorialCaptureSessionHelper {
             }
             return false
         } finally {
-            if (cropped != null && !cropped.isRecycled) {
-                cropped.recycle()
-            }
+            accepted.releaseIfOwned(snapshotCopy)
         }
     }
 
@@ -186,6 +195,7 @@ internal object TutorialCaptureSessionHelper {
     fun applyPauseToggle(
         appContext: Context,
         frameFilter: TutorialCaptureFrameFilter,
+        pipelineSessionState: FramePipelineSessionState? = null,
         sampleIntervalMs: Long,
         onStatusPersist: (String) -> Unit,
         onNotificationUpdate: () -> Unit,
@@ -198,7 +208,9 @@ internal object TutorialCaptureSessionHelper {
             LiveCaptureStatus.CAPTURING
         }
         if (nextStatus == LiveCaptureStatus.CAPTURING) {
-            frameFilter.markResumed(System.currentTimeMillis())
+            val now = System.currentTimeMillis()
+            frameFilter.markResumed(now)
+            pipelineSessionState?.markResumed(now)
         }
         TutorialCaptureController.updateState(appContext) { state ->
             state.copy(

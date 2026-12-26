@@ -251,6 +251,10 @@ fun LiveCaptureControlCard(
                     SmartCaptureFiltersPanel(
                         config = smartConfig,
                         onConfigChange = onSmartConfigChange,
+                        activeIntervalMs = activeIntervalMs,
+                        lastMetrics = liveCapture.lastPipelineMetrics,
+                        lastDurationMs = liveCapture.lastPipelineDurationMs,
+                        modelPendingNotice = liveCapture.modelPendingNotice,
                         modifier = Modifier.padding(10.dp),
                     )
                 }

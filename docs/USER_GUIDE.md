@@ -118,6 +118,11 @@ Tap the **Smart** chip on the **Live Capture** card to open on-device filters be
 - **Settle Filter:** Drops mid-animation or scrolling transition frames so only settled screens are saved.
 - **Skip Blanks:** Skips solid-color, black, or blank loading screens automatically.
 - **Auto-Spotlight:** Optionally computes a spotlight callout rectangle around the changed region between consecutive captured frames.
+- **Frame Layer Pipeline (`Layers` Chip):** Opens the ordered layer stack editor (`RAW → N Layers → SLIDE`) with live per-layer millisecond timings and an estimated latency budget warning:
+  - **Presets:** One-tap **Tutorial**, **No Faces** (skips frames with faces `>= 4%`), **Privacy Safe** (blurs faces + redacts PII), and **Fast Raw** (`1280px` resize + duplicate skip).
+  - **Reorder & Configure:** Toggle any layer on/off, move layers up/down so cheap gates run before ML layers, and tune inline settings.
+  - **Available Optional Layers:** **Max Resize** (`1080–2048px`), **Face Detection** (`Skip if face`, `Keep only faces`, or `Blur faces` with area % slider — downloads ~0.8 MB via Play Services on first use and passes frames while downloading), **OCR Text** (keyword/regex gate + auto-title), **PII Auto-Redact** (`Blur Mosaic` / `Solid Bar`), **QR / Barcode** gate, **Brightness Gate**, **Blur Gate**, and **Orientation Gate**.
+  - **Manual `Snap Now`:** Always saves the frame by bypassing skip gates, while still applying active transforms like **Crop Borders**, **Blur faces**, and **PII Auto-Redact**.
 - **Soft Step Cap (`50`, `100`, `200`, `Off`) & Idle Auto-Pause (`2m`, `3m`, `5m`, `Off`):** Prevents runaway timer sessions from flooding your deck; live status badges show **Captured**, **Skipped**, **Revisit**, **Blank**, and any auto-pause reason.
 
 ### Smart Slide Triage (`Triage` Chip)

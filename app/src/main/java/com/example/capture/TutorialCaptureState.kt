@@ -28,7 +28,47 @@ data class SmartCaptureConfig(
     val recursiveCropBorders: Boolean = true,
     val maxSessionSteps: Int = DEFAULT_MAX_SESSION_STEPS,
     val idleAutoPauseMs: Long = DEFAULT_IDLE_AUTO_PAUSE_MS,
+    val pipelineConfig: FramePipelineConfig = FramePipelineConfig(
+        FramePipelineConfig.defaultLayers(
+            ignoreSystemBars = ignoreSystemBars,
+            detectRevisits = detectRevisits,
+            requireSettleFrame = requireSettleFrame,
+            skipBlankFrames = skipBlankFrames,
+            autoSpotlightDiff = autoSpotlightDiff,
+            recursiveCropBorders = recursiveCropBorders,
+        ),
+    ),
 ) {
+    /**
+     * Updates [pipelineConfig] and synchronizes the matching legacy boolean toggles so
+     * existing quick-filter chips and Intent extras remain consistent.
+     */
+    fun withPipelineConfig(updated: FramePipelineConfig): SmartCaptureConfig {
+        fun isOrDefault(type: FrameLayerType): Boolean = updated.isEnabled(type)
+        return copy(
+            pipelineConfig = updated,
+            detectRevisits = isOrDefault(FrameLayerType.SKIP_REVISIT),
+            requireSettleFrame = isOrDefault(FrameLayerType.REQUIRE_SETTLE),
+            skipBlankFrames = isOrDefault(FrameLayerType.SKIP_BLANK),
+            autoSpotlightDiff = isOrDefault(FrameLayerType.AUTO_SPOTLIGHT),
+            recursiveCropBorders = isOrDefault(FrameLayerType.BORDER_CROP),
+        )
+    }
+
+    /**
+     * Synchronizes legacy quick-filter booleans into the existing [pipelineConfig] layer order.
+     */
+    fun syncedFromLegacyToggles(): SmartCaptureConfig = copy(
+        pipelineConfig = pipelineConfig.withLegacyFlagsSynced(
+            ignoreSystemBars = ignoreSystemBars,
+            detectRevisits = detectRevisits,
+            requireSettleFrame = requireSettleFrame,
+            skipBlankFrames = skipBlankFrames,
+            autoSpotlightDiff = autoSpotlightDiff,
+            recursiveCropBorders = recursiveCropBorders,
+        ),
+    )
+
     companion object {
         const val DEFAULT_MAX_SESSION_STEPS = 100
         const val DEFAULT_IDLE_AUTO_PAUSE_MS = 180_000L // 3 minutes
@@ -47,12 +87,16 @@ data class LiveCaptureState(
     val skippedRevisitCount: Int = 0,
     val skippedBlankCount: Int = 0,
     val skippedUnstableCount: Int = 0,
+    val skippedLayerCount: Int = 0,
     val captureWidth: Int = 0,
     val captureHeight: Int = 0,
     val isContentVisible: Boolean = true,
     val lastCapturedStepId: Long? = null,
     val lastFrameSummary: String = "",
     val lastSampleEpochMs: Long = 0L,
+    val lastPipelineMetrics: List<LayerRunMetric> = emptyList(),
+    val lastPipelineDurationMs: Long = 0L,
+    val modelPendingNotice: String? = null,
     val autoPausedReason: String? = null,
     val errorMessage: String? = null,
 ) {
@@ -60,7 +104,7 @@ data class LiveCaptureState(
         get() = status == LiveCaptureStatus.CAPTURING || status == LiveCaptureStatus.PAUSED
 
     val totalSkippedCount: Int
-        get() = skippedDuplicateCount + skippedRevisitCount + skippedBlankCount + skippedUnstableCount
+        get() = skippedDuplicateCount + skippedRevisitCount + skippedBlankCount + skippedUnstableCount + skippedLayerCount
 
     val intervalLabel: String
         get() = formatCaptureInterval(intervalMs)

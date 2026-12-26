@@ -167,6 +167,10 @@ fun TutorialRecordingPanel(
                         SmartCaptureFiltersPanel(
                             config = liveCapture.smartConfig,
                             onConfigChange = onSmartConfigChange,
+                            activeIntervalMs = activeIntervalMs,
+                            lastMetrics = liveCapture.lastPipelineMetrics,
+                            lastDurationMs = liveCapture.lastPipelineDurationMs,
+                            modelPendingNotice = liveCapture.modelPendingNotice,
                         )
                     }
                 }

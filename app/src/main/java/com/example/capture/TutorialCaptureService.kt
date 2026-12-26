@@ -64,6 +64,8 @@ class TutorialCaptureService : Service() {
     private var latestFrameBitmap: Bitmap? = null
     private var lastFrameCopyTimeMs: Long = 0L
     private val frameFilter = TutorialCaptureFrameFilter()
+    private val pipelineEngine = FramePipelineEngine()
+    private val pipelineSessionState = FramePipelineSessionState()
 
     private val immediateSnapPending = AtomicBoolean(false)
     private val isCleanedUp = AtomicBoolean(false)
@@ -145,6 +147,7 @@ class TutorialCaptureService : Service() {
         currentHeight = initHeight
         currentDensityDpi = densityDpi
         frameFilter.reset(System.currentTimeMillis())
+        pipelineSessionState.reset(System.currentTimeMillis())
 
         val callback = object : MediaProjection.Callback() {
             override fun onStop() {
@@ -312,6 +315,7 @@ class TutorialCaptureService : Service() {
         TutorialCaptureSessionHelper.applyPauseToggle(
             appContext = applicationContext,
             frameFilter = frameFilter,
+            pipelineSessionState = pipelineSessionState,
             sampleIntervalMs = currentSampleIntervalMs,
             onStatusPersist = ::persistActiveProjectStatus,
             onNotificationUpdate = ::updateNotification,
@@ -348,7 +352,8 @@ class TutorialCaptureService : Service() {
                     appContext = applicationContext,
                     tutorialRepository = tutorialRepository,
                     tutorialId = activeTutorialId,
-                    frameFilter = frameFilter,
+                    pipelineEngine = pipelineEngine,
+                    pipelineSessionState = pipelineSessionState,
                     snapshotCopy = snapshotCopy,
                     cfg = smartConfig,
                     forceCapture = forceCapture,
@@ -397,6 +402,7 @@ class TutorialCaptureService : Service() {
             latestFrameBitmap = null
         }
         frameFilter.clearSignatures()
+        pipelineSessionState.clearSignatures()
 
         val tutorialIdToReset = activeTutorialId
         if (tutorialIdToReset > 0L) {
@@ -468,6 +474,7 @@ class TutorialCaptureService : Service() {
         const val EXTRA_RECURSIVE_CROP_BORDERS = "extra_recursive_crop_borders"
         const val EXTRA_MAX_SESSION_STEPS = "extra_max_session_steps"
         const val EXTRA_IDLE_AUTO_PAUSE_MS = "extra_idle_auto_pause_ms"
+        const val EXTRA_PIPELINE_CONFIG_JSON = "extra_pipeline_config_json"
 
         const val SAMPLE_INTERVAL_MS = 10_000L
         const val MIN_SAMPLE_INTERVAL_MS = 100L

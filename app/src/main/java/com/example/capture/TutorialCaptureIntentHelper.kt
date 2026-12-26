@@ -18,24 +18,48 @@ internal object TutorialCaptureIntentHelper {
         intent.putExtra(TutorialCaptureService.EXTRA_RECURSIVE_CROP_BORDERS, config.recursiveCropBorders)
         intent.putExtra(TutorialCaptureService.EXTRA_MAX_SESSION_STEPS, config.maxSessionSteps)
         intent.putExtra(TutorialCaptureService.EXTRA_IDLE_AUTO_PAUSE_MS, config.idleAutoPauseMs)
+        intent.putExtra(TutorialCaptureService.EXTRA_PIPELINE_CONFIG_JSON, config.pipelineConfig.toJson())
     }
 
-    fun readSmartConfigExtras(intent: Intent): SmartCaptureConfig = SmartCaptureConfig(
-        ignoreSystemBars = intent.getBooleanExtra(TutorialCaptureService.EXTRA_IGNORE_SYSTEM_BARS, true),
-        detectRevisits = intent.getBooleanExtra(TutorialCaptureService.EXTRA_DETECT_REVISITS, true),
-        requireSettleFrame = intent.getBooleanExtra(TutorialCaptureService.EXTRA_REQUIRE_SETTLE, true),
-        skipBlankFrames = intent.getBooleanExtra(TutorialCaptureService.EXTRA_SKIP_BLANK, true),
-        autoSpotlightDiff = intent.getBooleanExtra(TutorialCaptureService.EXTRA_AUTO_SPOTLIGHT, false),
-        recursiveCropBorders = intent.getBooleanExtra(TutorialCaptureService.EXTRA_RECURSIVE_CROP_BORDERS, true),
-        maxSessionSteps = intent.getIntExtra(
+    fun readSmartConfigExtras(intent: Intent): SmartCaptureConfig {
+        val ignoreSystemBars = intent.getBooleanExtra(TutorialCaptureService.EXTRA_IGNORE_SYSTEM_BARS, true)
+        val detectRevisits = intent.getBooleanExtra(TutorialCaptureService.EXTRA_DETECT_REVISITS, true)
+        val requireSettleFrame = intent.getBooleanExtra(TutorialCaptureService.EXTRA_REQUIRE_SETTLE, true)
+        val skipBlankFrames = intent.getBooleanExtra(TutorialCaptureService.EXTRA_SKIP_BLANK, true)
+        val autoSpotlightDiff = intent.getBooleanExtra(TutorialCaptureService.EXTRA_AUTO_SPOTLIGHT, false)
+        val recursiveCropBorders = intent.getBooleanExtra(TutorialCaptureService.EXTRA_RECURSIVE_CROP_BORDERS, true)
+        val maxSessionSteps = intent.getIntExtra(
             TutorialCaptureService.EXTRA_MAX_SESSION_STEPS,
             SmartCaptureConfig.DEFAULT_MAX_SESSION_STEPS,
-        ),
-        idleAutoPauseMs = intent.getLongExtra(
+        )
+        val idleAutoPauseMs = intent.getLongExtra(
             TutorialCaptureService.EXTRA_IDLE_AUTO_PAUSE_MS,
             SmartCaptureConfig.DEFAULT_IDLE_AUTO_PAUSE_MS,
-        ),
-    )
+        )
+        val parsedPipeline = FramePipelineConfig.fromJsonOrNull(
+            intent.getStringExtra(TutorialCaptureService.EXTRA_PIPELINE_CONFIG_JSON),
+        )
+        return SmartCaptureConfig(
+            ignoreSystemBars = ignoreSystemBars,
+            detectRevisits = detectRevisits,
+            requireSettleFrame = requireSettleFrame,
+            skipBlankFrames = skipBlankFrames,
+            autoSpotlightDiff = autoSpotlightDiff,
+            recursiveCropBorders = recursiveCropBorders,
+            maxSessionSteps = maxSessionSteps,
+            idleAutoPauseMs = idleAutoPauseMs,
+            pipelineConfig = parsedPipeline ?: FramePipelineConfig(
+                FramePipelineConfig.defaultLayers(
+                    ignoreSystemBars = ignoreSystemBars,
+                    detectRevisits = detectRevisits,
+                    requireSettleFrame = requireSettleFrame,
+                    skipBlankFrames = skipBlankFrames,
+                    autoSpotlightDiff = autoSpotlightDiff,
+                    recursiveCropBorders = recursiveCropBorders,
+                ),
+            ),
+        )
+    }
 
     fun buildStartIntent(
         context: Context,
@@ -89,5 +113,26 @@ internal object TutorialCaptureIntentHelper {
             lastSampleEpochMs = nowMs,
         )
         is FrameFilterDecision.Accept -> state
+    }
+
+    fun applyPipelineSkip(
+        state: LiveCaptureState,
+        skipped: FramePipelineResult.Skipped,
+        nowMs: Long,
+    ): LiveCaptureState {
+        val base = state.copy(
+            lastFrameSummary = skipped.summary,
+            lastSampleEpochMs = nowMs,
+            lastPipelineMetrics = skipped.metrics,
+            lastPipelineDurationMs = skipped.totalDurationMs,
+            modelPendingNotice = skipped.modelPendingNotice ?: state.modelPendingNotice,
+        )
+        return when (skipped.layerType) {
+            FrameLayerType.SKIP_BLANK -> base.copy(skippedBlankCount = base.skippedBlankCount + 1)
+            FrameLayerType.SKIP_DUPLICATE -> base.copy(skippedDuplicateCount = base.skippedDuplicateCount + 1)
+            FrameLayerType.SKIP_REVISIT -> base.copy(skippedRevisitCount = base.skippedRevisitCount + 1)
+            FrameLayerType.REQUIRE_SETTLE -> base.copy(skippedUnstableCount = base.skippedUnstableCount + 1)
+            else -> base.copy(skippedLayerCount = base.skippedLayerCount + 1)
+        }
     }
 }
