@@ -18,6 +18,12 @@ import com.example.data.browser.TilePatternPreset
 import com.example.data.browser.TileStitchOutcome
 import com.example.data.browser.TileStitchProgress
 import android.graphics.Bitmap
+import android.net.Uri
+import com.example.data.browser.BrowserTileReferenceMatcher
+import com.example.data.browser.ReferenceMatchProgress
+import com.example.data.browser.ReferenceMatchResult
+import com.example.data.browser.SavedDomRenderReference
+import java.io.File
 import kotlinx.coroutines.flow.first
 import com.example.data.local.BrowserBookmarkEntity
 import com.example.data.local.BrowserDownloadEntity
@@ -36,6 +42,7 @@ class BrowserRepository(
     database: MobantDatabase = MobantDatabase.getInstance(context),
     val storageEngine: WorkspaceStorageEngine = WorkspaceStorageEngine(context),
 ) {
+    private val appContext = context.applicationContext
     private val bookmarkDao = database.browserBookmarkDao()
     private val downloadDao = database.browserDownloadDao()
     private val artifactDao = database.artifactDao()
@@ -264,6 +271,60 @@ class BrowserRepository(
     ): TileStitchOutcome = manualComposerStitcher.stitchSession(
         downloadId = downloadId,
         session = session,
+        cookieHeader = cookieHeader,
+        userAgent = userAgent,
+        onProgress = onProgress,
+    )
+
+    fun resolveSafeWorkspaceFile(relativePath: String): File? {
+        if (relativePath.isBlank()) return null
+        val rootCanonical = storageEngine.rootDir.canonicalFile
+        val target = File(storageEngine.rootDir, relativePath).canonicalFile
+        return if (target.path.startsWith(rootCanonical.path + File.separator) && target.exists() && target.isFile) {
+            target
+        } else {
+            null
+        }
+    }
+
+    suspend fun importReferenceImageFromUri(uri: Uri, sourcePageUrl: String): SavedDomRenderReference? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val refDir = File(appContext.cacheDir, "composer_refs").apply { mkdirs() }
+                // Keep cache small by clearing older picked refs.
+                refDir.listFiles()?.forEach { old -> if (old.isFile) old.delete() }
+                val target = File(refDir, "ref_${System.currentTimeMillis()}.img")
+                appContext.contentResolver.openInputStream(uri)?.use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                } ?: return@runCatching null
+
+                val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeFile(target.absolutePath, opts)
+                if (opts.outWidth <= 0 || opts.outHeight <= 0) {
+                    target.delete()
+                    return@runCatching null
+                }
+                SavedDomRenderReference(
+                    absolutePath = target.absolutePath,
+                    relativePath = "",
+                    fileName = "Reference image",
+                    widthPx = opts.outWidth,
+                    heightPx = opts.outHeight,
+                    sourcePageUrl = sourcePageUrl,
+                )
+            }.getOrNull()
+        }
+
+    suspend fun matchComposerToReference(
+        session: ManualTileComposerSession,
+        referenceFile: File,
+        cookieHeader: String?,
+        userAgent: String?,
+        onProgress: (ReferenceMatchProgress) -> Unit,
+    ): ReferenceMatchResult = BrowserTileReferenceMatcher.matchSessionToReference(
+        session = session,
+        referenceFile = referenceFile,
+        cacheParentDir = appContext.cacheDir,
         cookieHeader = cookieHeader,
         userAgent = userAgent,
         onProgress = onProgress,

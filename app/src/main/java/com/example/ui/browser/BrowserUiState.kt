@@ -12,6 +12,8 @@ import com.example.data.browser.DomNodeSummary
 import com.example.data.browser.DomStitchProgress
 import com.example.data.browser.ManualStitchProgress
 import com.example.data.browser.ManualTileComposerSession
+import com.example.data.browser.ReferenceMatchProgress
+import com.example.data.browser.SavedDomRenderReference
 import com.example.data.browser.TilePatternPreset
 import com.example.data.browser.TileStitchProgress
 import com.example.data.local.BrowserBookmarkEntity
@@ -122,8 +124,10 @@ data class BrowserUiState(
     val domComposition: DomContainerComposition? = null,
     val domStitchProgress: DomStitchProgress? = null,
     val savedTilePatterns: List<TilePatternPreset> = emptyList(),
+    val lastSavedDomRender: SavedDomRenderReference? = null,
     val composerSession: ManualTileComposerSession? = null,
     val manualStitchProgress: ManualStitchProgress? = null,
+    val referenceMatchProgress: ReferenceMatchProgress? = null,
     val isProbingMetadata: Boolean = false,
     val probingMediaUrls: Set<String> = emptySet(),
     val isScanningMedia: Boolean = false,

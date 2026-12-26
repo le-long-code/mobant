@@ -1,9 +1,12 @@
 package com.example
 
+import com.example.data.browser.BrowserTileReferenceMatcher
 import com.example.data.browser.ComposerSourceTile
 import com.example.data.browser.ManualTileComposerSession
+import com.example.data.browser.RgbPatch
 import com.example.data.browser.TileComposerMath
 import com.example.data.browser.TileFillDirection
+import com.example.data.browser.TileOrientation
 import com.example.data.browser.TileSortMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -273,5 +276,71 @@ class BrowserTileComposerTest {
         val replayed = TileComposerMath.applyPattern(initial, decoded)
         assertTrue(replayed.isCellFlippedV(0))
         assertTrue(replayed.isCellFlippedH(3))
+    }
+
+    private fun makeAsymmetricPatch(size: Int, seed: Int): RgbPatch {
+        val r = FloatArray(size * size)
+        val g = FloatArray(size * size)
+        val b = FloatArray(size * size)
+        for (y in 0 until size) {
+            for (x in 0 until size) {
+                val i = y * size + x
+                val cornerPulse = if (x < 2 && y < 3) 240f else 0f
+                val diagStripe = if ((x * 3 + y * 5 + seed * 7) % 11 < 4) 180f else 20f
+                r[i] = ((x * 29 + seed * 53 + cornerPulse.toInt()) % 256).toFloat()
+                g[i] = ((y * 37 + seed * 41 + diagStripe.toInt()) % 256).toFloat()
+                b[i] = (((x + 2 * y) * 19 + seed * 89) % 256).toFloat()
+            }
+        }
+        return RgbPatch(size, r, g, b)
+    }
+
+    @Test
+    fun referenceMatcher_recoversScrambledRotatedAndFlippedTiles() {
+        val sz = 8
+        val refCells = List(4) { idx -> makeAsymmetricPatch(sz, idx + 1) }
+
+        // Inverse orientations so transforming source -> refCells yields exact matches.
+        // Slot 0 holds tile 2 rotated 90° CW; Slot 1 holds tile 0 flipped H;
+        // Slot 2 holds tile 3 rotated 180°; Slot 3 holds tile 1 flipped H + rotated 270° CW.
+        val expectedTiles = listOf(2, 0, 3, 1)
+        val expectedOrientations = listOf(
+            TileOrientation(rotationDeg = 90, flipH = false),
+            TileOrientation(rotationDeg = 0, flipH = true),
+            TileOrientation(rotationDeg = 180, flipH = false),
+            TileOrientation(rotationDeg = 270, flipH = true),
+        )
+        // Build inverse patches for each tile so transform(sourceTile, expectedOrient) == refCell.
+        val sourceTiles = arrayOfNulls<RgbPatch>(4)
+        for (cell in 0 until 4) {
+            val targetRef = refCells[cell]
+            val targetOrient = expectedOrientations[cell]
+            // Find the orientation in ALL_8 whose application followed by targetOrient is identity.
+            val inverse = TileOrientation.ALL_8.first { inv ->
+                val roundTrip = BrowserTileReferenceMatcher.transformPatch(
+                    BrowserTileReferenceMatcher.transformPatch(targetRef, inv),
+                    targetOrient,
+                )
+                BrowserTileReferenceMatcher.patchMatchCost(targetRef, roundTrip) < 1e-6
+            }
+            val rawTile = BrowserTileReferenceMatcher.transformPatch(targetRef, inverse)
+            // Slightly brighten tile to simulate PNG render vs JPEG source difference.
+            sourceTiles[expectedTiles[cell]] = RgbPatch(
+                sz,
+                FloatArray(sz * sz) { (rawTile.r[it] + 8f).coerceAtMost(255f) },
+                FloatArray(sz * sz) { (rawTile.g[it] + 5f).coerceAtMost(255f) },
+                FloatArray(sz * sz) { (rawTile.b[it] - 4f).coerceAtLeast(0f) },
+            )
+        }
+
+        val result = BrowserTileReferenceMatcher.solveBestAssignment(
+            refCells = refCells,
+            tilePatches = sourceTiles.map { it!! },
+        )
+        assertEquals(4, result.matchedCells)
+        assertEquals(expectedTiles, result.cellToTileIndex)
+        assertEquals(expectedOrientations.map { it.rotationDeg }, result.cellRotationDeg)
+        assertEquals(expectedOrientations.map { it.flipH }, result.cellFlipH)
+        assertTrue("Expected high confidence, got ${result.averageConfidence}", result.averageConfidence > 0.95f)
     }
 }

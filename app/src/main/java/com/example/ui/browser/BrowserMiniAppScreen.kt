@@ -558,6 +558,7 @@ fun BrowserMiniAppScreen(
             session = session,
             savedPatterns = browserState.savedTilePatterns,
             stitchProgress = browserState.manualStitchProgress,
+            matchProgress = browserState.referenceMatchProgress,
             onDismiss = controller::closeTileComposer,
             onCellTapped = controller::onComposerCellTapped,
             onSetGridSize = controller::setComposerGridSize,
@@ -577,6 +578,10 @@ fun BrowserMiniAppScreen(
             onApplyPattern = controller::applyTilePatternToComposer,
             onSavePattern = controller::saveCurrentComposerPattern,
             onDeletePattern = controller::deleteSavedTilePattern,
+            onPickReferenceUri = controller::importComposerReferenceFromUri,
+            onClearReference = controller::clearComposerReference,
+            onAutoMatchReference = { controller.autoMatchComposerToReference(userAgent) },
+            onCancelAutoMatch = controller::cancelReferenceMatch,
             onStitchAndSave = { controller.stitchManualComposerSession(userAgent) },
             onCancelStitch = controller::cancelManualTileStitch,
         )

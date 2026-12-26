@@ -1,11 +1,16 @@
 package com.example.ui.browser
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,11 +27,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.CropRotate
 import androidx.compose.material.icons.filled.DashboardCustomize
 import androidx.compose.material.icons.filled.Flip
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.RestartAlt
@@ -69,9 +77,11 @@ import com.example.core.designsystem.MobantPillShape
 import com.example.core.designsystem.MobantSpacing
 import com.example.data.browser.ManualStitchProgress
 import com.example.data.browser.ManualTileComposerSession
+import com.example.data.browser.ReferenceMatchProgress
 import com.example.data.browser.TileFillDirection
 import com.example.data.browser.TilePatternPreset
 import com.example.data.browser.TileSortMode
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -79,6 +89,7 @@ internal fun BrowserTileComposerSheet(
     session: ManualTileComposerSession,
     savedPatterns: List<TilePatternPreset>,
     stitchProgress: ManualStitchProgress?,
+    matchProgress: ReferenceMatchProgress?,
     onDismiss: () -> Unit,
     onCellTapped: (Int) -> Unit,
     onSetGridSize: (cols: Int, rows: Int) -> Unit,
@@ -98,13 +109,32 @@ internal fun BrowserTileComposerSheet(
     onApplyPattern: (TilePatternPreset) -> Unit,
     onSavePattern: (name: String, hostHint: String, saveExactSlotOrder: Boolean) -> Unit,
     onDeletePattern: (String) -> Unit,
+    onPickReferenceUri: (Uri) -> Unit,
+    onClearReference: () -> Unit,
+    onAutoMatchReference: () -> Unit,
+    onCancelAutoMatch: () -> Unit,
     onStitchAndSave: () -> Unit,
     onCancelStitch: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showSaveDialog by remember { mutableStateOf(false) }
     var showLabelsOnGrid by remember { mutableStateOf(true) }
+    var showReferenceSideBySide by remember { mutableStateOf(true) }
     var patternPendingDelete by remember { mutableStateOf<TilePatternPreset?>(null) }
+
+    val refFile = remember(session.referenceImagePath) {
+        session.referenceImagePath?.let { File(it) }?.takeIf { it.exists() && it.isFile }
+    }
+    val hasReference = refFile != null
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            showReferenceSideBySide = true
+            onPickReferenceUri(uri)
+        }
+    }
 
     val sortedPatterns = remember(savedPatterns, session.hostHint) {
         savedPatterns.sortedByDescending { p ->
@@ -240,7 +270,104 @@ internal fun BrowserTileComposerSheet(
                     }
                 }
 
-                // Visual interactive grid preview (tap-to-swap!)
+                // Reference Render & Auto-Match toolbar
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(MobantSpacing.xs),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                ) {
+                    if (hasReference) {
+                        FilterChip(
+                            selected = showReferenceSideBySide,
+                            onClick = { showReferenceSideBySide = !showReferenceSideBySide },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Compare,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
+                            label = { Text("Compare") },
+                            modifier = Modifier.testTag("tile_composer_compare_toggle_chip"),
+                        )
+                        Button(
+                            onClick = onAutoMatchReference,
+                            enabled = matchProgress == null && stitchProgress == null,
+                            modifier = Modifier.testTag("tile_composer_auto_match_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoFixHigh,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("Auto-Match")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                )
+                            },
+                            enabled = matchProgress == null,
+                            modifier = Modifier.testTag("tile_composer_pick_ref_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Image,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("Change")
+                        }
+                        IconButton(
+                            onClick = onClearReference,
+                            enabled = matchProgress == null,
+                            modifier = Modifier.testTag("tile_composer_clear_ref_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Remove reference render",
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = {
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                )
+                            },
+                            modifier = Modifier.testTag("tile_composer_pick_ref_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Image,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Attach Saved Render Reference")
+                        }
+                    }
+                    session.lastMatchConfidence?.let { conf ->
+                        Surface(
+                            shape = MobantPillShape,
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                        ) {
+                            Text(
+                                text = "${(conf * 100f).toInt()}% match",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+
+                // Visual interactive grid preview (with optional side-by-side saved render reference!)
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -350,123 +477,203 @@ internal fun BrowserTileComposerSheet(
                         val aspectRatio = baseAspect.coerceIn(0.4f, 2.5f)
                         val previewRows = session.gridRows.coerceAtMost(20)
                         val previewCols = session.gridCols.coerceAtMost(12)
+                        val renderAlongside = hasReference && showReferenceSideBySide && refFile != null
 
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            for (r in 0 until previewRows) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                    modifier = Modifier.fillMaxWidth(),
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            val composeGridBlock: @Composable (Modifier) -> Unit = { blockModifier ->
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    modifier = blockModifier,
                                 ) {
-                                    for (c in 0 until previewCols) {
-                                        val cellIdx = r * session.gridCols + c
-                                        val tileIdx = session.cellToTileIndex.getOrNull(cellIdx) ?: -1
-                                        val tile = session.sourceTiles.getOrNull(tileIdx)
-                                        val isSelected = session.selectedCellIndex == cellIdx
-                                        val cellRotDeg = session.effectiveCellRotationDeg(cellIdx)
-                                        val cellFlipH = session.isCellFlippedH(cellIdx)
-                                        val cellFlipV = session.isCellFlippedV(cellIdx)
-
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .aspectRatio(aspectRatio)
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(
-                                                    if (tile != null) {
-                                                        MaterialTheme.colorScheme.surface
-                                                    } else {
-                                                        MaterialTheme.colorScheme.surfaceContainerLow
-                                                    },
-                                                )
-                                                .clickable { onCellTapped(cellIdx) }
-                                                .testTag("tile_composer_cell_${r}_${c}"),
+                                    if (renderAlongside) {
+                                        Text(
+                                            text = "Compose Grid",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    for (r in 0 until previewRows) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                            modifier = Modifier.fillMaxWidth(),
                                         ) {
-                                            if (tile != null) {
-                                                AsyncImage(
-                                                    model = tile.url,
-                                                    contentDescription = tile.fileName,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier
-                                                        .matchParentSize()
-                                                        .graphicsLayer {
-                                                            rotationZ = cellRotDeg.toFloat()
-                                                            scaleX = if (cellFlipH) -1f else 1f
-                                                            scaleY = if (cellFlipV) -1f else 1f
-                                                        },
-                                                )
-                                            } else {
-                                                Text(
-                                                    text = "—",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                                    modifier = Modifier.align(Alignment.Center),
-                                                )
-                                            }
-                                            if (isSelected) {
+                                            for (c in 0 until previewCols) {
+                                                val cellIdx = r * session.gridCols + c
+                                                val tileIdx = session.cellToTileIndex.getOrNull(cellIdx) ?: -1
+                                                val tile = session.sourceTiles.getOrNull(tileIdx)
+                                                val isSelected = session.selectedCellIndex == cellIdx
+                                                val cellRotDeg = session.effectiveCellRotationDeg(cellIdx)
+                                                val cellFlipH = session.isCellFlippedH(cellIdx)
+                                                val cellFlipV = session.isCellFlippedV(cellIdx)
+
                                                 Box(
                                                     modifier = Modifier
-                                                        .matchParentSize()
-                                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)),
-                                                )
-                                                Surface(
-                                                    shape = RoundedCornerShape(6.dp),
-                                                    border = BorderStroke(2.5.dp, MaterialTheme.colorScheme.primary),
-                                                    color = androidx.compose.ui.graphics.Color.Transparent,
-                                                    modifier = Modifier.matchParentSize(),
-                                                ) {}
-                                            }
-                                            if (showLabelsOnGrid) {
-                                                Surface(
-                                                    shape = RoundedCornerShape(bottomEnd = 4.dp),
-                                                    color = if (isSelected) {
-                                                        MaterialTheme.colorScheme.primary
-                                                    } else {
-                                                        MaterialTheme.colorScheme.scrim.copy(alpha = 0.68f)
-                                                    },
-                                                    modifier = Modifier.align(Alignment.TopStart),
-                                                ) {
-                                                    val label = if (tile != null) "${tileIdx + 1}" else "·"
-                                                    Text(
-                                                        text = label,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = if (isSelected) {
-                                                            MaterialTheme.colorScheme.onPrimary
-                                                        } else {
-                                                            MaterialTheme.colorScheme.surface
-                                                        },
-                                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
-                                                    )
-                                                }
-                                                val badge = buildString {
-                                                    if (cellRotDeg != 0) append("${cellRotDeg}°")
-                                                    if (cellFlipH) append("↔")
-                                                    if (cellFlipV) append("↕")
-                                                }
-                                                if (tile != null && badge.isNotEmpty()) {
-                                                    Surface(
-                                                        shape = RoundedCornerShape(bottomStart = 4.dp),
-                                                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.90f),
-                                                        modifier = Modifier.align(Alignment.TopEnd),
-                                                    ) {
-                                                        Text(
-                                                            text = badge,
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                            modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp),
+                                                        .weight(1f)
+                                                        .aspectRatio(aspectRatio)
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(
+                                                            if (tile != null) {
+                                                                MaterialTheme.colorScheme.surface
+                                                            } else {
+                                                                MaterialTheme.colorScheme.surfaceContainerLow
+                                                            },
                                                         )
+                                                        .clickable { onCellTapped(cellIdx) }
+                                                        .testTag("tile_composer_cell_${r}_${c}"),
+                                                ) {
+                                                    if (tile != null) {
+                                                        AsyncImage(
+                                                            model = tile.url,
+                                                            contentDescription = tile.fileName,
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier
+                                                                .matchParentSize()
+                                                                .graphicsLayer {
+                                                                    rotationZ = cellRotDeg.toFloat()
+                                                                    scaleX = if (cellFlipH) -1f else 1f
+                                                                    scaleY = if (cellFlipV) -1f else 1f
+                                                                },
+                                                        )
+                                                    } else {
+                                                        Text(
+                                                            text = "—",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                                            modifier = Modifier.align(Alignment.Center),
+                                                        )
+                                                    }
+                                                    if (isSelected) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .matchParentSize()
+                                                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)),
+                                                        )
+                                                        Surface(
+                                                            shape = RoundedCornerShape(6.dp),
+                                                            border = BorderStroke(2.5.dp, MaterialTheme.colorScheme.primary),
+                                                            color = androidx.compose.ui.graphics.Color.Transparent,
+                                                            modifier = Modifier.matchParentSize(),
+                                                        ) {}
+                                                    }
+                                                    if (showLabelsOnGrid) {
+                                                        Surface(
+                                                            shape = RoundedCornerShape(bottomEnd = 4.dp),
+                                                            color = if (isSelected) {
+                                                                MaterialTheme.colorScheme.primary
+                                                            } else {
+                                                                MaterialTheme.colorScheme.scrim.copy(alpha = 0.68f)
+                                                            },
+                                                            modifier = Modifier.align(Alignment.TopStart),
+                                                        ) {
+                                                            val label = if (tile != null) "${tileIdx + 1}" else "·"
+                                                            Text(
+                                                                text = label,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = if (isSelected) {
+                                                                    MaterialTheme.colorScheme.onPrimary
+                                                                } else {
+                                                                    MaterialTheme.colorScheme.surface
+                                                                },
+                                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                                            )
+                                                        }
+                                                        val badge = buildString {
+                                                            if (cellRotDeg != 0) append("${cellRotDeg}°")
+                                                            if (cellFlipH) append("↔")
+                                                            if (cellFlipV) append("↕")
+                                                        }
+                                                        if (tile != null && badge.isNotEmpty()) {
+                                                            Surface(
+                                                                shape = RoundedCornerShape(bottomStart = 4.dp),
+                                                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.90f),
+                                                                modifier = Modifier.align(Alignment.TopEnd),
+                                                            ) {
+                                                                Text(
+                                                                    text = badge,
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                                    modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp),
+                                                                )
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
                                     }
+                                    if (session.gridRows > previewRows || session.gridCols > previewCols) {
+                                        Text(
+                                            text = "Preview capped at ${previewCols}×${previewRows}; full ${session.gridCols}×${session.gridRows} grid will be stitched.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                             }
-                            if (session.gridRows > previewRows || session.gridCols > previewCols) {
-                                Text(
-                                    text = "Preview capped at ${previewCols}×${previewRows}; full ${session.gridCols}×${session.gridRows} grid will be stitched.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+
+                            if (renderAlongside && refFile != null) {
+                                val refAspect = if (session.referenceWidthPx > 0 && session.referenceHeightPx > 0) {
+                                    (session.referenceWidthPx.toFloat() / session.referenceHeightPx.toFloat())
+                                        .coerceIn(0.4f, 2.5f)
+                                } else {
+                                    ((previewCols.toFloat() / previewRows.coerceAtLeast(1).toFloat()) * aspectRatio)
+                                        .coerceIn(0.4f, 2.5f)
+                                }
+                                val referenceBlock: @Composable (Modifier) -> Unit = { refModifier ->
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                                        modifier = refModifier.testTag("tile_composer_reference_preview"),
+                                    ) {
+                                        val refDimLabel = if (session.referenceWidthPx > 0 && session.referenceHeightPx > 0) {
+                                            "Saved Render (${session.referenceWidthPx}×${session.referenceHeightPx})"
+                                        } else {
+                                            "Saved Render"
+                                        }
+                                        Text(
+                                            text = refDimLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .aspectRatio(refAspect)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(MaterialTheme.colorScheme.surface),
+                                        ) {
+                                            AsyncImage(
+                                                model = refFile,
+                                                contentDescription = session.referenceImageLabel ?: "Saved DOM render reference",
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier.matchParentSize(),
+                                            )
+                                        }
+                                    }
+                                }
+                                if (maxWidth >= 260.dp) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(MobantSpacing.sm),
+                                        verticalAlignment = Alignment.Top,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        composeGridBlock(Modifier.weight(1f))
+                                        referenceBlock(Modifier.weight(1f))
+                                    }
+                                } else {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(MobantSpacing.sm),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        composeGridBlock(Modifier.fillMaxWidth())
+                                        referenceBlock(Modifier.fillMaxWidth())
+                                    }
+                                }
+                            } else {
+                                composeGridBlock(Modifier.fillMaxWidth())
                             }
                         }
                     }
@@ -654,8 +861,11 @@ internal fun BrowserTileComposerSheet(
 
             HorizontalDivider()
 
-            // Sticky footer with progress or Save Pattern + Stitch & Save
-            if (stitchProgress != null) {
+            // Sticky footer with progress (stitch or auto-match) or Save Pattern + Stitch & Save
+            val activeProgressLabel = stitchProgress?.stageLabel ?: matchProgress?.stageLabel
+            val activeCompleted = stitchProgress?.downloadedTiles ?: matchProgress?.completed ?: 0
+            val activeTotal = (stitchProgress?.totalTiles ?: matchProgress?.total ?: 0).coerceAtLeast(1)
+            if (activeProgressLabel != null) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -664,22 +874,23 @@ internal fun BrowserTileComposerSheet(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = stitchProgress.stageLabel,
+                            text = activeProgressLabel,
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.weight(1f),
                         )
                         TextButton(
-                            onClick = onCancelStitch,
-                            modifier = Modifier.testTag("tile_composer_cancel_stitch_button"),
+                            onClick = if (stitchProgress != null) onCancelStitch else onCancelAutoMatch,
+                            modifier = Modifier.testTag(
+                                if (stitchProgress != null) "tile_composer_cancel_stitch_button" else "tile_composer_cancel_match_button",
+                            ),
                         ) {
                             Text("Cancel")
                         }
                     }
-                    val total = stitchProgress.totalTiles.coerceAtLeast(1)
-                    if (stitchProgress.downloadedTiles in 1 until total) {
+                    if (activeCompleted in 1 until activeTotal) {
                         LinearProgressIndicator(
-                            progress = { stitchProgress.downloadedTiles.toFloat() / total.toFloat() },
+                            progress = { activeCompleted.toFloat() / activeTotal.toFloat() },
                             modifier = Modifier.fillMaxWidth(),
                         )
                     } else {

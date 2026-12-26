@@ -1,6 +1,7 @@
 package com.example.ui.browser
 
 import android.graphics.Bitmap
+import android.net.Uri
 import android.webkit.CookieManager
 import com.example.capture.OcrAndRedactionEngine
 import com.example.capture.PerceptualFrameHasher
@@ -20,12 +21,15 @@ import com.example.data.browser.BrowserTiledImageUtils
 import com.example.data.browser.BrowserUrlAndMediaUtils
 import com.example.data.browser.DomContainerComposition
 import com.example.data.browser.DomNodeSummary
+import com.example.data.browser.ManualTileComposerSession
+import com.example.data.browser.SavedDomRenderReference
 import com.example.data.browser.TileAxisOrder
 import com.example.data.browser.TileComposerMath
 import com.example.data.browser.TileFillDirection
 import com.example.data.browser.TilePatternPreset
 import com.example.data.browser.TileSortMode
 import com.example.data.browser.UrlValidationResult
+import java.io.File
 import com.example.data.local.BrowserDownloadEntity
 import com.example.data.local.TutorialStepEntity
 import com.example.data.repository.BrowserRepository
@@ -80,6 +84,7 @@ class BrowserController(
     private var domPickPollJob: Job? = null
     private var activeDomStitchJob: Job? = null
     private var activeManualStitchJob: Job? = null
+    private var activeReferenceMatchJob: Job? = null
     private var liveFlushJob: Job? = null
     private var tileFlushJob: Job? = null
     private var metadataProbeJob: Job? = null
@@ -471,6 +476,8 @@ class BrowserController(
         activeDomStitchJob = null
         activeManualStitchJob?.cancel()
         activeManualStitchJob = null
+        activeReferenceMatchJob?.cancel()
+        activeReferenceMatchJob = null
         liveFlushJob?.cancel()
         liveFlushJob = null
         tileFlushJob?.cancel()
@@ -734,6 +741,18 @@ class BrowserController(
                     sourcePageUrl = pageUrl,
                 )
                 if (outcome.status == BrowserDownloadEngine.STATUS_COMPLETED && outcome.artifactId != null) {
+                    val refFile = browserRepository.resolveSafeWorkspaceFile(outcome.relativePath)
+                    if (refFile != null) {
+                        val refInfo = SavedDomRenderReference(
+                            absolutePath = refFile.absolutePath,
+                            relativePath = outcome.relativePath,
+                            fileName = outcome.fileName,
+                            widthPx = outcome.widthPx,
+                            heightPx = outcome.heightPx,
+                            sourcePageUrl = pageUrl,
+                        )
+                        _state.update { it.copy(lastSavedDomRender = refInfo) }
+                    }
                     emitMessage(
                         UiMessage.Snackbar(
                             text = "Saved node render ${outcome.widthPx}×${outcome.heightPx}",
@@ -759,15 +778,31 @@ class BrowserController(
 
     // --- Manual Tile Composer & Saved Pattern Presets ---
 
+    private fun attachLatestDomRenderIfAvailable(session: ManualTileComposerSession): ManualTileComposerSession {
+        val saved = _state.value.lastSavedDomRender ?: return session
+        val file = File(saved.absolutePath)
+        if (!file.exists() || !file.isFile) return session
+        return session.copy(
+            referenceImagePath = file.absolutePath,
+            referenceImageLabel = saved.fileName,
+            referenceWidthPx = saved.widthPx,
+            referenceHeightPx = saved.heightPx,
+        )
+    }
+
     fun openTileComposerForGroup(group: BrowserTiledImageGroup) {
-        val session = TileComposerMath.fromTiledImageGroup(group, _state.value.activeTab.url)
-        _state.update { it.copy(composerSession = session, manualStitchProgress = null) }
+        val session = attachLatestDomRenderIfAvailable(
+            TileComposerMath.fromTiledImageGroup(group, _state.value.activeTab.url),
+        )
+        _state.update { it.copy(composerSession = session, manualStitchProgress = null, referenceMatchProgress = null) }
     }
 
     fun openTileComposerForDomComposition() {
         val comp = _state.value.domComposition ?: return
-        val session = TileComposerMath.fromDomComposition(comp, _state.value.activeTab.url)
-        _state.update { it.copy(composerSession = session, manualStitchProgress = null) }
+        val session = attachLatestDomRenderIfAvailable(
+            TileComposerMath.fromDomComposition(comp, _state.value.activeTab.url),
+        )
+        _state.update { it.copy(composerSession = session, manualStitchProgress = null, referenceMatchProgress = null) }
     }
 
     fun openTileComposerForSelectedMedia() {
@@ -777,14 +812,132 @@ class BrowserController(
             emitMessage(UiMessage.Snackbar("Select at least 2 images to compose a tile grid."))
             return
         }
-        val session = TileComposerMath.fromMediaCandidates(selected, current.activeTab.url)
-        _state.update { it.copy(composerSession = session, manualStitchProgress = null) }
+        val session = attachLatestDomRenderIfAvailable(
+            TileComposerMath.fromMediaCandidates(selected, current.activeTab.url),
+        )
+        _state.update { it.copy(composerSession = session, manualStitchProgress = null, referenceMatchProgress = null) }
     }
 
     fun closeTileComposer() {
         activeManualStitchJob?.cancel()
         activeManualStitchJob = null
-        _state.update { it.copy(composerSession = null, manualStitchProgress = null) }
+        activeReferenceMatchJob?.cancel()
+        activeReferenceMatchJob = null
+        _state.update {
+            it.copy(
+                composerSession = null,
+                manualStitchProgress = null,
+                referenceMatchProgress = null,
+            )
+        }
+    }
+
+    fun importComposerReferenceFromUri(uri: Uri) {
+        val pageUrl = _state.value.activeTab.url
+        scope.launch {
+            val imported = browserRepository.importReferenceImageFromUri(uri, pageUrl)
+            if (imported == null) {
+                emitMessage(UiMessage.Snackbar("Could not load the selected reference image."))
+                return@launch
+            }
+            _state.update { state ->
+                state.copy(
+                    lastSavedDomRender = imported,
+                    composerSession = state.composerSession?.copy(
+                        referenceImagePath = imported.absolutePath,
+                        referenceImageLabel = imported.fileName,
+                        referenceWidthPx = imported.widthPx,
+                        referenceHeightPx = imported.heightPx,
+                        lastMatchConfidence = null,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun clearComposerReference() {
+        activeReferenceMatchJob?.cancel()
+        activeReferenceMatchJob = null
+        _state.update { state ->
+            state.copy(
+                referenceMatchProgress = null,
+                composerSession = state.composerSession?.copy(
+                    referenceImagePath = null,
+                    referenceImageLabel = null,
+                    referenceWidthPx = 0,
+                    referenceHeightPx = 0,
+                    lastMatchConfidence = null,
+                ),
+            )
+        }
+    }
+
+    fun cancelReferenceMatch() {
+        activeReferenceMatchJob?.cancel()
+    }
+
+    fun autoMatchComposerToReference(userAgent: String?) {
+        val session = _state.value.composerSession ?: return
+        if (activeReferenceMatchJob?.isActive == true || activeManualStitchJob?.isActive == true) return
+        val refPath = session.referenceImagePath
+        val refFile = refPath?.let { File(it) }
+        if (refFile == null || !refFile.exists() || !refFile.isFile) {
+            emitMessage(UiMessage.Snackbar("Save a DOM render or pick a reference image first."))
+            return
+        }
+        val firstUrl = session.sourceTiles.firstOrNull()?.url.orEmpty()
+        val cookieHeader = if (_state.value.isPrivacyMode || firstUrl.isBlank()) {
+            null
+        } else {
+            runCatching { CookieManager.getInstance().getCookie(firstUrl) }.getOrNull()
+        }
+        val job = scope.launch {
+            try {
+                val result = browserRepository.matchComposerToReference(
+                    session = session,
+                    referenceFile = refFile,
+                    cookieHeader = cookieHeader,
+                    userAgent = userAgent,
+                    onProgress = { progress ->
+                        _state.update { it.copy(referenceMatchProgress = progress) }
+                    },
+                )
+                val assignment = result.assignment
+                if (assignment == null || assignment.matchedCells == 0) {
+                    emitMessage(UiMessage.Snackbar(result.errorMessage.ifBlank { "No matching tiles found." }))
+                } else {
+                    val pct = (assignment.averageConfidence * 100f).toInt().coerceIn(0, 100)
+                    _state.update { state ->
+                        val current = state.composerSession ?: return@update state
+                        if (current.sessionId != session.sessionId) return@update state
+                        val totalCells = current.gridCols * current.gridRows
+                        if (assignment.cellToTileIndex.size != totalCells) return@update state
+                        state.copy(
+                            composerSession = current.copy(
+                                cellToTileIndex = assignment.cellToTileIndex,
+                                cellRotationDeg = assignment.cellRotationDeg,
+                                cellFlipH = assignment.cellFlipH,
+                                cellFlipV = List(totalCells) { false },
+                                globalTileRotationDeg = 0,
+                                outputRotationDeg = 0,
+                                sortMode = TileSortMode.CUSTOM_ORDER,
+                                selectedCellIndex = null,
+                                activePatternId = null,
+                                activePatternName = null,
+                                lastMatchConfidence = assignment.averageConfidence,
+                            ),
+                        )
+                    }
+                    emitMessage(UiMessage.Snackbar("Auto-matched ${assignment.matchedCells} tile(s) to render ($pct% confidence)."))
+                }
+            } catch (_: CancellationException) {
+                emitMessage(UiMessage.Snackbar("Auto-match cancelled."))
+            } finally {
+                activeReferenceMatchJob = null
+                _state.update { it.copy(referenceMatchProgress = null) }
+            }
+        }
+        activeReferenceMatchJob = job
     }
 
     fun onComposerCellTapped(cellIndex: Int) {

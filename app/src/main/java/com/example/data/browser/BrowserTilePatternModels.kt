@@ -105,6 +105,11 @@ data class ManualTileComposerSession(
     val selectedCellIndex: Int? = null,
     val activePatternId: String? = null,
     val activePatternName: String? = null,
+    val referenceImagePath: String? = null,
+    val referenceImageLabel: String? = null,
+    val referenceWidthPx: Int = 0,
+    val referenceHeightPx: Int = 0,
+    val lastMatchConfidence: Float? = null,
 ) {
     private val preRotationWidthPx: Int
         get() {
