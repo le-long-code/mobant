@@ -76,9 +76,9 @@ internal fun ImageEditorEmptyState(
             icon = Icons.Filled.AutoFixHigh,
             title = "Image Editor",
             description = if (!features.editorToneAdjustments && !features.editorHistogramAndBatch) {
-                "Pick a photo to apply filters, crop, rotate, and save right away."
+                "Pick a photo to apply filters, subject cutouts, layers, crop, and export."
             } else {
-                "Non-destructive exposure & color grading, 10 film presets, live RGB histogram, crop & straighten, redaction/markup, and lossless export."
+                "Non-destructive color grading, 10 film presets, subject cutouts & magic wand, multi-layer compositing, crop & straighten, markup, and transparent PNG/WebP cutout export."
             },
             primaryActionLabel = "Open Image from Tablet",
             primaryActionIcon = Icons.Filled.PhotoLibrary,

@@ -44,10 +44,13 @@ fun ImageEditorMiniAppScreen(
     val preCropBitmap by controller.preCropBitmap.collectAsStateWithLifecycle()
     val originalBmp by controller.originalBitmap.collectAsStateWithLifecycle()
     val filterThumbnails by controller.filterThumbnails.collectAsStateWithLifecycle()
+    val layerThumbnails by controller.layerThumbnails.collectAsStateWithLifecycle()
 
     var showWorkspacePicker by remember { mutableStateOf(false) }
     var showAddTextDialog by remember { mutableStateOf(false) }
+    var addTextAsLayer by remember { mutableStateOf(false) }
     var showBatchEditor by remember { mutableStateOf(false) }
+    var showCutoutExportDialog by remember { mutableStateOf(false) }
     var pendingUndoSnapshot by remember { mutableStateOf<ImageEditRecipe?>(null) }
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
@@ -62,6 +65,14 @@ fun ImageEditorMiniAppScreen(
         }
     }
 
+    val layerImagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            controller.importImageUriAsLayer(uri)
+        }
+    }
+
     val exportDocLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument(editorState.exportFormat.mimeType),
     ) { uri ->
@@ -70,8 +81,23 @@ fun ImageEditorMiniAppScreen(
         }
     }
 
+    val exportCutoutDocLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(editorState.cutoutExportOptions.format.mimeType),
+    ) { uri ->
+        if (uri != null) {
+            controller.exportCutoutToUri(uri, editorState.cutoutExportOptions)
+            showCutoutExportDialog = false
+        }
+    }
+
     val launchPhotoPicker = {
         imagePickerLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+        )
+    }
+
+    val launchLayerImagePicker = {
+        layerImagePickerLauncher.launch(
             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
         )
     }
@@ -90,8 +116,28 @@ fun ImageEditorMiniAppScreen(
             originalBitmap = originalBmp,
             onCropRectChange = { rect, pushUndo -> controller.updateCropRect(rect, pushUndo) },
             onAddStroke = controller::addMarkupStroke,
-            onTapForText = { showAddTextDialog = true },
+            onTapForText = {
+                addTextAsLayer = false
+                showAddTextDialog = true
+            },
             onMoveTextOverlay = controller::moveTextOverlay,
+            onCutoutBrushStroke = controller::applyCutoutBrushStroke,
+            onCutoutWandTap = controller::applyMagicWandTap,
+            onDragActiveLayer = { dx, dy, commit ->
+                val active = editorState.activeLayer ?: return@ImageEditorCanvasStage
+                if (commit) {
+                    pendingUndoSnapshot?.let { controller.commitUndoSnapshot(it) }
+                    pendingUndoSnapshot = null
+                } else {
+                    if (pendingUndoSnapshot == null) pendingUndoSnapshot = editorState.recipe
+                    controller.updateLayerTransform(
+                        layerId = active.id,
+                        offsetX = active.offsetX + dx,
+                        offsetY = active.offsetY + dy,
+                        pushUndo = false,
+                    )
+                }
+            },
             modifier = stageModifier,
         )
     }
@@ -101,6 +147,7 @@ fun ImageEditorMiniAppScreen(
             features = features,
             editorState = editorState,
             filterThumbnails = filterThumbnails,
+            layerThumbnails = layerThumbnails,
             activeTargetFolder = uiState.activeTargetFolder,
             onSelectTab = controller::selectTab,
             onAutoEnhance = controller::applyAutoEnhance,
@@ -125,8 +172,61 @@ fun ImageEditorMiniAppScreen(
             onSelectMarkupTool = controller::setActiveMarkupTool,
             onSelectMarkupColor = controller::setActiveMarkupColor,
             onStrokeWidthChange = controller::setActiveStrokeWidth,
-            onOpenAddText = { showAddTextDialog = true },
+            onOpenAddText = {
+                addTextAsLayer = false
+                showAddTextDialog = true
+            },
             onClearMarkup = controller::clearMarkup,
+            onSelectCutoutMode = controller::setCutoutToolMode,
+            onSelectCutoutBackdrop = controller::setCutoutBackdropPreview,
+            onRunAutoCutout = controller::runAutoSubjectCutout,
+            onToggleSubject = controller::toggleSubjectCandidate,
+            onUpdateCutoutBrush = controller::updateCutoutBrushConfig,
+            onUpdateCutoutWand = controller::updateCutoutWandConfig,
+            onUpdateCutoutRefine = controller::updateCutoutRefineConfig,
+            onInvertMask = controller::invertActiveMask,
+            onToggleMaskEnabled = controller::toggleActiveMaskEnabled,
+            onClearMask = controller::clearActiveMask,
+            onExtractCutoutToLayer = controller::extractCutoutToNewLayer,
+            onOpenExportCutout = { showCutoutExportDialog = true },
+            onSelectLayer = controller::selectLayer,
+            onToggleLayerVisibility = controller::toggleLayerVisibility,
+            onToggleLayerLock = controller::toggleLayerLock,
+            onMoveLayerUp = controller::moveLayerUp,
+            onMoveLayerDown = controller::moveLayerDown,
+            onDuplicateLayer = controller::duplicateLayer,
+            onDeleteLayer = controller::deleteLayer,
+            onRenameLayer = controller::renameLayer,
+            onLayerOpacityChange = controller::updateLayerOpacity,
+            onLayerBlendModeChange = controller::updateLayerBlendMode,
+            onLayerTransformChange = { id, scale, rot, flipH, commit ->
+                if (commit) {
+                    pendingUndoSnapshot?.let { controller.commitUndoSnapshot(it) }
+                    pendingUndoSnapshot = null
+                    if (flipH != null) {
+                        controller.updateLayerTransform(layerId = id, flipHorizontal = flipH, pushUndo = true)
+                    }
+                } else {
+                    if (pendingUndoSnapshot == null) pendingUndoSnapshot = editorState.recipe
+                    controller.updateLayerTransform(
+                        layerId = id,
+                        scale = scale,
+                        rotationDegrees = rot,
+                        flipHorizontal = flipH,
+                        pushUndo = false,
+                    )
+                }
+            },
+            onResetLayerTransform = controller::resetLayerTransform,
+            onUpdateLayerColors = { id, c1, c2 -> controller.updateLayerColors(id, c1, c2) },
+            onAddImageLayer = launchLayerImagePicker,
+            onAddSolidBackdrop = { color -> controller.addSolidColorLayer(color, placeBehind = true) },
+            onAddGradientBackdrop = { c1, c2, name -> controller.addGradientLayer(c1, c2, label = name) },
+            onAddTextLayer = {
+                addTextAsLayer = true
+                showAddTextDialog = true
+            },
+            onFlattenLayers = controller::flattenVisibleLayers,
             onSelectExportFormat = controller::setExportFormat,
             onExportQualityChange = controller::setExportQuality,
             onSelectExportResize = controller::setExportResize,
@@ -175,7 +275,7 @@ fun ImageEditorMiniAppScreen(
                 },
             )
 
-            if (editorState.isSaving || editorState.isLoadingSource) {
+            if (editorState.isSaving || editorState.isLoadingSource || editorState.isCutoutBusy) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
 
@@ -230,10 +330,39 @@ fun ImageEditorMiniAppScreen(
     if (showAddTextDialog) {
         AddTextOverlayDialog(
             onAdd = { text, withBg ->
-                controller.addTextOverlay(text, withBg)
+                if (addTextAsLayer) {
+                    controller.addTextLayer(text, editorState.activeMarkupColorArgb, withBg)
+                } else {
+                    controller.addTextOverlay(text, withBg)
+                }
                 showAddTextDialog = false
             },
             onDismiss = { showAddTextDialog = false },
+        )
+    }
+
+    if (showCutoutExportDialog) {
+        CutoutExportDialog(
+            options = editorState.cutoutExportOptions,
+            activeTargetFolder = uiState.activeTargetFolder,
+            isSaving = editorState.isSaving,
+            onOptionsChange = controller::updateCutoutExportOptions,
+            onSaveToWorkspace = {
+                controller.saveCutoutToWorkspace(
+                    options = editorState.cutoutExportOptions,
+                    targetFolder = uiState.activeTargetFolder,
+                )
+                showCutoutExportDialog = false
+            },
+            onExportToTablet = {
+                val base = editorState.source?.displayName?.substringBeforeLast('.', "cutout") ?: "cutout"
+                exportCutoutDocLauncher.launch("${base}_cutout.${editorState.cutoutExportOptions.format.extension}")
+            },
+            onShare = {
+                controller.shareCutoutImage(editorState.cutoutExportOptions)
+                showCutoutExportDialog = false
+            },
+            onDismiss = { showCutoutExportDialog = false },
         )
     }
 

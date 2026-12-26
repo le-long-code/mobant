@@ -23,9 +23,11 @@ import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Compare
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderCopy
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Rotate90DegreesCw
@@ -49,10 +51,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.profile.EffectiveProfileFeatures
 import com.example.data.image.CropAspectRatio
+import com.example.data.image.CutoutBackdropPreview
+import com.example.data.image.CutoutBrushConfig
+import com.example.data.image.CutoutRefineConfig
+import com.example.data.image.CutoutToolMode
+import com.example.data.image.CutoutWandConfig
 import com.example.data.image.ExportResizePreset
 import com.example.data.image.ImageAdjustments
 import com.example.data.image.ImageExportFormat
 import com.example.data.image.ImageFilterPreset
+import com.example.data.image.LayerBlendMode
 import com.example.data.image.MarkupTool
 
 @Composable
@@ -187,6 +195,7 @@ internal fun EditorInspectorDeck(
     features: EffectiveProfileFeatures,
     editorState: ImageEditorUiState,
     filterThumbnails: Map<ImageFilterPreset, Bitmap>,
+    layerThumbnails: Map<String, Bitmap>,
     activeTargetFolder: String,
     onSelectTab: (EditorToolTab) -> Unit,
     onAutoEnhance: () -> Unit,
@@ -210,6 +219,36 @@ internal fun EditorInspectorDeck(
     onStrokeWidthChange: (Float) -> Unit,
     onOpenAddText: () -> Unit,
     onClearMarkup: () -> Unit,
+    onSelectCutoutMode: (CutoutToolMode) -> Unit,
+    onSelectCutoutBackdrop: (CutoutBackdropPreview) -> Unit,
+    onRunAutoCutout: () -> Unit,
+    onToggleSubject: (Int) -> Unit,
+    onUpdateCutoutBrush: (CutoutBrushConfig) -> Unit,
+    onUpdateCutoutWand: (CutoutWandConfig) -> Unit,
+    onUpdateCutoutRefine: (CutoutRefineConfig, Boolean) -> Unit,
+    onInvertMask: () -> Unit,
+    onToggleMaskEnabled: () -> Unit,
+    onClearMask: () -> Unit,
+    onExtractCutoutToLayer: () -> Unit,
+    onOpenExportCutout: () -> Unit,
+    onSelectLayer: (String) -> Unit,
+    onToggleLayerVisibility: (String) -> Unit,
+    onToggleLayerLock: (String) -> Unit,
+    onMoveLayerUp: (String) -> Unit,
+    onMoveLayerDown: (String) -> Unit,
+    onDuplicateLayer: (String) -> Unit,
+    onDeleteLayer: (String) -> Unit,
+    onRenameLayer: (String, String) -> Unit,
+    onLayerOpacityChange: (String, Float, Boolean) -> Unit,
+    onLayerBlendModeChange: (String, LayerBlendMode) -> Unit,
+    onLayerTransformChange: (String, Float?, Float?, Boolean?, Boolean) -> Unit,
+    onResetLayerTransform: (String) -> Unit,
+    onUpdateLayerColors: (String, Int, Int?) -> Unit,
+    onAddImageLayer: () -> Unit,
+    onAddSolidBackdrop: (Int) -> Unit,
+    onAddGradientBackdrop: (Int, Int, String) -> Unit,
+    onAddTextLayer: () -> Unit,
+    onFlattenLayers: () -> Unit,
     onSelectExportFormat: (ImageExportFormat) -> Unit,
     onExportQualityChange: (Int) -> Unit,
     onSelectExportResize: (ExportResizePreset) -> Unit,
@@ -227,6 +266,8 @@ internal fun EditorInspectorDeck(
         buildList {
             if (features.editorToneAdjustments) add(EditorToolTab.ADJUST)
             add(EditorToolTab.FILTERS)
+            add(EditorToolTab.CUTOUT)
+            add(EditorToolTab.LAYERS)
             add(EditorToolTab.CROP)
             add(EditorToolTab.TRANSFORM)
             if (features.editorMarkupAndCompare) add(EditorToolTab.MARKUP)
@@ -254,6 +295,8 @@ internal fun EditorInspectorDeck(
                     val icon = when (tab) {
                         EditorToolTab.ADJUST -> Icons.Filled.Tune
                         EditorToolTab.FILTERS -> Icons.Filled.AutoFixHigh
+                        EditorToolTab.CUTOUT -> Icons.Filled.ContentCut
+                        EditorToolTab.LAYERS -> Icons.Filled.Layers
                         EditorToolTab.CROP -> Icons.Filled.Crop
                         EditorToolTab.TRANSFORM -> Icons.Filled.Rotate90DegreesCw
                         EditorToolTab.MARKUP -> Icons.Filled.Brush
@@ -294,6 +337,44 @@ internal fun EditorInspectorDeck(
                         onIntensityChange = onFilterIntensityChange,
                         onCommitDrag = onCommitDrag,
                     )
+                    EditorToolTab.CUTOUT -> CutoutToolPanel(
+                        editorState = editorState,
+                        onSelectToolMode = onSelectCutoutMode,
+                        onSelectBackdrop = onSelectCutoutBackdrop,
+                        onRunAutoCutout = onRunAutoCutout,
+                        onToggleSubject = onToggleSubject,
+                        onUpdateBrush = onUpdateCutoutBrush,
+                        onUpdateWand = onUpdateCutoutWand,
+                        onUpdateRefine = onUpdateCutoutRefine,
+                        onInvertMask = onInvertMask,
+                        onToggleMaskEnabled = onToggleMaskEnabled,
+                        onClearMask = onClearMask,
+                        onExtractToLayer = onExtractCutoutToLayer,
+                        onOpenExportCutout = onOpenExportCutout,
+                    )
+                    EditorToolTab.LAYERS -> LayersToolPanel(
+                        editorState = editorState,
+                        layerThumbnails = layerThumbnails,
+                        onSelectLayer = onSelectLayer,
+                        onToggleVisibility = onToggleLayerVisibility,
+                        onToggleLock = onToggleLayerLock,
+                        onMoveUp = onMoveLayerUp,
+                        onMoveDown = onMoveLayerDown,
+                        onDuplicate = onDuplicateLayer,
+                        onDelete = onDeleteLayer,
+                        onRename = onRenameLayer,
+                        onOpacityChange = onLayerOpacityChange,
+                        onBlendModeChange = onLayerBlendModeChange,
+                        onTransformChange = onLayerTransformChange,
+                        onResetTransform = onResetLayerTransform,
+                        onUpdateColors = onUpdateLayerColors,
+                        onAddImageLayer = onAddImageLayer,
+                        onAddSolidBackdrop = onAddSolidBackdrop,
+                        onAddGradientBackdrop = onAddGradientBackdrop,
+                        onAddTextLayer = onAddTextLayer,
+                        onFlattenVisible = onFlattenLayers,
+                        onOpenCutoutForLayer = { onSelectTab(EditorToolTab.CUTOUT) },
+                    )
                     EditorToolTab.CROP -> CropToolPanel(
                         cropRect = editorState.recipe.cropRect,
                         selectedRatio = editorState.recipe.cropAspectRatio,
@@ -333,6 +414,7 @@ internal fun EditorInspectorDeck(
                         onSaveCopy = onSaveCopy,
                         onExportToTablet = onExportToTablet,
                         onShare = onShare,
+                        onOpenExportCutout = onOpenExportCutout,
                     )
                 }
             }

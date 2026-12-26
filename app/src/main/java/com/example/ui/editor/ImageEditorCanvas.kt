@@ -43,6 +43,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.data.image.CutoutToolMode
 import com.example.data.image.MarkupTool
 import com.example.data.image.NormalizedCropRect
 import com.example.data.image.NormalizedPoint
@@ -57,11 +58,17 @@ fun ImageEditorCanvasStage(
     onAddStroke: (MarkupTool, Int, Float, List<NormalizedPoint>) -> Unit,
     onTapForText: () -> Unit,
     onMoveTextOverlay: (Long, Float, Float, Boolean) -> Unit,
+    onCutoutBrushStroke: (List<NormalizedPoint>, Boolean) -> Unit,
+    onCutoutWandTap: (Float, Float) -> Unit,
+    onDragActiveLayer: (Float, Float, Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val activeTab = editorState.activeTab
     val showingCrop = activeTab == EditorToolTab.CROP && !editorState.compareOriginal
     val showingMarkup = activeTab == EditorToolTab.MARKUP && !editorState.compareOriginal
+    val showingCutout = activeTab == EditorToolTab.CUTOUT && !editorState.compareOriginal
+    val showingLayers = activeTab == EditorToolTab.LAYERS && !editorState.compareOriginal
+    val disablePinchZoom = showingCrop || showingMarkup || showingCutout || showingLayers
 
     val displayBitmap = when {
         editorState.compareOriginal && originalBitmap != null -> originalBitmap
@@ -114,8 +121,8 @@ fun ImageEditorCanvasStage(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(14.dp)
-                        .pointerInput(showingCrop, showingMarkup) {
-                            if (!showingCrop && !showingMarkup) {
+                        .pointerInput(disablePinchZoom) {
+                            if (!disablePinchZoom) {
                                 detectTransformGestures { _, pan, zoom, _ ->
                                     val newScale = (zoomScale * zoom).coerceIn(1f, 4f)
                                     zoomScale = newScale
@@ -147,7 +154,7 @@ fun ImageEditorCanvasStage(
 
                         Box(
                             modifier = imageBoxMod.graphicsLayer {
-                                if (!showingCrop && !showingMarkup) {
+                                if (!disablePinchZoom) {
                                     scaleX = zoomScale
                                     scaleY = zoomScale
                                     translationX = panOffset.x
@@ -181,6 +188,25 @@ fun ImageEditorCanvasStage(
                                     onAddStroke = onAddStroke,
                                     onTapForText = onTapForText,
                                     onMoveTextOverlay = onMoveTextOverlay,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+
+                            if (showingCutout) {
+                                CutoutInteractiveOverlay(
+                                    mode = editorState.cutoutToolMode,
+                                    brushConfig = editorState.cutoutBrushConfig,
+                                    enabled = !editorState.isCutoutBusy,
+                                    onBrushStrokeComplete = onCutoutBrushStroke,
+                                    onWandTap = onCutoutWandTap,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+
+                            if (showingLayers) {
+                                ActiveLayerDragOverlay(
+                                    activeLayer = editorState.activeLayer,
+                                    onDragLayer = onDragActiveLayer,
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             }
@@ -267,23 +293,36 @@ fun ImageEditorCanvasStage(
                 )
             }
 
-            // Hint pill (bottom-center) when in Crop / Markup mode
-            if (showingCrop || showingMarkup) {
+            // Hint pill (bottom-center) when in Crop / Markup / Cutout / Layers mode
+            if (showingCrop || showingMarkup || showingCutout || showingLayers) {
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = Color.Black.copy(alpha = 0.65f),
+                    color = Color.Black.copy(alpha = 0.68f),
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(12.dp),
                 ) {
                     Text(
-                        text = if (showingCrop) {
-                            "Drag corners to crop • Drag inside to reposition"
-                        } else {
-                            "Active tool: ${editorState.activeMarkupTool.label} — draw directly on image"
+                        text = when {
+                            showingCrop -> "Drag corners to crop • Drag inside to reposition"
+                            showingMarkup -> "Active tool: ${editorState.activeMarkupTool.label} — draw directly on image"
+                            showingCutout -> when (editorState.cutoutToolMode) {
+                                CutoutToolMode.AUTO -> "Tap Auto Remove Background or switch to Brush / Wand"
+                                CutoutToolMode.KEEP -> "Paint over hidden regions to restore them"
+                                CutoutToolMode.ERASE -> "Paint over background regions to erase them"
+                                CutoutToolMode.WAND -> "Tap any color on the image to remove matching background"
+                            }
+                            else -> {
+                                val layerName = editorState.activeLayer?.name ?: "Layer"
+                                if (editorState.activeLayer?.locked == true) {
+                                    "$layerName is locked — unlock to move"
+                                } else {
+                                    "Drag canvas to move '$layerName'"
+                                }
+                            }
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.9f),
+                        color = Color.White.copy(alpha = 0.92f),
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                     )
                 }

@@ -4,6 +4,12 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.net.Uri
 import com.example.data.image.CropAspectRatio
+import com.example.data.image.CutoutBackdropPreview
+import com.example.data.image.CutoutBrushConfig
+import com.example.data.image.CutoutExportOptions
+import com.example.data.image.CutoutRefineConfig
+import com.example.data.image.CutoutToolMode
+import com.example.data.image.CutoutWandConfig
 import com.example.data.image.ExportResizePreset
 import com.example.data.image.ImageAdjustments
 import com.example.data.image.ImageEditRecipe
@@ -13,6 +19,7 @@ import com.example.data.image.ImageExportFormat
 import com.example.data.image.ImageFilterPreset
 import com.example.data.image.ImageProcessingEngine
 import com.example.data.image.ImageTransformState
+import com.example.data.image.LayerBlendMode
 import com.example.data.image.MarkupStroke
 import com.example.data.image.MarkupTool
 import com.example.data.image.NormalizedCropRect
@@ -50,6 +57,7 @@ class ImageEditorController(
     override val uiState: StateFlow<ImageEditorUiState> get() = stateFlow
 
     private val renderDelegate: ImageEditorRenderDelegate = ImageEditorRenderDelegate(
+        application = application,
         scope = scope,
         stateFlow = _stateFlow,
     )
@@ -58,6 +66,7 @@ class ImageEditorController(
     val preCropBitmap: StateFlow<Bitmap?> get() = renderDelegate.preCropBitmap
     val originalBitmap: StateFlow<Bitmap?> get() = renderDelegate.originalBitmap
     val filterThumbnails: StateFlow<Map<ImageFilterPreset, Bitmap>> get() = renderDelegate.filterThumbnails
+    val layerThumbnails: StateFlow<Map<String, Bitmap>> get() = renderDelegate.layerThumbnails
 
     private var loadSourceJob: Job? = null
     private var nextOverlayId = System.currentTimeMillis()
@@ -67,16 +76,27 @@ class ImageEditorController(
         repository = repository,
         scope = scope,
         stateFlow = _stateFlow,
+        renderDelegate = renderDelegate,
         emitMessage = emitMessage,
         reopenSource = { source, fromMiniApp, restore ->
             openSource(source, fromMiniApp = fromMiniApp, restoreSavedRecipe = restore)
         },
     )
 
+    private val layerCutoutDelegate: ImageEditorLayerCutoutDelegate = ImageEditorLayerCutoutDelegate(
+        application = application,
+        scope = scope,
+        stateFlow = _stateFlow,
+        renderDelegate = renderDelegate,
+        emitMessage = emitMessage,
+        updateRecipe = { pushUndo, transform -> updateRecipe(pushUndo, transform) },
+    )
+
     fun openSource(source: ImageEditorSource, fromMiniApp: String, restoreSavedRecipe: Boolean = true) {
         exportDelegate.cancelAutoSave()
         loadSourceJob?.cancel()
         renderDelegate.clear()
+        layerCutoutDelegate.resetSessionCache()
         loadSourceJob = scope.launch {
             _stateFlow.update {
                 it.copy(
@@ -174,7 +194,10 @@ class ImageEditorController(
 
     fun selectTab(tab: EditorToolTab) {
         _stateFlow.update { it.copy(activeTab = tab) }
-        if (tab == EditorToolTab.CROP) {
+        if (tab == EditorToolTab.CUTOUT || tab == EditorToolTab.LAYERS) {
+            layerCutoutDelegate.ensureDefaultLayersInitialized()
+        }
+        if (tab == EditorToolTab.CROP || tab == EditorToolTab.CUTOUT || tab == EditorToolTab.LAYERS) {
             renderDelegate.scheduleRender(debounceMs = 0L)
         }
     }
@@ -430,6 +453,67 @@ class ImageEditorController(
 
     fun saveTempBitmapAndOpen(bitmap: Bitmap, label: String, fromMiniApp: String) =
         exportDelegate.saveTempBitmapAndOpen(bitmap, label, fromMiniApp)
+
+    // ---- Cutout & Layer Delegation ----
+
+    fun setCutoutToolMode(mode: CutoutToolMode) = layerCutoutDelegate.setCutoutToolMode(mode)
+    fun setCutoutBackdropPreview(backdrop: CutoutBackdropPreview) = layerCutoutDelegate.setCutoutBackdropPreview(backdrop)
+    fun updateCutoutBrushConfig(config: CutoutBrushConfig) = layerCutoutDelegate.updateBrushConfig(config)
+    fun updateCutoutWandConfig(config: CutoutWandConfig) = layerCutoutDelegate.updateWandConfig(config)
+    fun updateCutoutRefineConfig(config: CutoutRefineConfig, commit: Boolean) = layerCutoutDelegate.updateRefineConfig(config, commit)
+    fun updateCutoutExportOptions(options: CutoutExportOptions) = layerCutoutDelegate.updateCutoutExportOptions(options)
+    fun runAutoSubjectCutout() = layerCutoutDelegate.runAutoSubjectCutout()
+    fun toggleSubjectCandidate(rawIndex: Int) = layerCutoutDelegate.toggleSubjectCandidate(rawIndex)
+    fun applyCutoutBrushStroke(points: List<NormalizedPoint>, isErase: Boolean) = layerCutoutDelegate.applyCutoutBrushStroke(points, isErase)
+    fun applyMagicWandTap(normX: Float, normY: Float) = layerCutoutDelegate.applyMagicWandTap(normX, normY)
+    fun invertActiveMask() = layerCutoutDelegate.invertActiveMask()
+    fun toggleActiveMaskEnabled() = layerCutoutDelegate.toggleActiveMaskEnabled()
+    fun clearActiveMask() = layerCutoutDelegate.clearActiveMask()
+    fun extractCutoutToNewLayer() = layerCutoutDelegate.extractCutoutToNewLayer()
+
+    fun selectLayer(layerId: String) = layerCutoutDelegate.selectLayer(layerId)
+    fun toggleLayerVisibility(layerId: String) = layerCutoutDelegate.toggleLayerVisibility(layerId)
+    fun toggleLayerLock(layerId: String) = layerCutoutDelegate.toggleLayerLock(layerId)
+    fun updateLayerOpacity(layerId: String, opacity: Float, pushUndo: Boolean = false) = layerCutoutDelegate.updateLayerOpacity(layerId, opacity, pushUndo)
+    fun updateLayerBlendMode(layerId: String, blendMode: LayerBlendMode) = layerCutoutDelegate.updateLayerBlendMode(layerId, blendMode)
+    fun updateLayerTransform(
+        layerId: String,
+        offsetX: Float? = null,
+        offsetY: Float? = null,
+        scale: Float? = null,
+        rotationDegrees: Float? = null,
+        flipHorizontal: Boolean? = null,
+        pushUndo: Boolean = false,
+    ) = layerCutoutDelegate.updateLayerTransform(layerId, offsetX, offsetY, scale, rotationDegrees, flipHorizontal, pushUndo)
+    fun resetLayerTransform(layerId: String) = layerCutoutDelegate.resetLayerTransform(layerId)
+    fun renameLayer(layerId: String, newName: String) = layerCutoutDelegate.renameLayer(layerId, newName)
+    fun moveLayerUp(layerId: String) = layerCutoutDelegate.moveLayerUp(layerId)
+    fun moveLayerDown(layerId: String) = layerCutoutDelegate.moveLayerDown(layerId)
+    fun duplicateLayer(layerId: String) = layerCutoutDelegate.duplicateLayer(layerId)
+    fun deleteLayer(layerId: String) = layerCutoutDelegate.deleteLayer(layerId)
+    fun addSolidColorLayer(colorArgb: Int, placeBehind: Boolean = true, label: String = "Color Backdrop") =
+        layerCutoutDelegate.addSolidColorLayer(colorArgb, placeBehind, label)
+    fun addGradientLayer(startColorArgb: Int, endColorArgb: Int, angleDeg: Float = 135f, placeBehind: Boolean = true, label: String = "Gradient Backdrop") =
+        layerCutoutDelegate.addGradientLayer(startColorArgb, endColorArgb, angleDeg, placeBehind, label)
+    fun updateLayerColors(layerId: String, primaryArgb: Int, endArgb: Int? = null, angleDeg: Float? = null) =
+        layerCutoutDelegate.updateLayerColors(layerId, primaryArgb, endArgb, angleDeg)
+    fun addTextLayer(text: String, colorArgb: Int, withBackground: Boolean) =
+        layerCutoutDelegate.addTextLayer(text, colorArgb, withBackground)
+    fun importImageUriAsLayer(uri: Uri) = layerCutoutDelegate.importImageUriAsLayer(uri)
+    fun importWorkspaceSourceAsLayer(source: ImageEditorSource) = layerCutoutDelegate.importWorkspaceSourceAsLayer(source)
+    fun flattenVisibleLayers() = layerCutoutDelegate.flattenVisibleLayers()
+
+    fun saveCutoutToWorkspace(
+        options: CutoutExportOptions = _stateFlow.value.cutoutExportOptions,
+        targetFolder: String = WorkspaceStorageEngine.FOLDER_CAPTURES,
+        onSaved: ((WorkspaceArtifactEntity) -> Unit)? = null,
+    ) = exportDelegate.saveCutoutToWorkspace(options, targetFolder, onSaved)
+
+    fun exportCutoutToUri(destinationUri: Uri, options: CutoutExportOptions = _stateFlow.value.cutoutExportOptions) =
+        exportDelegate.exportCutoutToUri(destinationUri, options)
+
+    fun shareCutoutImage(options: CutoutExportOptions = _stateFlow.value.cutoutExportOptions) =
+        exportDelegate.shareCutoutImage(options)
 
     private fun updateRecipe(pushUndo: Boolean, transform: (ImageEditRecipe) -> ImageEditRecipe) {
         _stateFlow.update { state ->

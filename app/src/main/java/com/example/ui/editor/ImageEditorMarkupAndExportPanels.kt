@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Circle
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.CropSquare
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
@@ -183,6 +184,7 @@ fun ExportToolPanel(
     onSaveCopy: () -> Unit,
     onExportToTablet: () -> Unit,
     onShare: () -> Unit,
+    onOpenExportCutout: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SectionHeader("Output Format")
@@ -270,6 +272,20 @@ fun ExportToolPanel(
             Icon(Icons.Filled.SaveAs, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text("Save Copy to /$activeTargetFolder")
+        }
+
+        if (editorState.hasAnyCutout || editorState.recipe.layers.size > 1) {
+            FilledTonalButton(
+                onClick = onOpenExportCutout,
+                enabled = !editorState.isSaving,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("editor_export_cutout_button"),
+            ) {
+                Icon(Icons.Filled.ContentCut, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(if (editorState.hasAnyCutout) "Export Cutout Image (Transparent)" else "Export Active Layer")
+            }
         }
 
         Row(

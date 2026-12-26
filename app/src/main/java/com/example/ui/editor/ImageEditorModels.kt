@@ -1,5 +1,14 @@
 package com.example.ui.editor
 
+import com.example.data.image.CutoutBackdropPreview
+import com.example.data.image.CutoutBrushConfig
+import com.example.data.image.CutoutEngineStatus
+import com.example.data.image.CutoutExportOptions
+import com.example.data.image.CutoutRefineConfig
+import com.example.data.image.CutoutSubjectCandidate
+import com.example.data.image.CutoutToolMode
+import com.example.data.image.CutoutWandConfig
+import com.example.data.image.EditorLayer
 import com.example.data.image.ExportResizePreset
 import com.example.data.image.ImageEditRecipe
 import com.example.data.image.ImageEditorSource
@@ -10,6 +19,8 @@ import com.example.data.image.MarkupTool
 enum class EditorToolTab(val label: String) {
     ADJUST("Adjust"),
     FILTERS("Filters"),
+    CUTOUT("Cutout"),
+    LAYERS("Layers"),
     CROP("Crop"),
     TRANSFORM("Transform"),
     MARKUP("Markup"),
@@ -29,6 +40,18 @@ data class ImageEditorUiState(
     val activeMarkupTool: MarkupTool = MarkupTool.PEN,
     val activeMarkupColorArgb: Int = 0xFFEF5350.toInt(),
     val activeStrokeWidthFraction: Float = 0.014f,
+    // Cutout state
+    val cutoutToolMode: CutoutToolMode = CutoutToolMode.AUTO,
+    val cutoutBackdropPreview: CutoutBackdropPreview = CutoutBackdropPreview.CHECKER,
+    val cutoutBrushConfig: CutoutBrushConfig = CutoutBrushConfig(),
+    val cutoutWandConfig: CutoutWandConfig = CutoutWandConfig(),
+    val cutoutRefineConfig: CutoutRefineConfig = CutoutRefineConfig(),
+    val cutoutStatus: CutoutEngineStatus = CutoutEngineStatus.IDLE,
+    val cutoutStatusMessage: String? = null,
+    val cutoutCandidates: List<CutoutSubjectCandidate> = emptyList(),
+    val cutoutExportOptions: CutoutExportOptions = CutoutExportOptions(),
+    val isCutoutBusy: Boolean = false,
+    // Export state
     val exportFormat: ImageExportFormat = ImageExportFormat.PNG,
     val exportQuality: Int = 92,
     val exportResize: ExportResizePreset = ExportResizePreset.ORIGINAL,
@@ -46,4 +69,14 @@ data class ImageEditorUiState(
     val canUndo: Boolean get() = undoStack.isNotEmpty()
     val canRedo: Boolean get() = redoStack.isNotEmpty()
     val isDirty: Boolean get() = source != null && !recipe.isPristine
+
+    val activeLayer: EditorLayer?
+        get() = recipe.layers.firstOrNull { it.id == recipe.activeLayerId }
+            ?: recipe.layers.lastOrNull()
+
+    val hasAnyCutout: Boolean
+        get() = recipe.hasAnyCutoutMask
+
+    val activeLayerHasCutout: Boolean
+        get() = activeLayer?.hasCutoutMask == true
 }

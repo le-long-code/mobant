@@ -91,6 +91,42 @@ object ImageEditRecipeCodec {
         }
         root.put("textOverlays", textArr)
 
+        val layersArr = JSONArray()
+        for (layer in recipe.layers) {
+            layersArr.put(
+                JSONObject().apply {
+                    put("id", layer.id)
+                    put("name", layer.name)
+                    put("type", layer.type.name)
+                    put("visible", layer.visible)
+                    put("locked", layer.locked)
+                    put("opacity", layer.opacity.toDouble())
+                    put("blendMode", layer.blendMode.name)
+                    put("offsetX", layer.offsetX.toDouble())
+                    put("offsetY", layer.offsetY.toDouble())
+                    put("scale", layer.scale.toDouble())
+                    put("rotationDegrees", layer.rotationDegrees.toDouble())
+                    put("flipHorizontal", layer.flipHorizontal)
+                    if (!layer.maskRelativePath.isNullOrBlank()) put("maskRelativePath", layer.maskRelativePath)
+                    put("maskInverted", layer.maskInverted)
+                    put("maskEnabled", layer.maskEnabled)
+                    put("isBaseImage", layer.isBaseImage)
+                    if (!layer.sourceRelativePath.isNullOrBlank()) put("sourceRelativePath", layer.sourceRelativePath)
+                    put("solidColorArgb", layer.solidColorArgb)
+                    put("gradientEndColorArgb", layer.gradientEndColorArgb)
+                    put("gradientAngleDeg", layer.gradientAngleDeg.toDouble())
+                    put("textContent", layer.textContent)
+                    put("textColorArgb", layer.textColorArgb)
+                    put("textSizeFraction", layer.textSizeFraction.toDouble())
+                    put("textWithBackground", layer.textWithBackground)
+                },
+            )
+        }
+        root.put("layers", layersArr)
+        if (!recipe.activeLayerId.isNullOrBlank()) {
+            root.put("activeLayerId", recipe.activeLayerId)
+        }
+
         return root.toString()
     }
 
@@ -198,6 +234,44 @@ object ImageEditRecipeCodec {
                 }
             }
 
+            val layers = buildList {
+                val arr = root.optJSONArray("layers") ?: return@buildList
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id", "").ifBlank { "layer_$i" }
+                    val name = obj.optString("name", "Layer ${i + 1}")
+                    add(
+                        EditorLayer(
+                            id = id,
+                            name = name,
+                            type = enumOrDefault(obj.optString("type"), EditorLayerType.IMAGE),
+                            visible = obj.optBoolean("visible", true),
+                            locked = obj.optBoolean("locked", false),
+                            opacity = obj.optDouble("opacity", 1.0).toFloat().coerceIn(0f, 1f),
+                            blendMode = enumOrDefault(obj.optString("blendMode"), LayerBlendMode.NORMAL),
+                            offsetX = obj.optDouble("offsetX", 0.0).toFloat().coerceIn(-1.5f, 1.5f),
+                            offsetY = obj.optDouble("offsetY", 0.0).toFloat().coerceIn(-1.5f, 1.5f),
+                            scale = obj.optDouble("scale", 1.0).toFloat().coerceIn(0.1f, 4f),
+                            rotationDegrees = obj.optDouble("rotationDegrees", 0.0).toFloat().coerceIn(-180f, 180f),
+                            flipHorizontal = obj.optBoolean("flipHorizontal", false),
+                            maskRelativePath = obj.optString("maskRelativePath", "").takeIf { it.isNotBlank() },
+                            maskInverted = obj.optBoolean("maskInverted", false),
+                            maskEnabled = obj.optBoolean("maskEnabled", true),
+                            isBaseImage = obj.optBoolean("isBaseImage", false),
+                            sourceRelativePath = obj.optString("sourceRelativePath", "").takeIf { it.isNotBlank() },
+                            solidColorArgb = obj.optInt("solidColorArgb", 0xFFFFFFFF.toInt()),
+                            gradientEndColorArgb = obj.optInt("gradientEndColorArgb", 0xFF0E141B.toInt()),
+                            gradientAngleDeg = obj.optDouble("gradientAngleDeg", 135.0).toFloat(),
+                            textContent = obj.optString("textContent", ""),
+                            textColorArgb = obj.optInt("textColorArgb", 0xFFFFFFFF.toInt()),
+                            textSizeFraction = obj.optDouble("textSizeFraction", 0.068).toFloat().coerceIn(0.02f, 0.25f),
+                            textWithBackground = obj.optBoolean("textWithBackground", true),
+                        ),
+                    )
+                }
+            }
+            val activeLayerId = root.optString("activeLayerId", "").takeIf { it.isNotBlank() }
+
             ImageEditRecipe(
                 adjustments = adjustments,
                 filterPreset = filterPreset,
@@ -207,6 +281,8 @@ object ImageEditRecipeCodec {
                 cropAspectRatio = cropAspectRatio,
                 strokes = strokes,
                 textOverlays = textOverlays,
+                layers = layers,
+                activeLayerId = activeLayerId,
             )
         }.getOrDefault(ImageEditRecipe())
     }

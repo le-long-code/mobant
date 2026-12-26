@@ -6,14 +6,21 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.core.content.FileProvider
 import com.example.core.miniapp.ArtifactKind
+import com.example.data.image.CutoutExportMode
+import com.example.data.image.CutoutExportOptions
+import com.example.data.image.ImageCutoutEngine
 import com.example.data.image.ImageEditRecipeCodec
 import com.example.data.image.ImageEditorSource
+import com.example.data.image.ImageExportFormat
 import com.example.data.image.ImageProcessingEngine
+import com.example.data.image.imageFormatLosslessWebpOrFallback
+import com.example.data.image.supportsAlphaExport
 import com.example.data.local.ImageEditRecipeEntity
 import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.repository.MobantRepository
 import com.example.data.storage.WorkspaceStorageEngine
 import com.example.ui.viewmodel.UiMessage
+import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,13 +33,14 @@ import kotlinx.coroutines.withContext
 
 /**
  * Internal delegate owning recipe persistence, workspace save/overwrite, SAF export,
- * sharing, and incoming temp-bitmap handoff for [ImageEditorController].
+ * transparent cutout export, sharing, and incoming temp-bitmap handoff for [ImageEditorController].
  */
 internal class ImageEditorExportDelegate(
     private val application: Application,
     private val repository: MobantRepository,
     private val scope: CoroutineScope,
     private val stateFlow: MutableStateFlow<ImageEditorUiState>,
+    private val renderDelegate: ImageEditorRenderDelegate,
     private val emitMessage: (UiMessage) -> Unit,
     private val reopenSource: (source: ImageEditorSource, fromMiniApp: String, restoreSavedRecipe: Boolean) -> Unit,
 ) {
@@ -85,10 +93,7 @@ internal class ImageEditorExportDelegate(
             stateFlow.update { it.copy(isSaving = true) }
             val result = runCatching {
                 val bytes = renderExportBytes(source, state)
-                val baseName = source.displayName.substringBeforeLast('.', source.displayName)
-                    .replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
-                    .take(36)
-                    .ifEmpty { "edited" }
+                val baseName = safeBaseName(source.displayName)
                 val outName = "${baseName}_edited.${state.exportFormat.extension}"
                 val file = withContext(Dispatchers.IO) {
                     val target = repository.storageEngine.createTargetFile(targetFolder, outName)
@@ -101,7 +106,7 @@ internal class ImageEditorExportDelegate(
                     kind = ArtifactKind.PHOTO,
                     mimeType = state.exportFormat.mimeType,
                     summary = "Edited in Image Editor from ${source.displayName}",
-                    tags = "edited,image_editor",
+                    tags = if (state.hasAnyCutout) "edited,cutout,image_editor" else "edited,image_editor",
                 )
                 repository.recordHandoff(
                     fromMiniApp = "Image Editor",
@@ -124,6 +129,116 @@ internal class ImageEditorExportDelegate(
                 )
             }.onFailure { err ->
                 emitMessage(UiMessage.Snackbar("Save failed: ${err.message ?: "error"}"))
+            }
+        }
+    }
+
+    fun saveCutoutToWorkspace(
+        options: CutoutExportOptions,
+        targetFolder: String = WorkspaceStorageEngine.FOLDER_CAPTURES,
+        onSaved: ((WorkspaceArtifactEntity) -> Unit)? = null,
+    ) {
+        val state = stateFlow.value
+        val source = state.source ?: return
+        scope.launch {
+            stateFlow.update { it.copy(isSaving = true) }
+            val result = runCatching {
+                val bytes = renderCutoutExportBytes(source, state, options)
+                val baseName = safeBaseName(source.displayName)
+                val suffix = if (options.mode == CutoutExportMode.CUTOUT_ONLY) "cutout" else "composite"
+                val outName = "${baseName}_${suffix}.${options.format.extension}"
+                val file = withContext(Dispatchers.IO) {
+                    val target = repository.storageEngine.createTargetFile(targetFolder, outName)
+                    target.writeBytes(bytes)
+                    target
+                }
+                val artifact = repository.registerCapturedMedia(
+                    file = file,
+                    folderName = targetFolder,
+                    kind = ArtifactKind.PHOTO,
+                    mimeType = options.format.mimeType,
+                    summary = "Cutout exported from ${source.displayName} (${options.format.label})",
+                    tags = "cutout,transparent,image_editor",
+                )
+                repository.recordHandoff(
+                    fromMiniApp = "Image Editor",
+                    toMiniApp = "File Manager",
+                    actionLabel = "Export cutout image",
+                    artifactName = artifact.name,
+                )
+                artifact
+            }
+            stateFlow.update { it.copy(isSaving = false) }
+            result.onSuccess { artifact ->
+                onSaved?.invoke(artifact)
+                emitMessage(
+                    UiMessage.Snackbar(
+                        text = "Exported cutout ${artifact.name} to /$targetFolder",
+                        actionLabel = "Open in Files",
+                        targetArtifactId = artifact.id,
+                        targetFolder = artifact.folderName,
+                    ),
+                )
+            }.onFailure { err ->
+                emitMessage(UiMessage.Snackbar("Cutout export failed: ${err.message ?: "error"}"))
+            }
+        }
+    }
+
+    fun exportCutoutToUri(destinationUri: Uri, options: CutoutExportOptions) {
+        val state = stateFlow.value
+        val source = state.source ?: return
+        scope.launch {
+            stateFlow.update { it.copy(isSaving = true) }
+            val outcome = runCatching {
+                val bytes = renderCutoutExportBytes(source, state, options)
+                withContext(Dispatchers.IO) {
+                    val out = application.contentResolver.openOutputStream(destinationUri)
+                        ?: throw IllegalStateException("Unable to open destination URI")
+                    out.use { it.write(bytes) }
+                }
+            }
+            stateFlow.update { it.copy(isSaving = false) }
+            outcome.onSuccess {
+                emitMessage(UiMessage.Snackbar("Exported cutout (${options.format.label}) to tablet storage"))
+            }.onFailure { err ->
+                emitMessage(UiMessage.Snackbar("Cutout export failed: ${err.message ?: "error"}"))
+            }
+        }
+    }
+
+    fun shareCutoutImage(options: CutoutExportOptions) {
+        val state = stateFlow.value
+        val source = state.source ?: return
+        scope.launch {
+            stateFlow.update { it.copy(isSaving = true) }
+            val outcome = runCatching {
+                val bytes = renderCutoutExportBytes(source, state, options)
+                withContext(Dispatchers.IO) {
+                    val shareDir = File(application.cacheDir, "editor_shares").apply { mkdirs() }
+                    val baseName = safeBaseName(source.displayName)
+                    val shareFile = File(shareDir, "${baseName}_cutout.${options.format.extension}")
+                    shareFile.writeBytes(bytes)
+                    FileProvider.getUriForFile(
+                        application,
+                        "${application.packageName}.fileprovider",
+                        shareFile,
+                    )
+                }
+            }
+            stateFlow.update { it.copy(isSaving = false) }
+            outcome.onSuccess { uri ->
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = options.format.mimeType
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                val chooser = Intent.createChooser(intent, "Share Cutout Image").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                application.startActivity(chooser)
+            }.onFailure { err ->
+                emitMessage(UiMessage.Snackbar("Share failed: ${err.message ?: "error"}"))
             }
         }
     }
@@ -181,7 +296,6 @@ internal class ImageEditorExportDelegate(
                 )
             }
             outcome.onSuccess {
-                // Baked into the source image, so clear the stored recipe to avoid double-applying edits later
                 repository.deleteImageEditRecipe(ImageEditorController.sourceKeyFor(source))
                 reopenSource(source, "", false)
                 emitMessage(UiMessage.Snackbar("Updated ${source.displayName}"))
@@ -223,8 +337,7 @@ internal class ImageEditorExportDelegate(
                 val bytes = renderExportBytes(source, state)
                 withContext(Dispatchers.IO) {
                     val shareDir = File(application.cacheDir, "editor_shares").apply { mkdirs() }
-                    val baseName = source.displayName.substringBeforeLast('.', "mobant_edit")
-                        .replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+                    val baseName = safeBaseName(source.displayName)
                     val shareFile = File(shareDir, "${baseName}_edited.${state.exportFormat.extension}")
                     shareFile.writeBytes(bytes)
                     FileProvider.getUriForFile(
@@ -306,16 +419,91 @@ internal class ImageEditorExportDelegate(
                 source = fullRes,
                 recipe = state.recipe,
                 includeOverlays = true,
+                resolveLayerBitmap = renderDelegate::getOrLoadLayerBitmap,
+                resolveMaskBitmap = renderDelegate::getOrLoadMaskBitmap,
             )
+            val finalBmp = if (!supportsAlphaExport(state.exportFormat) && state.hasAnyCutout) {
+                ImageCutoutEngine.flattenOntoColor(rendered, state.cutoutExportOptions.matteColorArgb)
+            } else {
+                rendered
+            }
             val bytes = ImageProcessingEngine.encodeBitmap(
-                bitmap = rendered,
+                bitmap = finalBmp,
                 format = state.exportFormat,
                 quality = state.exportQuality,
                 resizePreset = state.exportResize,
             )
+            if (finalBmp !== rendered && !finalBmp.isRecycled) finalBmp.recycle()
             if (rendered !== fullRes && !rendered.isRecycled) rendered.recycle()
             if (!fullRes.isRecycled) fullRes.recycle()
             bytes
         }
     }
+
+    private suspend fun renderCutoutExportBytes(
+        source: ImageEditorSource,
+        state: ImageEditorUiState,
+        options: CutoutExportOptions,
+    ): ByteArray = withContext(Dispatchers.Default) {
+        val fullRes = ImageProcessingEngine.loadBitmap(
+            context = application,
+            source = source,
+            maxEdge = ImageProcessingEngine.EXPORT_MAX_EDGE,
+        ) ?: throw IllegalStateException("Unable to decode full-resolution source")
+
+        val isolateId = if (options.mode == CutoutExportMode.CUTOUT_ONLY) {
+            val active = state.activeLayer
+            when {
+                active != null && active.hasCutoutMask -> active.id
+                else -> state.recipe.layers.lastOrNull { it.hasCutoutMask }?.id ?: active?.id
+            }
+        } else {
+            null
+        }
+
+        val rendered = ImageProcessingEngine.renderFullPipeline(
+            source = fullRes,
+            recipe = state.recipe,
+            includeOverlays = options.mode == CutoutExportMode.COMPOSITE,
+            resolveLayerBitmap = renderDelegate::getOrLoadLayerBitmap,
+            resolveMaskBitmap = renderDelegate::getOrLoadMaskBitmap,
+            isolateLayerId = isolateId,
+        )
+
+        val trimmed = if (options.trimToBounds && options.mode == CutoutExportMode.CUTOUT_ONLY) {
+            ImageCutoutEngine.trimTransparentBounds(rendered, options.paddingPx)
+        } else {
+            rendered
+        }
+
+        val resized = options.resizePreset.maxLongEdge?.let {
+            ImageProcessingEngine.scaleDownIfNeeded(trimmed, it)
+        } ?: trimmed
+
+        val finalBmp = if (!supportsAlphaExport(options.format)) {
+            ImageCutoutEngine.flattenOntoColor(resized, options.matteColorArgb)
+        } else {
+            resized
+        }
+
+        val compressFormat = if (options.format == ImageExportFormat.WEBP && options.quality >= 100) {
+            imageFormatLosslessWebpOrFallback(ImageExportFormat.WEBP)
+        } else {
+            options.format.toCompressFormat()
+        }
+        val out = ByteArrayOutputStream()
+        finalBmp.compress(compressFormat, options.quality.coerceIn(10, 100), out)
+
+        if (finalBmp !== resized && !finalBmp.isRecycled) finalBmp.recycle()
+        if (resized !== trimmed && !resized.isRecycled) resized.recycle()
+        if (trimmed !== rendered && !trimmed.isRecycled) trimmed.recycle()
+        if (rendered !== fullRes && !rendered.isRecycled) rendered.recycle()
+        if (!fullRes.isRecycled) fullRes.recycle()
+        out.toByteArray()
+    }
+
+    private fun safeBaseName(name: String): String = name.substringBeforeLast('.', name)
+        .replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        .take(36)
+        .ifEmpty { "mobant" }
 }

@@ -117,12 +117,16 @@ object ImageProcessingEngine {
     }
 
     /**
-     * Full non-destructive render pipeline: transform -> color/filter -> effects -> crop -> markup/text.
+     * Full non-destructive render pipeline:
+     * transform -> crop -> color/filter -> effects -> layers (with cutout masks & blend modes) -> markup/text.
      */
     fun renderFullPipeline(
         source: Bitmap,
         recipe: ImageEditRecipe,
         includeOverlays: Boolean = true,
+        resolveLayerBitmap: (String) -> Bitmap? = { null },
+        resolveMaskBitmap: (String) -> Bitmap? = { null },
+        isolateLayerId: String? = null,
     ): Bitmap {
         val transformed = applyTransform(source, recipe.transform)
         val cropped = applyCrop(transformed, recipe.cropRect)
@@ -133,6 +137,22 @@ object ImageProcessingEngine {
         if (graded !== cropped && cropped !== source && !cropped.isRecycled) {
             cropped.recycle()
         }
+
+        if (recipe.layers.isNotEmpty()) {
+            val composited = ImageLayerCompositor.composite(
+                gradedBase = graded,
+                recipe = recipe,
+                resolveLayerBitmap = resolveLayerBitmap,
+                resolveMaskBitmap = resolveMaskBitmap,
+                isolateLayerId = isolateLayerId,
+                includeMarkup = includeOverlays,
+            )
+            if (graded !== source && !graded.isRecycled) {
+                graded.recycle()
+            }
+            return composited
+        }
+
         if (!includeOverlays || (recipe.strokes.isEmpty() && recipe.textOverlays.isEmpty())) {
             return graded
         }

@@ -179,6 +179,8 @@ data class ImageEditRecipe(
     val cropAspectRatio: CropAspectRatio = CropAspectRatio.FREE,
     val strokes: List<MarkupStroke> = emptyList(),
     val textOverlays: List<TextOverlayItem> = emptyList(),
+    val layers: List<EditorLayer> = emptyList(),
+    val activeLayerId: String? = null,
 ) {
     val isPristine: Boolean
         get() = adjustments.isDefault &&
@@ -186,7 +188,11 @@ data class ImageEditRecipe(
             transform.isDefault &&
             cropRect.isFullFrame &&
             strokes.isEmpty() &&
-            textOverlays.isEmpty()
+            textOverlays.isEmpty() &&
+            layers.isEmpty()
+
+    val hasAnyCutoutMask: Boolean
+        get() = layers.any { it.hasCutoutMask }
 }
 
 data class ImageHistogram(
