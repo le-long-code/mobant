@@ -221,5 +221,57 @@ class BrowserTileComposerTest {
         assertEquals(0, legacy.globalTileRotationDeg)
         assertEquals(0, legacy.outputRotationDeg)
         assertTrue(legacy.slotRotationsDeg.isEmpty())
+        assertTrue(legacy.slotFlipH.isEmpty())
+        assertTrue(legacy.slotFlipV.isEmpty())
+    }
+
+    @Test
+    fun flipHelpers_toggleSwapAndPersistInPatterns() {
+        val tiles = sampleTiles(4)
+        val initial = TileComposerMath.recomputeCells(
+            ManualTileComposerSession(
+                sessionId = "flip_s1",
+                title = "flip_test",
+                hostHint = "example.com",
+                sourcePageUrl = "https://example.com/f1",
+                sourceTiles = tiles,
+                gridCols = 2,
+                gridRows = 2,
+                sortMode = TileSortMode.COORDS_ROW_COL,
+                fillDirection = TileFillDirection.ROW_MAJOR,
+                cellToTileIndex = emptyList(),
+            ),
+        )
+
+        val fh = TileComposerMath.toggleCellFlipH(initial, 0)
+        val fhv = TileComposerMath.toggleCellFlipV(fh, 3)
+        assertTrue(fhv.isCellFlippedH(0))
+        assertTrue(!fhv.isCellFlippedV(0))
+        assertTrue(!fhv.isCellFlippedH(3))
+        assertTrue(fhv.isCellFlippedV(3))
+        assertTrue(fhv.hasPerCellFlip)
+        assertTrue(fhv.hasCustomSlotPermutation())
+
+        // Swapping slots 0 and 3 moves each tile's flip flags along with it
+        val swapped = TileComposerMath.swapCells(fhv, 0, 3)
+        assertTrue(swapped.isCellFlippedV(0))
+        assertTrue(!swapped.isCellFlippedH(0))
+        assertTrue(swapped.isCellFlippedH(3))
+        assertTrue(!swapped.isCellFlippedV(3))
+
+        val preset = TileComposerMath.buildPatternFromSession(
+            session = swapped,
+            name = "Flipped 2x2",
+            hostHint = "example.com",
+            saveExactSlotOrder = true,
+            id = "pat_flip",
+        )
+        val decoded = TileComposerMath.decodePatterns(TileComposerMath.encodePatterns(listOf(preset))).first()
+        assertEquals(listOf(false, false, false, true), decoded.slotFlipH)
+        assertEquals(listOf(true, false, false, false), decoded.slotFlipV)
+
+        val replayed = TileComposerMath.applyPattern(initial, decoded)
+        assertTrue(replayed.isCellFlippedV(0))
+        assertTrue(replayed.isCellFlippedH(3))
     }
 }

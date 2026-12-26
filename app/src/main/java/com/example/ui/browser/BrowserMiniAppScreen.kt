@@ -567,6 +567,8 @@ fun BrowserMiniAppScreen(
             onToggleFlipV = controller::toggleComposerFlipV,
             onToggleReverse = controller::toggleComposerReverse,
             onRotateSelectedCell = controller::rotateSelectedComposerCell,
+            onToggleSelectedCellFlipH = controller::toggleSelectedComposerCellFlipH,
+            onToggleSelectedCellFlipV = controller::toggleSelectedComposerCellFlipV,
             onRotateAllTiles = controller::rotateAllComposerTiles,
             onRotateOutput = controller::rotateComposerOutput,
             onSetTileSize = controller::setComposerTileSize,

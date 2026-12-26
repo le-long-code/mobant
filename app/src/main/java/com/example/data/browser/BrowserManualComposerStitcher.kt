@@ -195,12 +195,14 @@ class BrowserManualComposerStitcher(
                     if (bmp != null) {
                         try {
                             val rotDeg = session.effectiveCellRotationDeg(cellIdx)
+                            val flipH = session.isCellFlippedH(cellIdx)
+                            val flipV = session.isCellFlippedV(cellIdx)
                             val isQuarterTurn = rotDeg % 180 != 0
                             val placedW = (if (isQuarterTurn) cached.height else cached.width) * scale
                             val placedH = (if (isQuarterTurn) cached.width else cached.height) * scale
                             val left = colOffsets[c] * scale
                             val top = rowOffsets[r] * scale
-                            if (rotDeg == 0) {
+                            if (rotDeg == 0 && !flipH && !flipV) {
                                 destRect.set(left, top, left + placedW, top + placedH)
                                 canvas.drawBitmap(bmp, null, destRect, paint)
                             } else {
@@ -208,7 +210,12 @@ class BrowserManualComposerStitcher(
                                 val rotBmpH = if (isQuarterTurn) bmp.width.toFloat() else bmp.height.toFloat()
                                 tileMatrix.reset()
                                 tileMatrix.postTranslate(-bmp.width / 2f, -bmp.height / 2f)
-                                tileMatrix.postRotate(rotDeg.toFloat())
+                                if (flipH || flipV) {
+                                    tileMatrix.postScale(if (flipH) -1f else 1f, if (flipV) -1f else 1f)
+                                }
+                                if (rotDeg != 0) {
+                                    tileMatrix.postRotate(rotDeg.toFloat())
+                                }
                                 tileMatrix.postScale(
                                     placedW / rotBmpW.coerceAtLeast(1f),
                                     placedH / rotBmpH.coerceAtLeast(1f),
@@ -282,9 +289,10 @@ class BrowserManualComposerStitcher(
                 val gRot = TileComposerMath.normalizeQuarterTurnDeg(session.globalTileRotationDeg)
                 if (gRot != 0) add("tiles ${gRot}°")
                 if (session.hasPerCellRotation) add("per-slot rot")
+                if (session.hasPerCellFlip) add("per-slot flip")
                 if (outputRotDeg != 0) add("grid ${outputRotDeg}°")
             }
-            val rotNote = if (rotNotes.isNotEmpty()) " • rotated: ${rotNotes.joinToString(", ")}" else ""
+            val rotNote = if (rotNotes.isNotEmpty()) " • transforms: ${rotNotes.joinToString(", ")}" else ""
             val artifactId = artifactDao.insert(
                 WorkspaceArtifactEntity(
                     name = targetFile.name,

@@ -923,6 +923,22 @@ class BrowserController(
         }
     }
 
+    fun toggleSelectedComposerCellFlipH() {
+        _state.update { state ->
+            val session = state.composerSession ?: return@update state
+            val selected = session.selectedCellIndex ?: return@update state
+            state.copy(composerSession = TileComposerMath.toggleCellFlipH(session, selected))
+        }
+    }
+
+    fun toggleSelectedComposerCellFlipV() {
+        _state.update { state ->
+            val session = state.composerSession ?: return@update state
+            val selected = session.selectedCellIndex ?: return@update state
+            state.copy(composerSession = TileComposerMath.toggleCellFlipV(session, selected))
+        }
+    }
+
     fun rotateAllComposerTiles(deltaDeg: Int = 90) {
         _state.update { state ->
             val session = state.composerSession ?: return@update state
@@ -952,6 +968,8 @@ class BrowserController(
                         globalTileRotationDeg = 0,
                         outputRotationDeg = 0,
                         cellRotationDeg = emptyList(),
+                        cellFlipH = emptyList(),
+                        cellFlipV = emptyList(),
                         activePatternId = null,
                         activePatternName = null,
                     ),

@@ -57,6 +57,8 @@ data class TilePatternPreset(
     val outputRotationDeg: Int = 0,
     val slotPermutation: List<Int> = emptyList(),
     val slotRotationsDeg: List<Int> = emptyList(),
+    val slotFlipH: List<Boolean> = emptyList(),
+    val slotFlipV: List<Boolean> = emptyList(),
     val createdAtMs: Long = System.currentTimeMillis(),
 )
 
@@ -95,6 +97,11 @@ data class ManualTileComposerSession(
      * Optional per-cell extra clockwise rotation (0, 90, 180, 270) applied on top of [globalTileRotationDeg].
      */
     val cellRotationDeg: List<Int> = emptyList(),
+    /**
+     * Optional per-cell horizontal/vertical image mirror flags applied to the tile content itself.
+     */
+    val cellFlipH: List<Boolean> = emptyList(),
+    val cellFlipV: List<Boolean> = emptyList(),
     val selectedCellIndex: Int? = null,
     val activePatternId: String? = null,
     val activePatternName: String? = null,
@@ -167,6 +174,9 @@ data class ManualTileComposerSession(
     val hasPerCellRotation: Boolean
         get() = cellRotationDeg.any { TileComposerMath.normalizeQuarterTurnDeg(it) != 0 }
 
+    val hasPerCellFlip: Boolean
+        get() = cellFlipH.any { it } || cellFlipV.any { it }
+
     val hasAnyRotation: Boolean
         get() = TileComposerMath.normalizeQuarterTurnDeg(globalTileRotationDeg) != 0 ||
             TileComposerMath.normalizeQuarterTurnDeg(outputRotationDeg) != 0 ||
@@ -174,6 +184,10 @@ data class ManualTileComposerSession(
 
     fun effectiveCellRotationDeg(cellIndex: Int): Int =
         TileComposerMath.normalizeQuarterTurnDeg(globalTileRotationDeg + (cellRotationDeg.getOrNull(cellIndex) ?: 0))
+
+    fun isCellFlippedH(cellIndex: Int): Boolean = cellFlipH.getOrNull(cellIndex) == true
+
+    fun isCellFlippedV(cellIndex: Int): Boolean = cellFlipV.getOrNull(cellIndex) == true
 
     fun effectiveCellTileWidthPx(cellIndex: Int): Int =
         if (effectiveCellRotationDeg(cellIndex) % 180 != 0) tileHeightPx else tileWidthPx
@@ -193,7 +207,8 @@ data class ManualTileComposerSession(
     fun resolveCellUrls(): List<String?> =
         cellToTileIndex.map { idx -> sourceTiles.getOrNull(idx)?.url }
 
-    fun hasCustomSlotPermutation(): Boolean = sortMode == TileSortMode.CUSTOM_ORDER || hasPerCellRotation
+    fun hasCustomSlotPermutation(): Boolean =
+        sortMode == TileSortMode.CUSTOM_ORDER || hasPerCellRotation || hasPerCellFlip
 }
 
 object TileComposerMath {
@@ -406,6 +421,7 @@ object TileComposerMath {
     fun recomputeCells(
         session: ManualTileComposerSession,
         preserveCellRotations: Boolean = false,
+        preserveCellFlips: Boolean = false,
     ): ManualTileComposerSession {
         val cols = session.gridCols.coerceIn(MIN_GRID_SIDE, MAX_GRID_SIDE)
         val rows = session.gridRows.coerceIn(MIN_GRID_SIDE, MAX_GRID_SIDE)
@@ -423,6 +439,16 @@ object TileComposerMath {
         } else {
             List(mapping.size) { 0 }
         }
+        val nextFlipH = if (preserveCellFlips && session.cellFlipH.size == mapping.size) {
+            session.cellFlipH
+        } else {
+            List(mapping.size) { false }
+        }
+        val nextFlipV = if (preserveCellFlips && session.cellFlipV.size == mapping.size) {
+            session.cellFlipV
+        } else {
+            List(mapping.size) { false }
+        }
         return session.copy(
             gridCols = cols,
             gridRows = rows,
@@ -430,6 +456,8 @@ object TileComposerMath {
             outputRotationDeg = normalizeQuarterTurnDeg(session.outputRotationDeg),
             cellToTileIndex = mapping,
             cellRotationDeg = nextRotations,
+            cellFlipH = nextFlipH,
+            cellFlipV = nextFlipV,
             selectedCellIndex = null,
         )
     }
@@ -449,9 +477,21 @@ object TileComposerMath {
         nextRot[cellA] = nextRot[cellB]
         nextRot[cellB] = tmpRot
 
+        val nextFlipH = ensureCellFlagSize(session.cellFlipH, session.cellToTileIndex.size).toMutableList()
+        val tmpFH = nextFlipH[cellA]
+        nextFlipH[cellA] = nextFlipH[cellB]
+        nextFlipH[cellB] = tmpFH
+
+        val nextFlipV = ensureCellFlagSize(session.cellFlipV, session.cellToTileIndex.size).toMutableList()
+        val tmpFV = nextFlipV[cellA]
+        nextFlipV[cellA] = nextFlipV[cellB]
+        nextFlipV[cellB] = tmpFV
+
         return session.copy(
             cellToTileIndex = next,
             cellRotationDeg = nextRot,
+            cellFlipH = nextFlipH,
+            cellFlipV = nextFlipV,
             sortMode = TileSortMode.CUSTOM_ORDER,
             selectedCellIndex = null,
             activePatternId = null,
@@ -469,6 +509,34 @@ object TileComposerMath {
         nextRot[cellIndex] = normalizeQuarterTurnDeg(nextRot[cellIndex] + deltaDeg)
         return session.copy(
             cellRotationDeg = nextRot,
+            activePatternId = null,
+            activePatternName = null,
+        )
+    }
+
+    fun toggleCellFlipH(
+        session: ManualTileComposerSession,
+        cellIndex: Int,
+    ): ManualTileComposerSession {
+        if (cellIndex !in session.cellToTileIndex.indices) return session
+        val nextFlipH = ensureCellFlagSize(session.cellFlipH, session.cellToTileIndex.size).toMutableList()
+        nextFlipH[cellIndex] = !nextFlipH[cellIndex]
+        return session.copy(
+            cellFlipH = nextFlipH,
+            activePatternId = null,
+            activePatternName = null,
+        )
+    }
+
+    fun toggleCellFlipV(
+        session: ManualTileComposerSession,
+        cellIndex: Int,
+    ): ManualTileComposerSession {
+        if (cellIndex !in session.cellToTileIndex.indices) return session
+        val nextFlipV = ensureCellFlagSize(session.cellFlipV, session.cellToTileIndex.size).toMutableList()
+        nextFlipV[cellIndex] = !nextFlipV[cellIndex]
+        return session.copy(
+            cellFlipV = nextFlipV,
             activePatternId = null,
             activePatternName = null,
         )
@@ -501,6 +569,9 @@ object TileComposerMath {
         }
     }
 
+    private fun ensureCellFlagSize(flags: List<Boolean>, size: Int): List<Boolean> =
+        if (flags.size == size) flags else List(size) { idx -> flags.getOrNull(idx) == true }
+
     fun applyPattern(session: ManualTileComposerSession, pattern: TilePatternPreset): ManualTileComposerSession {
         val (resolvedCols, resolvedRows) = resolveGridDimensions(
             tileCount = session.sourceTiles.size,
@@ -514,6 +585,16 @@ object TileComposerMath {
             pattern.slotRotationsDeg.map(::normalizeQuarterTurnDeg)
         } else {
             List(totalCells) { 0 }
+        }
+        val normalizedFlipH = if (pattern.slotFlipH.size == totalCells) {
+            pattern.slotFlipH
+        } else {
+            List(totalCells) { false }
+        }
+        val normalizedFlipV = if (pattern.slotFlipV.size == totalCells) {
+            pattern.slotFlipV
+        } else {
+            List(totalCells) { false }
         }
         val canReplayExactPermutation =
             pattern.sortMode == TileSortMode.CUSTOM_ORDER &&
@@ -536,6 +617,8 @@ object TileComposerMath {
                 outputRotationDeg = normOutputRot,
                 cellToTileIndex = pattern.slotPermutation,
                 cellRotationDeg = normalizedSlotRotations,
+                cellFlipH = normalizedFlipH,
+                cellFlipV = normalizedFlipV,
                 selectedCellIndex = null,
                 activePatternId = pattern.id,
                 activePatternName = pattern.name,
@@ -547,6 +630,7 @@ object TileComposerMath {
                 pattern.sortMode
             }
             val applySlotRotations = pattern.slotRotationsDeg.size == totalCells
+            val applySlotFlips = pattern.slotFlipH.size == totalCells || pattern.slotFlipV.size == totalCells
             recomputeCells(
                 session.copy(
                     gridCols = resolvedCols,
@@ -562,10 +646,13 @@ object TileComposerMath {
                     globalTileRotationDeg = normGlobalRot,
                     outputRotationDeg = normOutputRot,
                     cellRotationDeg = if (applySlotRotations) normalizedSlotRotations else emptyList(),
+                    cellFlipH = if (applySlotFlips) normalizedFlipH else emptyList(),
+                    cellFlipV = if (applySlotFlips) normalizedFlipV else emptyList(),
                     activePatternId = pattern.id,
                     activePatternName = pattern.name,
                 ),
                 preserveCellRotations = applySlotRotations,
+                preserveCellFlips = applySlotFlips,
             )
         }
     }
@@ -595,6 +682,16 @@ object TileComposerMath {
         slotPermutation = if (saveExactSlotOrder) session.cellToTileIndex else emptyList(),
         slotRotationsDeg = if (saveExactSlotOrder && session.hasPerCellRotation) {
             ensureCellRotationSize(session)
+        } else {
+            emptyList()
+        },
+        slotFlipH = if (saveExactSlotOrder && session.cellFlipH.any { it }) {
+            ensureCellFlagSize(session.cellFlipH, session.cellToTileIndex.size)
+        } else {
+            emptyList()
+        },
+        slotFlipV = if (saveExactSlotOrder && session.cellFlipV.any { it }) {
+            ensureCellFlagSize(session.cellFlipV, session.cellToTileIndex.size)
         } else {
             emptyList()
         },
@@ -629,6 +726,16 @@ object TileComposerMath {
                 p.slotRotationsDeg.forEach { cRot.put(normalizeQuarterTurnDeg(it)) }
                 obj.put("cRot", cRot)
             }
+            if (p.slotFlipH.isNotEmpty()) {
+                val cFH = JSONArray()
+                p.slotFlipH.forEach { cFH.put(if (it) 1 else 0) }
+                obj.put("cFlipH", cFH)
+            }
+            if (p.slotFlipV.isNotEmpty()) {
+                val cFV = JSONArray()
+                p.slotFlipV.forEach { cFV.put(if (it) 1 else 0) }
+                obj.put("cFlipV", cFV)
+            }
             arr.put(obj)
         }
         return arr.toString()
@@ -654,6 +761,18 @@ object TileComposerMath {
             } else {
                 emptyList()
             }
+            val cFHArr = obj.optJSONArray("cFlipH")
+            val cFH = if (cFHArr != null) {
+                List(cFHArr.length()) { idx -> cFHArr.optInt(idx, 0) != 0 }
+            } else {
+                emptyList()
+            }
+            val cFVArr = obj.optJSONArray("cFlipV")
+            val cFV = if (cFVArr != null) {
+                List(cFVArr.length()) { idx -> cFVArr.optInt(idx, 0) != 0 }
+            } else {
+                emptyList()
+            }
             out.add(
                 TilePatternPreset(
                     id = id,
@@ -673,6 +792,8 @@ object TileComposerMath {
                     outputRotationDeg = normalizeQuarterTurnDeg(obj.optInt("oRot", 0)),
                     slotPermutation = perm,
                     slotRotationsDeg = cRot,
+                    slotFlipH = cFH,
+                    slotFlipV = cFV,
                     createdAtMs = obj.optLong("ts", 0L),
                 ),
             )

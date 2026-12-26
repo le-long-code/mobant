@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
@@ -30,7 +31,6 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Rotate90DegreesCw
-import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.AlertDialog
@@ -88,6 +88,8 @@ internal fun BrowserTileComposerSheet(
     onToggleFlipV: () -> Unit,
     onToggleReverse: () -> Unit,
     onRotateSelectedCell: () -> Unit,
+    onToggleSelectedCellFlipH: () -> Unit,
+    onToggleSelectedCellFlipV: () -> Unit,
     onRotateAllTiles: () -> Unit,
     onRotateOutput: () -> Unit,
     onSetTileSize: (widthPx: Int, heightPx: Int) -> Unit,
@@ -251,15 +253,15 @@ internal fun BrowserTileComposerSheet(
                         modifier = Modifier.padding(MobantSpacing.sm),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        val selectedIdx = session.selectedCellIndex
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            val selectedIdx = session.selectedCellIndex
                             val hintText = if (selectedIdx != null) {
-                                "Slot #${selectedIdx + 1} selected — rotate or tap another slot to swap"
+                                "Slot #${selectedIdx + 1} selected — edit below or tap another slot to swap"
                             } else {
-                                "Tap any tile to rotate it or swap with another slot"
+                                "Tap any tile to rotate, flip, or swap with another slot"
                             }
                             Text(
                                 text = hintText,
@@ -272,21 +274,7 @@ internal fun BrowserTileComposerSheet(
                                 fontWeight = if (selectedIdx != null) FontWeight.SemiBold else FontWeight.Normal,
                                 modifier = Modifier.weight(1f),
                             )
-                            if (selectedIdx != null) {
-                                TextButton(
-                                    onClick = onRotateSelectedCell,
-                                    modifier = Modifier.testTag("tile_composer_rotate_selected_button"),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.RotateRight,
-                                        contentDescription = "Rotate selected tile 90 degrees clockwise",
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    val cellDeg = session.effectiveCellRotationDeg(selectedIdx)
-                                    Text(if (cellDeg != 0) "90° ($cellDeg°)" else "Rotate")
-                                }
-                            } else if (session.outputRotationDeg != 0) {
+                            if (selectedIdx == null && session.outputRotationDeg != 0) {
                                 Surface(
                                     shape = MobantPillShape,
                                     color = MaterialTheme.colorScheme.primaryContainer,
@@ -298,6 +286,59 @@ internal fun BrowserTileComposerSheet(
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                     )
                                 }
+                            }
+                        }
+
+                        if (selectedIdx != null) {
+                            val cellDeg = session.effectiveCellRotationDeg(selectedIdx)
+                            val cellFH = session.isCellFlippedH(selectedIdx)
+                            val cellFV = session.isCellFlippedV(selectedIdx)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(MobantSpacing.xs),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                            ) {
+                                FilterChip(
+                                    selected = cellDeg != 0,
+                                    onClick = onRotateSelectedCell,
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.RotateRight,
+                                            contentDescription = "Rotate selected tile 90 degrees clockwise",
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    },
+                                    label = { Text(if (cellDeg != 0) "Rotate $cellDeg°" else "Rotate 90°") },
+                                    modifier = Modifier.testTag("tile_composer_rotate_selected_button"),
+                                )
+                                FilterChip(
+                                    selected = cellFH,
+                                    onClick = onToggleSelectedCellFlipH,
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Flip,
+                                            contentDescription = "Flip selected tile horizontally",
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    },
+                                    label = { Text("Flip H") },
+                                    modifier = Modifier.testTag("tile_composer_flip_h_selected_button"),
+                                )
+                                FilterChip(
+                                    selected = cellFV,
+                                    onClick = onToggleSelectedCellFlipV,
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.SwapVert,
+                                            contentDescription = "Flip selected tile vertically",
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    },
+                                    label = { Text("Flip V") },
+                                    modifier = Modifier.testTag("tile_composer_flip_v_selected_button"),
+                                )
                             }
                         }
 
@@ -322,6 +363,8 @@ internal fun BrowserTileComposerSheet(
                                         val tile = session.sourceTiles.getOrNull(tileIdx)
                                         val isSelected = session.selectedCellIndex == cellIdx
                                         val cellRotDeg = session.effectiveCellRotationDeg(cellIdx)
+                                        val cellFlipH = session.isCellFlippedH(cellIdx)
+                                        val cellFlipV = session.isCellFlippedV(cellIdx)
 
                                         Box(
                                             modifier = Modifier
@@ -345,7 +388,11 @@ internal fun BrowserTileComposerSheet(
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier
                                                         .matchParentSize()
-                                                        .graphicsLayer { rotationZ = cellRotDeg.toFloat() },
+                                                        .graphicsLayer {
+                                                            rotationZ = cellRotDeg.toFloat()
+                                                            scaleX = if (cellFlipH) -1f else 1f
+                                                            scaleY = if (cellFlipV) -1f else 1f
+                                                        },
                                                 )
                                             } else {
                                                 Text(
@@ -390,14 +437,19 @@ internal fun BrowserTileComposerSheet(
                                                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
                                                     )
                                                 }
-                                                if (tile != null && cellRotDeg != 0) {
+                                                val badge = buildString {
+                                                    if (cellRotDeg != 0) append("${cellRotDeg}°")
+                                                    if (cellFlipH) append("↔")
+                                                    if (cellFlipV) append("↕")
+                                                }
+                                                if (tile != null && badge.isNotEmpty()) {
                                                     Surface(
                                                         shape = RoundedCornerShape(bottomStart = 4.dp),
                                                         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.90f),
                                                         modifier = Modifier.align(Alignment.TopEnd),
                                                     ) {
                                                         Text(
-                                                            text = "${cellRotDeg}°",
+                                                            text = badge,
                                                             style = MaterialTheme.typography.labelSmall,
                                                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                                                             modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp),
@@ -705,7 +757,7 @@ internal fun BrowserTileComposerSheet(
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = "Remember exact manual swaps & tile rotations (replays for matching tile count)",
+                            text = "Remember exact manual swaps, rotations & flips (replays for matching tile count)",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
