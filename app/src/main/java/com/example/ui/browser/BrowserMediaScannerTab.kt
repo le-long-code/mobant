@@ -2,7 +2,6 @@ package com.example.ui.browser
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,25 +20,24 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Sort
-import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FilterAltOff
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.InsertDriveFile
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PermMedia
+import androidx.compose.material.icons.filled.RadioButtonChecked
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -58,20 +56,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.example.core.designsystem.MobantPillShape
 import com.example.core.designsystem.MobantSpacing
 import com.example.data.browser.BrowserMediaCandidate
 import com.example.data.browser.BrowserMediaKind
 import com.example.data.browser.BrowserMediaSizeFilter
 import com.example.data.browser.BrowserMediaSort
+import com.example.data.browser.BrowserMediaSource
 import com.example.data.browser.BrowserUrlAndMediaUtils
 import java.util.Locale
 
@@ -79,12 +75,16 @@ import java.util.Locale
 internal fun MediaScannerTabContent(
     state: BrowserUiState,
     onRescan: () -> Unit,
+    onToggleLiveMonitor: () -> Unit,
+    onClearMediaList: () -> Unit,
     onSetFilter: (BrowserMediaKind?) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onSetSort: (BrowserMediaSort) -> Unit,
     onSetSizeFilter: (BrowserMediaSizeFilter) -> Unit,
     onSetHostFilter: (String?) -> Unit,
     onSetExtensionFilter: (String?) -> Unit,
+    onSetSourceFilter: (BrowserMediaSource?) -> Unit,
+    onToggleHideStreamSegments: () -> Unit,
     onToggleSelectedOnly: () -> Unit,
     onToggleFiltersExpanded: () -> Unit,
     onClearFilters: () -> Unit,
@@ -92,6 +92,8 @@ internal fun MediaScannerTabContent(
     onToggleSelectAll: () -> Unit,
     onDownloadSelected: () -> Unit,
     onDownloadSingle: (BrowserMediaCandidate) -> Unit,
+    onProbeSingleMetadata: (BrowserMediaCandidate) -> Unit,
+    onProbeBulkMetadata: () -> Unit,
     onCopyText: (text: String, notice: String) -> Unit,
     onOpenUrlInNewTab: (String) -> Unit,
 ) {
@@ -102,6 +104,8 @@ internal fun MediaScannerTabContent(
         state.mediaSizeFilter,
         state.mediaHostFilter,
         state.mediaExtensionFilter,
+        state.mediaSourceFilter,
+        state.hideStreamSegments,
         state.mediaSelectedOnly,
         state.selectedMediaUrls,
         state.mediaSort,
@@ -122,12 +126,14 @@ internal fun MediaScannerTabContent(
             state.mediaCandidates.count { it.kind == kind }
         }
     }
+    val segmentCount = remember(state.mediaCandidates) { state.streamSegmentCount }
+    val liveCount = remember(state.mediaCandidates) { state.liveMediaCount }
 
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var copyMenuExpanded by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Search, Sort, Filter Toggle, and Bulk Copy URLs toolbar
+        // Search, Sort, Filter Toggle, and Bulk Copy / Probe toolbar
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
@@ -273,7 +279,7 @@ internal fun MediaScannerTabContent(
                 ) {
                     Icon(
                         imageVector = Icons.Filled.ContentCopy,
-                        contentDescription = "Copy media URLs menu",
+                        contentDescription = "Copy URLs and inspect menu",
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -337,19 +343,64 @@ internal fun MediaScannerTabContent(
                         },
                         modifier = Modifier.testTag("browser_media_copy_filtered_with_labels"),
                     )
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                if (selectedCandidates.isNotEmpty()) {
+                                    "Check Info: Selected (${selectedCandidates.size})"
+                                } else {
+                                    "Check Info: Visible (up to 25)"
+                                },
+                            )
+                        },
+                        leadingIcon = { Icon(Icons.Filled.Info, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        enabled = filtered.isNotEmpty() && !state.isProbingMetadata,
+                        onClick = {
+                            copyMenuExpanded = false
+                            onProbeBulkMetadata()
+                        },
+                        modifier = Modifier.testTag("browser_media_probe_bulk_menu_item"),
+                    )
                 }
             }
         }
 
-        // Kind filter chips row
+        // Kind & live status filter chips row
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(MobantSpacing.xs),
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = MobantSpacing.md, vertical = 4.dp),
+                .padding(horizontal = MobantSpacing.md, vertical = 2.dp),
         ) {
+            FilterChip(
+                selected = state.isLiveMediaMonitorEnabled,
+                onClick = onToggleLiveMonitor,
+                leadingIcon = {
+                    Icon(
+                        imageVector = if (state.isLiveMediaMonitorEnabled) {
+                            Icons.Filled.RadioButtonChecked
+                        } else {
+                            Icons.Filled.RadioButtonUnchecked
+                        },
+                        contentDescription = null,
+                        tint = if (state.isLiveMediaMonitorEnabled) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+                label = {
+                    Text(
+                        if (state.isLiveMediaMonitorEnabled) "Live ON" else "Live",
+                    )
+                },
+                modifier = Modifier.testTag("browser_media_live_toggle_chip"),
+            )
             FilterChip(
                 selected = state.mediaFilterKind == null,
                 onClick = { onSetFilter(null) },
@@ -367,6 +418,14 @@ internal fun MediaScannerTabContent(
                     )
                 }
             }
+            if (segmentCount > 0) {
+                FilterChip(
+                    selected = state.hideStreamSegments,
+                    onClick = onToggleHideStreamSegments,
+                    label = { Text("Hide Seg ($segmentCount)") },
+                    modifier = Modifier.testTag("browser_media_hide_segments_chip"),
+                )
+            }
             if (state.selectedMediaUrls.isNotEmpty()) {
                 FilterChip(
                     selected = state.mediaSelectedOnly,
@@ -377,7 +436,7 @@ internal fun MediaScannerTabContent(
             }
         }
 
-        // Collapsible advanced filters (Size, Extension, Domain)
+        // Collapsible advanced filters (Source, Size, Extension, Domain)
         AnimatedVisibility(visible = state.isMediaFiltersExpanded) {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainer,
@@ -391,6 +450,34 @@ internal fun MediaScannerTabContent(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.padding(horizontal = MobantSpacing.sm, vertical = MobantSpacing.xs),
                 ) {
+                    if (liveCount > 0 || state.isLiveMediaMonitorEnabled) {
+                        Text(
+                            text = "Source",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(MobantSpacing.xs),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                        ) {
+                            FilterChip(
+                                selected = state.mediaSourceFilter == null,
+                                onClick = { onSetSourceFilter(null) },
+                                label = { Text("All") },
+                            )
+                            BrowserMediaSource.entries.forEach { src ->
+                                FilterChip(
+                                    selected = state.mediaSourceFilter == src,
+                                    onClick = { onSetSourceFilter(if (state.mediaSourceFilter == src) null else src) },
+                                    label = { Text(src.label) },
+                                    modifier = Modifier.testTag("browser_media_source_${src.name.lowercase(Locale.ROOT)}"),
+                                )
+                            }
+                        }
+                    }
+
                     Text(
                         text = "Dimensions",
                         style = MaterialTheme.typography.labelSmall,
@@ -492,7 +579,7 @@ internal fun MediaScannerTabContent(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = MobantSpacing.md),
+                .padding(start = MobantSpacing.sm, end = MobantSpacing.xs),
         ) {
             TextButton(onClick = onRescan, modifier = Modifier.testTag("browser_rescan_media_button")) {
                 Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -513,7 +600,23 @@ internal fun MediaScannerTabContent(
                     )
                 }
             }
+            if (state.mediaCandidates.isNotEmpty() && state.selectedMediaUrls.isEmpty()) {
+                IconButton(
+                    onClick = onClearMediaList,
+                    modifier = Modifier.testTag("browser_media_clear_list_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.DeleteSweep,
+                        contentDescription = "Clear scanned media list",
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
             Spacer(Modifier.weight(1f))
+            if (state.isProbingMetadata) {
+                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+            }
             if (state.selectedMediaUrls.isNotEmpty()) {
                 Button(
                     onClick = onDownloadSelected,
@@ -526,12 +629,12 @@ internal fun MediaScannerTabContent(
             } else if (state.mediaCandidates.isNotEmpty()) {
                 val summary = buildString {
                     if (filtered.size != state.mediaCandidates.size) {
-                        append("${filtered.size} / ${state.mediaCandidates.size}")
+                        append("${filtered.size}/${state.mediaCandidates.size}")
                     } else {
                         append("${state.mediaCandidates.size} items")
                     }
-                    if (state.mediaSort != BrowserMediaSort.DOM_ORDER) {
-                        append(" • ${state.mediaSort.label}")
+                    if (liveCount > 0) {
+                        append(" • $liveCount live")
                     }
                 }
                 Text(
@@ -540,12 +643,13 @@ internal fun MediaScannerTabContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(end = MobantSpacing.sm),
                 )
             }
         }
 
         when {
-            state.isScanningMedia -> {
+            state.isScanningMedia && state.mediaCandidates.isEmpty() -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator()
@@ -557,15 +661,19 @@ internal fun MediaScannerTabContent(
             state.mediaCandidates.isEmpty() -> {
                 EmptyPanelMessage(
                     icon = Icons.Filled.PermMedia,
-                    title = "No media listed",
-                    subtitle = "Tap Scan to list images, video, audio, and downloadable links on the current webpage.",
+                    title = if (state.isLiveMediaMonitorEnabled) "Listening for media…" else "No media listed",
+                    subtitle = if (state.isLiveMediaMonitorEnabled) {
+                        "Scroll or play media on the page to capture dynamically loaded images, streams, and files live."
+                    } else {
+                        "Tap Scan for loaded media, or enable Live to capture dynamic requests as the page loads."
+                    },
                 )
             }
             filtered.isEmpty() -> {
                 EmptyPanelMessage(
                     icon = Icons.Filled.FilterAltOff,
                     title = "No matching media",
-                    subtitle = "Try broadening your search, size, format, or domain filters.",
+                    subtitle = "Try broadening your search, source, size, format, or domain filters.",
                     actionLabel = "Clear Filters",
                     onAction = onClearFilters,
                 )
@@ -581,8 +689,10 @@ internal fun MediaScannerTabContent(
                         MediaCandidateCard(
                             candidate = candidate,
                             selected = candidate.url in state.selectedMediaUrls,
+                            isProbing = candidate.url in state.probingMediaUrls,
                             onToggleSelect = { onToggleSelect(candidate.url) },
                             onDownloadSingle = { onDownloadSingle(candidate) },
+                            onProbeMetadata = { onProbeSingleMetadata(candidate) },
                             onCopyUrl = { onCopyText(candidate.url, "URL copied to clipboard.") },
                             onCopyLabelAndUrl = {
                                 onCopyText("${candidate.label}\n${candidate.url}", "Name and URL copied.")
@@ -591,152 +701,6 @@ internal fun MediaScannerTabContent(
                         )
                     }
                     item { Spacer(Modifier.height(MobantSpacing.lg)) }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MediaCandidateCard(
-    candidate: BrowserMediaCandidate,
-    selected: Boolean,
-    onToggleSelect: () -> Unit,
-    onDownloadSingle: () -> Unit,
-    onCopyUrl: () -> Unit,
-    onCopyLabelAndUrl: () -> Unit,
-    onOpenInNewTab: () -> Unit,
-) {
-    var itemMenuExpanded by remember { mutableStateOf(false) }
-
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = MobantSpacing.md)
-            .clickable(onClick = onToggleSelect),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(start = 2.dp, top = MobantSpacing.xs, bottom = MobantSpacing.xs, end = 0.dp),
-        ) {
-            Checkbox(
-                checked = selected,
-                onCheckedChange = { onToggleSelect() },
-            )
-            if (candidate.kind == BrowserMediaKind.IMAGE) {
-                AsyncImage(
-                    model = candidate.url,
-                    contentDescription = candidate.label,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(8.dp)),
-                )
-            } else {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    modifier = Modifier.size(44.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = when (candidate.kind) {
-                                BrowserMediaKind.VIDEO -> Icons.Filled.VideoFile
-                                BrowserMediaKind.AUDIO -> Icons.Filled.AudioFile
-                                else -> Icons.Filled.InsertDriveFile
-                            },
-                            contentDescription = null,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.width(MobantSpacing.sm))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = candidate.label,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val extLabel = remember(candidate.url) {
-                    BrowserUrlAndMediaUtils.extractExtension(candidate.url).uppercase(Locale.ROOT)
-                }
-                val dimLabel = if (candidate.widthPx > 0 && candidate.heightPx > 0) {
-                    " • ${candidate.widthPx}×${candidate.heightPx}"
-                } else {
-                    ""
-                }
-                val extPart = if (extLabel.isNotEmpty()) " • $extLabel" else ""
-                Text(
-                    text = "${candidate.kind.label}$extPart$dimLabel • ${BrowserUrlAndMediaUtils.displayHostFor(candidate.url)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            IconButton(onClick = onDownloadSingle) {
-                Icon(
-                    imageVector = Icons.Filled.Download,
-                    contentDescription = "Download ${candidate.label}",
-                    modifier = Modifier.size(19.dp),
-                )
-            }
-            Box {
-                IconButton(
-                    onClick = { itemMenuExpanded = true },
-                    modifier = Modifier.testTag("browser_media_item_menu_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.MoreVert,
-                        contentDescription = "More options for ${candidate.label}",
-                        modifier = Modifier.size(19.dp),
-                    )
-                }
-                DropdownMenu(
-                    expanded = itemMenuExpanded,
-                    onDismissRequest = { itemMenuExpanded = false },
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("Copy URL") },
-                        leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                        onClick = {
-                            itemMenuExpanded = false
-                            onCopyUrl()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Copy Name & URL") },
-                        leadingIcon = { Icon(Icons.Filled.InsertDriveFile, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                        onClick = {
-                            itemMenuExpanded = false
-                            onCopyLabelAndUrl()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Open in New Tab") },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                        onClick = {
-                            itemMenuExpanded = false
-                            onOpenInNewTab()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Download") },
-                        leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                        onClick = {
-                            itemMenuExpanded = false
-                            onDownloadSingle()
-                        },
-                    )
                 }
             }
         }

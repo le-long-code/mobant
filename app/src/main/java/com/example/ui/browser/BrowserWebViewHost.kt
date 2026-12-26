@@ -7,9 +7,12 @@ import android.graphics.Canvas
 import android.os.Build
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.ServiceWorkerClient
+import android.webkit.ServiceWorkerController
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -65,14 +68,32 @@ fun BrowserWebViewHost(
     ) -> Unit,
     onLinkLongPress: (url: String, isImage: Boolean) -> Unit,
     onMediaScanResult: (String) -> Unit,
+    isLiveMediaMonitorEnabled: Boolean = false,
+    onLiveMediaRequest: (url: String, method: String?, acceptHeader: String?) -> Unit = { _, _, _ -> },
     onViewportCaptured: (Bitmap?, pageTitle: String, pageUrl: String, wasScrollCapture: Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val currentTab by rememberUpdatedState(tab)
     val currentDesktop by rememberUpdatedState(isDesktopMode)
     val currentPrivacy by rememberUpdatedState(isPrivacyMode)
+    val currentLiveMonitor by rememberUpdatedState(isLiveMediaMonitorEnabled)
+    val currentLiveRequestCallback by rememberUpdatedState(onLiveMediaRequest)
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var defaultUserAgent by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(isLiveMediaMonitorEnabled) {
+        val listener: (String, String?, String?) -> Unit = { url, method, accept ->
+            if (currentLiveMonitor) {
+                currentLiveRequestCallback(url, method, accept)
+            }
+        }
+        if (isLiveMediaMonitorEnabled) {
+            BrowserServiceWorkerMonitor.register(listener)
+        }
+        onDispose {
+            BrowserServiceWorkerMonitor.unregister(listener)
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -167,6 +188,10 @@ fun BrowserWebViewHost(
                 onUnsafeSchemeBlocked = onUnsafeSchemeBlocked,
                 onDownloadRequested = onDownloadRequested,
                 onLinkLongPress = onLinkLongPress,
+                liveMonitorProvider = { currentLiveMonitor },
+                onLiveMediaRequest = { url, method, accept ->
+                    currentLiveRequestCallback(url, method, accept)
+                },
             ).also { wv ->
                 defaultUserAgent = wv.settings.userAgentString
                 webViewRef = wv
@@ -202,6 +227,8 @@ private fun createSafeWebView(
         userAgent: String?,
     ) -> Unit,
     onLinkLongPress: (url: String, isImage: Boolean) -> Unit,
+    liveMonitorProvider: () -> Boolean,
+    onLiveMediaRequest: (url: String, method: String?, acceptHeader: String?) -> Unit,
 ): WebView {
     return WebView(context).apply {
         layoutParams = ViewGroup.LayoutParams(
@@ -273,6 +300,22 @@ private fun createSafeWebView(
                 onTabStateUpdate(url, view?.title, false, 100, view?.canGoBack(), view?.canGoForward(), null, false)
             }
 
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?,
+            ): WebResourceResponse? {
+                if (request != null && liveMonitorProvider()) {
+                    val url = request.url?.toString()
+                    if (!url.isNullOrBlank()) {
+                        val accept = request.requestHeaders?.get("Accept")
+                            ?: request.requestHeaders?.get("accept")
+                        onLiveMediaRequest(url, request.method, accept)
+                    }
+                }
+                // Always return null so Chromium handles the request natively with full HTTP/2, cache, and CORS parity.
+                return null
+            }
+
             override fun onReceivedError(
                 view: WebView?,
                 request: WebResourceRequest?,
@@ -329,4 +372,54 @@ private fun captureWebViewViewport(webView: WebView): Bitmap? {
         webView.draw(canvas)
         bitmap
     }.getOrNull()
+}
+
+/**
+ * Process-scoped passive ServiceWorker request observer (API 24+) that safely delegates
+ * to the currently active Browser tab only when Live Monitor is toggled on.
+ */
+private object BrowserServiceWorkerMonitor {
+    @Volatile
+    private var activeListener: ((String, String?, String?) -> Unit)? = null
+
+    @Volatile
+    private var initialized: Boolean = false
+
+    fun register(listener: (String, String?, String?) -> Unit) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        activeListener = listener
+        if (!initialized) {
+            synchronized(this) {
+                if (!initialized) {
+                    runCatching {
+                        ServiceWorkerController.getInstance().setServiceWorkerClient(
+                            object : ServiceWorkerClient() {
+                                override fun shouldInterceptRequest(
+                                    request: WebResourceRequest?,
+                                ): WebResourceResponse? {
+                                    val callback = activeListener
+                                    if (callback != null && request != null) {
+                                        val url = request.url?.toString()
+                                        if (!url.isNullOrBlank()) {
+                                            val accept = request.requestHeaders?.get("Accept")
+                                                ?: request.requestHeaders?.get("accept")
+                                            callback(url, request.method, accept)
+                                        }
+                                    }
+                                    return null
+                                }
+                            },
+                        )
+                    }
+                    initialized = true
+                }
+            }
+        }
+    }
+
+    fun unregister(listener: (String, String?, String?) -> Unit) {
+        if (activeListener === listener) {
+            activeListener = null
+        }
+    }
 }

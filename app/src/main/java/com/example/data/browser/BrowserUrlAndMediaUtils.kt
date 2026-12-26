@@ -14,6 +14,12 @@ enum class BrowserMediaKind(val label: String) {
     LINK("File"),
 }
 
+enum class BrowserMediaSource(val label: String) {
+    DOM("DOM"),
+    LIVE("Live"),
+    BOTH("DOM + Live"),
+}
+
 data class BrowserMediaCandidate(
     val url: String,
     val label: String,
@@ -21,12 +27,20 @@ data class BrowserMediaCandidate(
     val mimeHint: String = "",
     val widthPx: Int = 0,
     val heightPx: Int = 0,
+    val source: BrowserMediaSource = BrowserMediaSource.DOM,
+    val isStreamSegment: Boolean = false,
+    val contentLengthBytes: Long? = null,
+    val httpStatusCode: Int? = null,
+    val metadataChecked: Boolean = false,
+    val discoveredAtMs: Long = 0L,
 )
 
 enum class BrowserMediaSort(val label: String) {
     DOM_ORDER("Page Order"),
-    LARGEST_FIRST("Largest First"),
-    SMALLEST_FIRST("Smallest First"),
+    NEWEST_FIRST("Newest First"),
+    LARGEST_FIRST("Largest Dimensions"),
+    SMALLEST_FIRST("Smallest Dimensions"),
+    FILE_SIZE_DESC("File Size"),
     NAME_ASC("Name A–Z"),
     NAME_DESC("Name Z–A"),
     TYPE("Type"),
@@ -56,6 +70,19 @@ object BrowserUrlAndMediaUtils {
     const val DOWNLOAD_SUBFOLDER_NAME = "downloads"
     const val MAX_DOWNLOAD_BYTES = 250L * 1024L * 1024L // 250 MB safety cap
     const val MAX_TABS = 3
+    const val MAX_MEDIA_CANDIDATES = 400
+
+    private val NON_MEDIA_EXTENSIONS = setOf(
+        "js", "mjs", "cjs", "css", "scss", "woff", "woff2", "ttf", "otf", "eot",
+        "map", "ico", "html", "htm", "php", "asp", "aspx", "jsp",
+    )
+
+    private val STREAM_MANIFEST_EXTENSIONS = mapOf(
+        "m3u8" to "application/vnd.apple.mpegurl",
+        "mpd" to "application/dash+xml",
+    )
+
+    private val STREAM_SEGMENT_EXTENSIONS = setOf("ts", "m4s", "cmfv", "cmfa")
 
     const val DESKTOP_USER_AGENT =
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -391,10 +418,164 @@ object BrowserUrlAndMediaUtils {
                     mimeHint = obj.optString("mime").trim(),
                     widthPx = obj.optInt("w", 0).coerceAtLeast(0),
                     heightPx = obj.optInt("h", 0).coerceAtLeast(0),
+                    source = BrowserMediaSource.DOM,
+                    isStreamSegment = ext in STREAM_SEGMENT_EXTENSIONS,
+                    discoveredAtMs = System.currentTimeMillis(),
                 ),
             )
         }
         return items
+    }
+
+    /**
+     * Classifies a passive WebView subresource request into a media candidate without
+     * proxying or altering the network request.
+     */
+    fun classifyLiveRequest(
+        url: String,
+        method: String?,
+        acceptHeader: String?,
+        nowMs: Long = System.currentTimeMillis(),
+    ): BrowserMediaCandidate? {
+        val trimmedUrl = url.trim()
+        if (!isSafeWebScheme(trimmedUrl)) return null
+        val normalizedMethod = method?.trim()?.uppercase(Locale.ROOT).orEmpty()
+        if (normalizedMethod.isNotEmpty() && normalizedMethod != "GET") return null
+
+        val ext = extractExtension(trimmedUrl)
+        val accept = acceptHeader?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val acceptMimeKind = when {
+            accept.contains("image/") && !accept.contains("text/html") -> BrowserMediaKind.IMAGE
+            accept.contains("video/") -> BrowserMediaKind.VIDEO
+            accept.contains("audio/") -> BrowserMediaKind.AUDIO
+            else -> null
+        }
+
+        val manifestMime = STREAM_MANIFEST_EXTENSIONS[ext]
+        val isSegment = ext in STREAM_SEGMENT_EXTENSIONS
+
+        if (ext in NON_MEDIA_EXTENSIONS && acceptMimeKind == null) return null
+
+        val kind = when {
+            manifestMime != null -> BrowserMediaKind.VIDEO
+            isSegment -> BrowserMediaKind.VIDEO
+            ext in MEDIA_EXTENSIONS_BY_KIND -> MEDIA_EXTENSIONS_BY_KIND.getValue(ext)
+            acceptMimeKind != null -> acceptMimeKind
+            else -> return null
+        }
+
+        val mimeHint = when {
+            manifestMime != null -> manifestMime
+            isSegment && ext == "ts" -> "video/mp2t"
+            isSegment -> "video/iso.segment"
+            acceptMimeKind == BrowserMediaKind.IMAGE && accept.startsWith("image/") -> accept.substringBefore(',').substringBefore(';').trim()
+            acceptMimeKind == BrowserMediaKind.VIDEO && accept.startsWith("video/") -> accept.substringBefore(',').substringBefore(';').trim()
+            acceptMimeKind == BrowserMediaKind.AUDIO && accept.startsWith("audio/") -> accept.substringBefore(',').substringBefore(';').trim()
+            else -> ""
+        }
+
+        val fallbackName = sanitizeDownloadFileName(rawName = null, url = trimmedUrl)
+        return BrowserMediaCandidate(
+            url = trimmedUrl,
+            label = fallbackName.take(80),
+            kind = kind,
+            mimeHint = mimeHint,
+            source = BrowserMediaSource.LIVE,
+            isStreamSegment = isSegment,
+            discoveredAtMs = nowMs,
+        )
+    }
+
+    /**
+     * Merges DOM-scanned and live-intercepted candidates by URL, preserving the richest
+     * available label, dimensions, source badge, and probed HTTP metadata.
+     */
+    fun mergeMediaCandidates(
+        existing: List<BrowserMediaCandidate>,
+        incoming: List<BrowserMediaCandidate>,
+        maxItems: Int = MAX_MEDIA_CANDIDATES,
+    ): List<BrowserMediaCandidate> {
+        if (incoming.isEmpty()) return existing
+        if (existing.isEmpty()) return incoming.distinctBy { it.url }.take(maxItems)
+
+        val map = LinkedHashMap<String, BrowserMediaCandidate>(existing.size + incoming.size)
+        existing.forEach { map[it.url] = it }
+
+        for (next in incoming) {
+            val prev = map[next.url]
+            if (prev == null) {
+                if (map.size < maxItems) {
+                    map[next.url] = next
+                }
+                continue
+            }
+
+            val mergedSource = when {
+                prev.source == BrowserMediaSource.BOTH || next.source == BrowserMediaSource.BOTH -> BrowserMediaSource.BOTH
+                prev.source != next.source -> BrowserMediaSource.BOTH
+                else -> prev.source
+            }
+            val preferNextLabel = prev.source == BrowserMediaSource.LIVE &&
+                next.source != BrowserMediaSource.LIVE &&
+                next.label.isNotBlank()
+            val mergedMime = when {
+                next.metadataChecked && next.mimeHint.isNotBlank() -> next.mimeHint
+                prev.metadataChecked && prev.mimeHint.isNotBlank() -> prev.mimeHint
+                prev.mimeHint.isNotBlank() -> prev.mimeHint
+                else -> next.mimeHint
+            }
+            val mergedKind = when {
+                next.metadataChecked -> next.kind
+                prev.metadataChecked -> prev.kind
+                prev.kind != BrowserMediaKind.LINK -> prev.kind
+                else -> next.kind
+            }
+            val discoveredAt = listOf(prev.discoveredAtMs, next.discoveredAtMs)
+                .filter { it > 0L }
+                .minOrNull() ?: 0L
+
+            map[next.url] = prev.copy(
+                label = if (preferNextLabel) next.label else prev.label.ifBlank { next.label },
+                kind = mergedKind,
+                mimeHint = mergedMime,
+                widthPx = maxOf(prev.widthPx, next.widthPx),
+                heightPx = maxOf(prev.heightPx, next.heightPx),
+                source = mergedSource,
+                isStreamSegment = prev.isStreamSegment || next.isStreamSegment,
+                contentLengthBytes = next.contentLengthBytes ?: prev.contentLengthBytes,
+                httpStatusCode = next.httpStatusCode ?: prev.httpStatusCode,
+                metadataChecked = prev.metadataChecked || next.metadataChecked,
+                discoveredAtMs = discoveredAt,
+            )
+        }
+        return map.values.toList()
+    }
+
+    fun applyMetadataProbe(
+        candidate: BrowserMediaCandidate,
+        statusCode: Int?,
+        contentTypeHeader: String?,
+        contentLengthBytes: Long?,
+    ): BrowserMediaCandidate {
+        val cleanMime = contentTypeHeader?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
+            ?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
+        val resolvedKind = when {
+            cleanMime == null -> candidate.kind
+            cleanMime.startsWith("image/") -> BrowserMediaKind.IMAGE
+            cleanMime.startsWith("video/") -> BrowserMediaKind.VIDEO
+            cleanMime.startsWith("audio/") -> BrowserMediaKind.AUDIO
+            cleanMime == "application/vnd.apple.mpegurl" || cleanMime == "application/dash+xml" -> BrowserMediaKind.VIDEO
+            cleanMime == "application/pdf" -> BrowserMediaKind.LINK
+            else -> candidate.kind
+        }
+        val validLength = contentLengthBytes?.takeIf { it >= 0L }
+        return candidate.copy(
+            kind = resolvedKind,
+            mimeHint = cleanMime ?: candidate.mimeHint,
+            contentLengthBytes = validLength ?: candidate.contentLengthBytes,
+            httpStatusCode = statusCode ?: candidate.httpStatusCode,
+            metadataChecked = true,
+        )
     }
 
     /**
@@ -474,6 +655,8 @@ object BrowserUrlAndMediaUtils {
         sizeFilter: BrowserMediaSizeFilter = BrowserMediaSizeFilter.ALL,
         hostFilter: String? = null,
         extensionFilter: String? = null,
+        sourceFilter: BrowserMediaSource? = null,
+        hideStreamSegments: Boolean = false,
         selectedOnly: Boolean = false,
         selectedUrls: Set<String> = emptySet(),
         sort: BrowserMediaSort = BrowserMediaSort.DOM_ORDER,
@@ -484,7 +667,15 @@ object BrowserUrlAndMediaUtils {
 
         val filtered = candidates.filter { item ->
             if (kindFilter != null && item.kind != kindFilter) return@filter false
+            if (hideStreamSegments && item.isStreamSegment) return@filter false
             if (selectedOnly && item.url !in selectedUrls) return@filter false
+
+            when (sourceFilter) {
+                null -> Unit
+                BrowserMediaSource.DOM -> if (item.source == BrowserMediaSource.LIVE) return@filter false
+                BrowserMediaSource.LIVE -> if (item.source == BrowserMediaSource.DOM) return@filter false
+                BrowserMediaSource.BOTH -> if (item.source != BrowserMediaSource.BOTH) return@filter false
+            }
 
             val maxDim = maxOf(item.widthPx, item.heightPx)
             when (sizeFilter) {
@@ -522,6 +713,7 @@ object BrowserUrlAndMediaUtils {
 
         return when (sort) {
             BrowserMediaSort.DOM_ORDER -> filtered
+            BrowserMediaSort.NEWEST_FIRST -> filtered.sortedByDescending { it.discoveredAtMs }
             BrowserMediaSort.LARGEST_FIRST -> filtered.sortedWith(
                 compareByDescending<BrowserMediaCandidate> { it.widthPx.toLong() * it.heightPx.toLong() }
                     .thenBy { it.label.lowercase(Locale.ROOT) },
@@ -531,6 +723,10 @@ object BrowserUrlAndMediaUtils {
                     val area = it.widthPx.toLong() * it.heightPx.toLong()
                     if (area > 0L) 0 else 1
                 }.thenBy { it.widthPx.toLong() * it.heightPx.toLong() }
+                    .thenBy { it.label.lowercase(Locale.ROOT) },
+            )
+            BrowserMediaSort.FILE_SIZE_DESC -> filtered.sortedWith(
+                compareByDescending<BrowserMediaCandidate> { it.contentLengthBytes ?: -1L }
                     .thenBy { it.label.lowercase(Locale.ROOT) },
             )
             BrowserMediaSort.NAME_ASC -> filtered.sortedBy { it.label.lowercase(Locale.ROOT) }

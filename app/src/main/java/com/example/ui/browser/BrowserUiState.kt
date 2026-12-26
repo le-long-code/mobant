@@ -4,6 +4,7 @@ import com.example.data.browser.BrowserMediaCandidate
 import com.example.data.browser.BrowserMediaKind
 import com.example.data.browser.BrowserMediaSizeFilter
 import com.example.data.browser.BrowserMediaSort
+import com.example.data.browser.BrowserMediaSource
 import com.example.data.browser.BrowserUrlAndMediaUtils
 import com.example.data.local.BrowserBookmarkEntity
 import com.example.data.local.BrowserDownloadEntity
@@ -88,8 +89,13 @@ data class BrowserUiState(
     val mediaSizeFilter: BrowserMediaSizeFilter = BrowserMediaSizeFilter.ALL,
     val mediaHostFilter: String? = null,
     val mediaExtensionFilter: String? = null,
+    val mediaSourceFilter: BrowserMediaSource? = null,
+    val hideStreamSegments: Boolean = false,
     val mediaSelectedOnly: Boolean = false,
     val isMediaFiltersExpanded: Boolean = false,
+    val isLiveMediaMonitorEnabled: Boolean = false,
+    val isProbingMetadata: Boolean = false,
+    val probingMediaUrls: Set<String> = emptySet(),
     val isScanningMedia: Boolean = false,
     val isPanelOpen: Boolean = false,
     val activeSideTab: BrowserSideTab = BrowserSideTab.MEDIA,
@@ -119,16 +125,26 @@ data class BrowserUiState(
             sizeFilter = mediaSizeFilter,
             hostFilter = mediaHostFilter,
             extensionFilter = mediaExtensionFilter,
+            sourceFilter = mediaSourceFilter,
+            hideStreamSegments = hideStreamSegments,
             selectedOnly = mediaSelectedOnly,
             selectedUrls = selectedMediaUrls,
             sort = mediaSort,
         )
+
+    val streamSegmentCount: Int
+        get() = mediaCandidates.count { it.isStreamSegment }
+
+    val liveMediaCount: Int
+        get() = mediaCandidates.count { it.source != BrowserMediaSource.DOM }
 
     val activeAdvancedMediaFilterCount: Int
         get() = listOf(
             mediaSizeFilter != BrowserMediaSizeFilter.ALL,
             !mediaHostFilter.isNullOrBlank(),
             !mediaExtensionFilter.isNullOrBlank(),
+            mediaSourceFilter != null,
+            hideStreamSegments,
             mediaSelectedOnly,
         ).count { it }
 

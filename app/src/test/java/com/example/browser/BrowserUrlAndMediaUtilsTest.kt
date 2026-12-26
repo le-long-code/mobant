@@ -3,8 +3,10 @@ package com.example.browser
 import com.example.core.miniapp.ArtifactKind
 import com.example.data.browser.BrowserMediaCandidate
 import com.example.data.browser.BrowserMediaKind
+import com.example.data.browser.BrowserMediaMetadataProbe
 import com.example.data.browser.BrowserMediaSizeFilter
 import com.example.data.browser.BrowserMediaSort
+import com.example.data.browser.BrowserMediaSource
 import com.example.data.browser.BrowserUrlAndMediaUtils
 import com.example.data.browser.UrlValidationResult
 import org.junit.Assert.assertEquals
@@ -198,5 +200,135 @@ class BrowserUrlAndMediaUtilsTest {
             "Alpha A\nhttps://www.alpha.com/a.png\nAlpha B\nhttps://alpha.com/b.jpg\nBeta C\nhttps://beta.com/c.png",
             BrowserUrlAndMediaUtils.formatUrlsForCopy(items, includeLabels = true),
         )
+    }
+
+    @Test
+    fun classifyLiveRequest_handlesMediaAcceptStreamsAndFiltersNoise() {
+        val extlessImg = BrowserUrlAndMediaUtils.classifyLiveRequest(
+            url = "https://cdn.example.com/asset?id=9482",
+            method = "GET",
+            acceptHeader = "image/avif,image/webp,*/*;q=0.8",
+            nowMs = 100L,
+        )
+        assertEquals(BrowserMediaKind.IMAGE, extlessImg?.kind)
+        assertEquals(BrowserMediaSource.LIVE, extlessImg?.source)
+        assertFalse(extlessImg?.isStreamSegment == true)
+
+        val hlsManifest = BrowserUrlAndMediaUtils.classifyLiveRequest(
+            url = "https://stream.example.com/master.m3u8",
+            method = "GET",
+            acceptHeader = "*/*",
+        )
+        assertEquals(BrowserMediaKind.VIDEO, hlsManifest?.kind)
+        assertEquals("application/vnd.apple.mpegurl", hlsManifest?.mimeHint)
+        assertFalse(hlsManifest?.isStreamSegment == true)
+
+        val hlsSegment = BrowserUrlAndMediaUtils.classifyLiveRequest(
+            url = "https://stream.example.com/seg_001.ts",
+            method = "GET",
+            acceptHeader = "*/*",
+        )
+        assertEquals(BrowserMediaKind.VIDEO, hlsSegment?.kind)
+        assertTrue(hlsSegment?.isStreamSegment == true)
+
+        assertEquals(null, BrowserUrlAndMediaUtils.classifyLiveRequest("https://example.com/app.js", "GET", "*/*"))
+        assertEquals(null, BrowserUrlAndMediaUtils.classifyLiveRequest("https://example.com/pic.png", "POST", "image/*"))
+        assertEquals(null, BrowserUrlAndMediaUtils.classifyLiveRequest("data:image/png;base64,abc", "GET", "image/*"))
+    }
+
+    @Test
+    fun mergeMediaCandidates_combinesDomAndLiveAndPreservesRichMetadata() {
+        val liveItem = BrowserMediaCandidate(
+            url = "https://cdn.example.com/photo",
+            label = "photo",
+            kind = BrowserMediaKind.IMAGE,
+            source = BrowserMediaSource.LIVE,
+            contentLengthBytes = 2048L,
+            httpStatusCode = 200,
+            metadataChecked = true,
+            discoveredAtMs = 100L,
+        )
+        val domItem = BrowserMediaCandidate(
+            url = "https://cdn.example.com/photo",
+            label = "Mountain View",
+            kind = BrowserMediaKind.IMAGE,
+            widthPx = 1920,
+            heightPx = 1080,
+            source = BrowserMediaSource.DOM,
+            discoveredAtMs = 200L,
+        )
+        val merged = BrowserUrlAndMediaUtils.mergeMediaCandidates(listOf(liveItem), listOf(domItem))
+        assertEquals(1, merged.size)
+        assertEquals(BrowserMediaSource.BOTH, merged[0].source)
+        assertEquals("Mountain View", merged[0].label)
+        assertEquals(1920, merged[0].widthPx)
+        assertEquals(2048L, merged[0].contentLengthBytes)
+        assertEquals(200, merged[0].httpStatusCode)
+        assertEquals(100L, merged[0].discoveredAtMs)
+    }
+
+    @Test
+    fun applyMetadataProbeAndSourceSegmentFilters_workAsExpected() {
+        val raw = BrowserMediaCandidate(
+            url = "https://cdn.example.com/item?id=1",
+            label = "Item 1",
+            kind = BrowserMediaKind.LINK,
+            source = BrowserMediaSource.LIVE,
+            discoveredAtMs = 500L,
+        )
+        val probed = BrowserUrlAndMediaUtils.applyMetadataProbe(
+            candidate = raw,
+            statusCode = 200,
+            contentTypeHeader = "video/mp4; charset=utf-8",
+            contentLengthBytes = 5_000_000L,
+        )
+        assertEquals(BrowserMediaKind.VIDEO, probed.kind)
+        assertEquals("video/mp4", probed.mimeHint)
+        assertEquals(5_000_000L, probed.contentLengthBytes)
+        assertEquals(200, probed.httpStatusCode)
+        assertTrue(probed.metadataChecked)
+
+        val seg = BrowserMediaCandidate(
+            url = "https://cdn.example.com/seg1.m4s",
+            label = "seg1.m4s",
+            kind = BrowserMediaKind.VIDEO,
+            source = BrowserMediaSource.LIVE,
+            isStreamSegment = true,
+            discoveredAtMs = 600L,
+        )
+        val domOnly = BrowserMediaCandidate(
+            url = "https://cdn.example.com/cover.jpg",
+            label = "Cover",
+            kind = BrowserMediaKind.IMAGE,
+            source = BrowserMediaSource.DOM,
+            contentLengthBytes = 100_000L,
+            discoveredAtMs = 100L,
+        )
+        val list = listOf(domOnly, probed, seg)
+
+        assertEquals(
+            listOf("Item 1"),
+            BrowserUrlAndMediaUtils.filterAndSortMediaCandidates(
+                candidates = list,
+                sourceFilter = BrowserMediaSource.LIVE,
+                hideStreamSegments = true,
+            ).map { it.label },
+        )
+        assertEquals(
+            listOf("Item 1", "Cover", "seg1.m4s"),
+            BrowserUrlAndMediaUtils.filterAndSortMediaCandidates(
+                candidates = list,
+                sort = BrowserMediaSort.FILE_SIZE_DESC,
+            ).map { it.label },
+        )
+        assertEquals(
+            listOf("seg1.m4s", "Item 1", "Cover"),
+            BrowserUrlAndMediaUtils.filterAndSortMediaCandidates(
+                candidates = list,
+                sort = BrowserMediaSort.NEWEST_FIRST,
+            ).map { it.label },
+        )
+        assertEquals(123456L, BrowserMediaMetadataProbe.parseContentRangeTotal("bytes 0-0/123456"))
+        assertEquals(null, BrowserMediaMetadataProbe.parseContentRangeTotal("bytes 0-0/*"))
     }
 }

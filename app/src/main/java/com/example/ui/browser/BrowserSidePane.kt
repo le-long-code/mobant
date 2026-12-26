@@ -50,6 +50,7 @@ import com.example.data.browser.BrowserMediaCandidate
 import com.example.data.browser.BrowserMediaKind
 import com.example.data.browser.BrowserMediaSizeFilter
 import com.example.data.browser.BrowserMediaSort
+import com.example.data.browser.BrowserMediaSource
 import com.example.data.browser.BrowserUrlAndMediaUtils
 import com.example.data.local.BrowserBookmarkEntity
 import com.example.data.local.BrowserDownloadEntity
@@ -60,12 +61,16 @@ fun BrowserInspectorPanel(
     onSelectTab: (BrowserSideTab) -> Unit,
     onClose: () -> Unit,
     onRescanMedia: () -> Unit,
+    onToggleLiveMonitor: () -> Unit,
+    onClearMediaList: () -> Unit,
     onSetMediaFilter: (BrowserMediaKind?) -> Unit,
     onMediaSearchQueryChange: (String) -> Unit,
     onSetMediaSort: (BrowserMediaSort) -> Unit,
     onSetMediaSizeFilter: (BrowserMediaSizeFilter) -> Unit,
     onSetMediaHostFilter: (String?) -> Unit,
     onSetMediaExtensionFilter: (String?) -> Unit,
+    onSetMediaSourceFilter: (BrowserMediaSource?) -> Unit,
+    onToggleHideStreamSegments: () -> Unit,
     onToggleMediaSelectedOnly: () -> Unit,
     onToggleMediaFiltersExpanded: () -> Unit,
     onClearMediaFilters: () -> Unit,
@@ -73,6 +78,8 @@ fun BrowserInspectorPanel(
     onToggleSelectAllMedia: () -> Unit,
     onDownloadSelectedMedia: () -> Unit,
     onDownloadSingleMedia: (BrowserMediaCandidate) -> Unit,
+    onProbeSingleMetadata: (BrowserMediaCandidate) -> Unit,
+    onProbeBulkMetadata: () -> Unit,
     onCopyText: (text: String, notice: String) -> Unit,
     onOpenUrlInNewTab: (String) -> Unit,
     onOpenBookmark: (BrowserBookmarkEntity) -> Unit,
@@ -139,12 +146,16 @@ fun BrowserInspectorPanel(
                     BrowserSideTab.MEDIA -> MediaScannerTabContent(
                         state = state,
                         onRescan = onRescanMedia,
+                        onToggleLiveMonitor = onToggleLiveMonitor,
+                        onClearMediaList = onClearMediaList,
                         onSetFilter = onSetMediaFilter,
                         onSearchQueryChange = onMediaSearchQueryChange,
                         onSetSort = onSetMediaSort,
                         onSetSizeFilter = onSetMediaSizeFilter,
                         onSetHostFilter = onSetMediaHostFilter,
                         onSetExtensionFilter = onSetMediaExtensionFilter,
+                        onSetSourceFilter = onSetMediaSourceFilter,
+                        onToggleHideStreamSegments = onToggleHideStreamSegments,
                         onToggleSelectedOnly = onToggleMediaSelectedOnly,
                         onToggleFiltersExpanded = onToggleMediaFiltersExpanded,
                         onClearFilters = onClearMediaFilters,
@@ -152,6 +163,8 @@ fun BrowserInspectorPanel(
                         onToggleSelectAll = onToggleSelectAllMedia,
                         onDownloadSelected = onDownloadSelectedMedia,
                         onDownloadSingle = onDownloadSingleMedia,
+                        onProbeSingleMetadata = onProbeSingleMetadata,
+                        onProbeBulkMetadata = onProbeBulkMetadata,
                         onCopyText = onCopyText,
                         onOpenUrlInNewTab = onOpenUrlInNewTab,
                     )

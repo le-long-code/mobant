@@ -187,6 +187,8 @@ fun BrowserMiniAppScreen(
                                 controller.showLinkContextMenu(url = url, isImage = isImage)
                             },
                             onMediaScanResult = controller::onMediaScanResult,
+                            isLiveMediaMonitorEnabled = browserState.isLiveMediaMonitorEnabled,
+                            onLiveMediaRequest = controller::onLiveMediaRequest,
                             onViewportCaptured = controller::onViewportCaptured,
                             modifier = Modifier.fillMaxSize().testTag("browser_webview"),
                         )
@@ -233,12 +235,16 @@ fun BrowserMiniAppScreen(
                         onSelectTab = controller::selectSideTab,
                         onClose = { controller.setPanelOpen(false) },
                         onRescanMedia = { controller.triggerAction(BrowserWebAction.SCAN_MEDIA) },
+                        onToggleLiveMonitor = controller::toggleLiveMediaMonitor,
+                        onClearMediaList = controller::clearMediaCandidates,
                         onSetMediaFilter = controller::setMediaFilter,
                         onMediaSearchQueryChange = controller::setMediaSearchQuery,
                         onSetMediaSort = controller::setMediaSort,
                         onSetMediaSizeFilter = controller::setMediaSizeFilter,
                         onSetMediaHostFilter = controller::setMediaHostFilter,
                         onSetMediaExtensionFilter = controller::setMediaExtensionFilter,
+                        onSetMediaSourceFilter = controller::setMediaSourceFilter,
+                        onToggleHideStreamSegments = controller::toggleHideStreamSegments,
                         onToggleMediaSelectedOnly = controller::toggleMediaSelectedOnly,
                         onToggleMediaFiltersExpanded = controller::toggleMediaFiltersExpanded,
                         onClearMediaFilters = controller::clearMediaFilters,
@@ -253,6 +259,12 @@ fun BrowserMiniAppScreen(
                                 mimeTypeHint = candidate.mimeHint.ifBlank { null },
                                 userAgent = userAgent,
                             )
+                        },
+                        onProbeSingleMetadata = { candidate ->
+                            controller.probeSingleMediaMetadata(candidate, userAgent)
+                        },
+                        onProbeBulkMetadata = {
+                            controller.probeSelectedOrFilteredMetadata(userAgent)
                         },
                         onCopyText = { text, notice ->
                             clipboard.setText(AnnotatedString(text))
@@ -286,12 +298,16 @@ fun BrowserMiniAppScreen(
                         onSelectTab = controller::selectSideTab,
                         onClose = { controller.setPanelOpen(false) },
                         onRescanMedia = { controller.triggerAction(BrowserWebAction.SCAN_MEDIA) },
+                        onToggleLiveMonitor = controller::toggleLiveMediaMonitor,
+                        onClearMediaList = controller::clearMediaCandidates,
                         onSetMediaFilter = controller::setMediaFilter,
                         onMediaSearchQueryChange = controller::setMediaSearchQuery,
                         onSetMediaSort = controller::setMediaSort,
                         onSetMediaSizeFilter = controller::setMediaSizeFilter,
                         onSetMediaHostFilter = controller::setMediaHostFilter,
                         onSetMediaExtensionFilter = controller::setMediaExtensionFilter,
+                        onSetMediaSourceFilter = controller::setMediaSourceFilter,
+                        onToggleHideStreamSegments = controller::toggleHideStreamSegments,
                         onToggleMediaSelectedOnly = controller::toggleMediaSelectedOnly,
                         onToggleMediaFiltersExpanded = controller::toggleMediaFiltersExpanded,
                         onClearMediaFilters = controller::clearMediaFilters,
@@ -306,6 +322,12 @@ fun BrowserMiniAppScreen(
                                 mimeTypeHint = candidate.mimeHint.ifBlank { null },
                                 userAgent = userAgent,
                             )
+                        },
+                        onProbeSingleMetadata = { candidate ->
+                            controller.probeSingleMediaMetadata(candidate, userAgent)
+                        },
+                        onProbeBulkMetadata = {
+                            controller.probeSelectedOrFilteredMetadata(userAgent)
                         },
                         onCopyText = { text, notice ->
                             clipboard.setText(AnnotatedString(text))

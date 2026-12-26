@@ -7,9 +7,12 @@ import com.example.capture.PerceptualFrameHasher
 import com.example.capture.PerceptualSignature
 import com.example.core.camera.FrameOutputFormat
 import com.example.data.browser.BrowserDownloadEngine
+import com.example.data.browser.BrowserMediaCandidate
 import com.example.data.browser.BrowserMediaKind
+import com.example.data.browser.BrowserMediaMetadataProbe
 import com.example.data.browser.BrowserMediaSizeFilter
 import com.example.data.browser.BrowserMediaSort
+import com.example.data.browser.BrowserMediaSource
 import com.example.data.browser.BrowserUrlAndMediaUtils
 import com.example.data.browser.UrlValidationResult
 import com.example.data.local.BrowserDownloadEntity
@@ -18,17 +21,24 @@ import com.example.data.repository.BrowserRepository
 import com.example.data.repository.TutorialRepository
 import com.example.ui.viewmodel.UiMessage
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /**
@@ -50,6 +60,10 @@ class BrowserController(
     private val tabCounter = AtomicInteger(1)
     private val activeDownloadJobs = ConcurrentHashMap<Long, Job>()
     private val lastCapturedSignatureByTutorial = ConcurrentHashMap<Long, PerceptualSignature>()
+    private val pendingLiveRequests = ConcurrentLinkedQueue<BrowserMediaCandidate>()
+    private val seenLiveUrlsForSession = ConcurrentHashMap.newKeySet<String>()
+    private var liveFlushJob: Job? = null
+    private var metadataProbeJob: Job? = null
 
     init {
         scope.launch {
@@ -209,6 +223,7 @@ class BrowserController(
         }
         val id = "tab_${tabCounter.incrementAndGet()}"
         val tab = BrowserTabState(id = id, url = safeUrl, title = "New Tab")
+        resetLiveAndProbeState()
         _state.update { state ->
             state.copy(
                 tabs = state.tabs + tab,
@@ -220,13 +235,17 @@ class BrowserController(
                 mediaSearchQuery = "",
                 mediaHostFilter = null,
                 mediaExtensionFilter = null,
+                mediaSourceFilter = null,
                 mediaSelectedOnly = false,
+                isProbingMetadata = false,
+                probingMediaUrls = emptySet(),
                 pendingUrlCommand = BrowserPendingUrlCommand(tabId = id, url = safeUrl),
             )
         }
     }
 
     fun selectTab(tabId: String) {
+        resetLiveAndProbeState()
         _state.update { state ->
             val tab = state.tabs.firstOrNull { it.id == tabId } ?: return@update state
             state.copy(
@@ -239,7 +258,10 @@ class BrowserController(
                 mediaSearchQuery = "",
                 mediaHostFilter = null,
                 mediaExtensionFilter = null,
+                mediaSourceFilter = null,
                 mediaSelectedOnly = false,
+                isProbingMetadata = false,
+                probingMediaUrls = emptySet(),
             )
         }
     }
@@ -397,22 +419,206 @@ class BrowserController(
 
     // --- Media Scan & Downloads ---
 
-    fun onMediaScanResult(rawJsResult: String) {
-        val candidates = BrowserUrlAndMediaUtils.parseMediaCandidatesJson(rawJsResult)
+    private fun resetLiveAndProbeState() {
+        pendingLiveRequests.clear()
+        seenLiveUrlsForSession.clear()
+        liveFlushJob?.cancel()
+        liveFlushJob = null
+        metadataProbeJob?.cancel()
+        metadataProbeJob = null
+    }
+
+    fun toggleLiveMediaMonitor() {
+        val nextEnabled = !_state.value.isLiveMediaMonitorEnabled
+        _state.update { it.copy(isLiveMediaMonitorEnabled = nextEnabled) }
+        if (nextEnabled) {
+            seenLiveUrlsForSession.clear()
+            _state.value.mediaCandidates.forEach { seenLiveUrlsForSession.add(it.url) }
+            // Pair live interception with an immediate DOM scan so already-loaded items show right away.
+            triggerAction(BrowserWebAction.SCAN_MEDIA)
+            emitMessage(UiMessage.Snackbar("Live monitor active: capturing new media requests as the page loads."))
+        } else {
+            pendingLiveRequests.clear()
+            liveFlushJob?.cancel()
+            liveFlushJob = null
+            emitMessage(UiMessage.Snackbar("Live monitor paused."))
+        }
+    }
+
+    fun onLiveMediaRequest(url: String, method: String?, acceptHeader: String?) {
+        val current = _state.value
+        if (!current.isLiveMediaMonitorEnabled) return
+        if (current.mediaCandidates.size + pendingLiveRequests.size >= BrowserUrlAndMediaUtils.MAX_MEDIA_CANDIDATES) return
+        if (url in seenLiveUrlsForSession) return
+
+        val candidate = BrowserUrlAndMediaUtils.classifyLiveRequest(
+            url = url,
+            method = method,
+            acceptHeader = acceptHeader,
+        ) ?: return
+        if (!seenLiveUrlsForSession.add(candidate.url)) return
+
+        pendingLiveRequests.add(candidate)
+        scheduleLiveFlush()
+    }
+
+    private fun scheduleLiveFlush() {
+        if (liveFlushJob?.isActive == true) return
+        liveFlushJob = scope.launch {
+            delay(250L)
+            val batch = mutableListOf<BrowserMediaCandidate>()
+            while (batch.size < 60) {
+                val next = pendingLiveRequests.poll() ?: break
+                batch.add(next)
+            }
+            if (batch.isNotEmpty()) {
+                _state.update { state ->
+                    state.copy(
+                        mediaCandidates = BrowserUrlAndMediaUtils.mergeMediaCandidates(
+                            existing = state.mediaCandidates,
+                            incoming = batch,
+                        ),
+                    )
+                }
+            }
+            liveFlushJob = null
+            if (pendingLiveRequests.isNotEmpty()) {
+                scheduleLiveFlush()
+            }
+        }
+    }
+
+    fun clearMediaCandidates() {
+        resetLiveAndProbeState()
         _state.update {
             it.copy(
-                isScanningMedia = false,
-                mediaCandidates = candidates,
+                mediaCandidates = emptyList(),
                 selectedMediaUrls = emptySet(),
                 mediaFilterKind = null,
                 mediaSearchQuery = "",
                 mediaHostFilter = null,
                 mediaExtensionFilter = null,
+                mediaSourceFilter = null,
                 mediaSelectedOnly = false,
+                isProbingMetadata = false,
+                probingMediaUrls = emptySet(),
             )
         }
-        if (candidates.isEmpty()) {
+    }
+
+    fun onMediaScanResult(rawJsResult: String) {
+        val candidates = BrowserUrlAndMediaUtils.parseMediaCandidatesJson(rawJsResult)
+        candidates.forEach { seenLiveUrlsForSession.add(it.url) }
+        _state.update { state ->
+            val baseList = if (state.isLiveMediaMonitorEnabled) {
+                state.mediaCandidates
+            } else {
+                state.mediaCandidates.filter { it.source != BrowserMediaSource.DOM }
+            }
+            val merged = BrowserUrlAndMediaUtils.mergeMediaCandidates(
+                existing = baseList,
+                incoming = candidates,
+            )
+            state.copy(
+                isScanningMedia = false,
+                mediaCandidates = merged,
+                selectedMediaUrls = state.selectedMediaUrls.intersect(merged.map { it.url }.toSet()),
+            )
+        }
+        if (candidates.isEmpty() && _state.value.mediaCandidates.isEmpty()) {
             emitMessage(UiMessage.Snackbar("No downloadable media links found on this page."))
+        }
+    }
+
+    fun probeSingleMediaMetadata(candidate: BrowserMediaCandidate, userAgent: String?) {
+        probeMetadataForUrls(listOf(candidate.url), userAgent)
+    }
+
+    fun probeSelectedOrFilteredMetadata(userAgent: String?) {
+        val snapshot = _state.value
+        val targets = if (snapshot.selectedMediaUrls.isNotEmpty()) {
+            snapshot.mediaCandidates
+                .filter { it.url in snapshot.selectedMediaUrls }
+                .map { it.url }
+        } else {
+            snapshot.filteredMediaCandidates
+                .filterNot { it.metadataChecked }
+                .take(MAX_BULK_PROBE_COUNT)
+                .map { it.url }
+        }
+        if (targets.isEmpty()) {
+            emitMessage(UiMessage.Snackbar("All visible items already checked."))
+            return
+        }
+        probeMetadataForUrls(targets, userAgent)
+    }
+
+    private fun probeMetadataForUrls(urls: List<String>, userAgent: String?) {
+        val uniqueUrls = urls.distinct().filter { BrowserUrlAndMediaUtils.isSafeWebScheme(it) }
+        if (uniqueUrls.isEmpty()) return
+
+        metadataProbeJob?.cancel()
+        val referer = _state.value.activeTab.url
+        val isPrivacy = _state.value.isPrivacyMode
+
+        metadataProbeJob = scope.launch {
+            _state.update {
+                it.copy(
+                    isProbingMetadata = true,
+                    probingMediaUrls = it.probingMediaUrls + uniqueUrls,
+                )
+            }
+            val semaphore = Semaphore(4)
+            var updatedCount = 0
+            try {
+                coroutineScope {
+                    uniqueUrls.map { url ->
+                        async {
+                            semaphore.withPermit {
+                                val cookieHeader = if (isPrivacy) {
+                                    null
+                                } else {
+                                    runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
+                                }
+                                val result = BrowserMediaMetadataProbe.probe(
+                                    url = url,
+                                    refererUrl = referer,
+                                    cookieHeader = cookieHeader,
+                                    userAgent = userAgent,
+                                )
+                                _state.update { state ->
+                                    state.copy(
+                                        mediaCandidates = state.mediaCandidates.map { item ->
+                                            if (item.url == result.url) {
+                                                BrowserUrlAndMediaUtils.applyMetadataProbe(
+                                                    candidate = item,
+                                                    statusCode = result.statusCode,
+                                                    contentTypeHeader = result.contentType,
+                                                    contentLengthBytes = result.contentLengthBytes,
+                                                )
+                                            } else {
+                                                item
+                                            }
+                                        },
+                                        probingMediaUrls = state.probingMediaUrls - result.url,
+                                    )
+                                }
+                                if (result.statusCode != null) {
+                                    updatedCount++
+                                }
+                            }
+                        }
+                    }.awaitAll()
+                }
+                emitMessage(UiMessage.Snackbar("Checked info for $updatedCount of ${uniqueUrls.size} URL(s)."))
+            } finally {
+                _state.update {
+                    it.copy(
+                        isProbingMetadata = false,
+                        probingMediaUrls = it.probingMediaUrls - uniqueUrls.toSet(),
+                    )
+                }
+            }
         }
     }
 
@@ -440,6 +646,14 @@ class BrowserController(
         _state.update { it.copy(mediaExtensionFilter = ext) }
     }
 
+    fun setMediaSourceFilter(source: BrowserMediaSource?) {
+        _state.update { it.copy(mediaSourceFilter = source) }
+    }
+
+    fun toggleHideStreamSegments() {
+        _state.update { it.copy(hideStreamSegments = !it.hideStreamSegments) }
+    }
+
     fun toggleMediaSelectedOnly() {
         _state.update { it.copy(mediaSelectedOnly = !it.mediaSelectedOnly) }
     }
@@ -456,6 +670,8 @@ class BrowserController(
                 mediaSizeFilter = BrowserMediaSizeFilter.ALL,
                 mediaHostFilter = null,
                 mediaExtensionFilter = null,
+                mediaSourceFilter = null,
+                hideStreamSegments = false,
                 mediaSelectedOnly = false,
             )
         }
@@ -738,5 +954,9 @@ class BrowserController(
     fun editCapturedSlideInImageEditor() {
         val feedback = _state.value.lastCaptureFeedback ?: return
         onEditTutorialStep(feedback.step)
+    }
+
+    companion object {
+        private const val MAX_BULK_PROBE_COUNT = 25
     }
 }
