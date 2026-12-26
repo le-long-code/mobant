@@ -585,7 +585,7 @@ object BrowserUrlAndMediaUtils {
     internal fun unwrapEvaluateJsString(raw: String): String? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty() || trimmed == "null") return null
-        if (trimmed.startsWith("[")) return trimmed
+        if (trimmed.startsWith("[") || trimmed.startsWith("{")) return trimmed
         if (trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
             return runCatching {
                 JSONArray("[$trimmed]").getString(0)

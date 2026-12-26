@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FilterAltOff
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.PermMedia
@@ -68,6 +69,8 @@ import com.example.data.browser.BrowserMediaKind
 import com.example.data.browser.BrowserMediaSizeFilter
 import com.example.data.browser.BrowserMediaSort
 import com.example.data.browser.BrowserMediaSource
+import com.example.data.browser.BrowserTiledImageGroup
+import com.example.data.browser.BrowserTiledImageUtils
 import com.example.data.browser.BrowserUrlAndMediaUtils
 import java.util.Locale
 
@@ -76,6 +79,11 @@ internal fun MediaScannerTabContent(
     state: BrowserUiState,
     onRescan: () -> Unit,
     onToggleLiveMonitor: () -> Unit,
+    onToggleAutoTileScan: () -> Unit,
+    onToggleTileAxisOrder: (String) -> Unit,
+    onStitchTiledImage: (BrowserTiledImageGroup) -> Unit,
+    onCancelTileStitch: (String) -> Unit,
+    onRemoveTileGroup: (String) -> Unit,
     onClearMediaList: () -> Unit,
     onSetFilter: (BrowserMediaKind?) -> Unit,
     onSearchQueryChange: (String) -> Unit,
@@ -402,6 +410,32 @@ internal fun MediaScannerTabContent(
                 modifier = Modifier.testTag("browser_media_live_toggle_chip"),
             )
             FilterChip(
+                selected = state.isAutoTileScanEnabled,
+                onClick = onToggleAutoTileScan,
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.GridView,
+                        contentDescription = null,
+                        tint = if (state.isAutoTileScanEnabled) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+                label = {
+                    Text(
+                        when {
+                            state.tiledImageGroups.isNotEmpty() -> "Tiles (${state.tiledImageGroups.size})"
+                            state.isAutoTileScanEnabled -> "Auto Tiles"
+                            else -> "Tiles Off"
+                        },
+                    )
+                },
+                modifier = Modifier.testTag("browser_media_auto_tiles_chip"),
+            )
+            FilterChip(
                 selected = state.mediaFilterKind == null,
                 onClick = { onSetFilter(null) },
                 label = { Text("All (${state.mediaCandidates.size})") },
@@ -600,7 +634,7 @@ internal fun MediaScannerTabContent(
                     )
                 }
             }
-            if (state.mediaCandidates.isNotEmpty() && state.selectedMediaUrls.isEmpty()) {
+            if ((state.mediaCandidates.isNotEmpty() || state.tiledImageGroups.isNotEmpty()) && state.selectedMediaUrls.isEmpty()) {
                 IconButton(
                     onClick = onClearMediaList,
                     modifier = Modifier.testTag("browser_media_clear_list_button"),
@@ -626,12 +660,18 @@ internal fun MediaScannerTabContent(
                     Spacer(Modifier.width(6.dp))
                     Text("Get (${state.selectedMediaUrls.size})")
                 }
-            } else if (state.mediaCandidates.isNotEmpty()) {
+            } else if (state.mediaCandidates.isNotEmpty() || state.tiledImageGroups.isNotEmpty()) {
                 val summary = buildString {
-                    if (filtered.size != state.mediaCandidates.size) {
-                        append("${filtered.size}/${state.mediaCandidates.size}")
-                    } else {
-                        append("${state.mediaCandidates.size} items")
+                    if (state.tiledImageGroups.isNotEmpty()) {
+                        append("${state.tiledImageGroups.size} tiled")
+                        if (state.mediaCandidates.isNotEmpty()) append(" • ")
+                    }
+                    if (state.mediaCandidates.isNotEmpty()) {
+                        if (filtered.size != state.mediaCandidates.size) {
+                            append("${filtered.size}/${state.mediaCandidates.size}")
+                        } else {
+                            append("${state.mediaCandidates.size} items")
+                        }
                     }
                     if (liveCount > 0) {
                         append(" • $liveCount live")
@@ -649,7 +689,7 @@ internal fun MediaScannerTabContent(
         }
 
         when {
-            state.isScanningMedia && state.mediaCandidates.isEmpty() -> {
+            state.isScanningMedia && state.mediaCandidates.isEmpty() && state.tiledImageGroups.isEmpty() -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator()
@@ -658,18 +698,18 @@ internal fun MediaScannerTabContent(
                     }
                 }
             }
-            state.mediaCandidates.isEmpty() -> {
+            state.mediaCandidates.isEmpty() && state.tiledImageGroups.isEmpty() -> {
                 EmptyPanelMessage(
                     icon = Icons.Filled.PermMedia,
                     title = if (state.isLiveMediaMonitorEnabled) "Listening for media…" else "No media listed",
                     subtitle = if (state.isLiveMediaMonitorEnabled) {
-                        "Scroll or play media on the page to capture dynamically loaded images, streams, and files live."
+                        "Scroll or play media on the page to capture dynamically loaded images, streams, and tiled images live."
                     } else {
-                        "Tap Scan for loaded media, or enable Live to capture dynamic requests as the page loads."
+                        "Tap Scan for loaded media. Auto Tiles is ready to group 700×700 tiled images as you browse."
                     },
                 )
             }
-            filtered.isEmpty() -> {
+            filtered.isEmpty() && state.tiledImageGroups.isEmpty() -> {
                 EmptyPanelMessage(
                     icon = Icons.Filled.FilterAltOff,
                     title = "No matching media",
@@ -685,6 +725,53 @@ internal fun MediaScannerTabContent(
                         .testTag("browser_media_list"),
                     verticalArrangement = Arrangement.spacedBy(MobantSpacing.xs),
                 ) {
+                    if (state.tiledImageGroups.isNotEmpty()) {
+                        item(key = "tiled_images_header") {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = MobantSpacing.md, vertical = 4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.GridView,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Tiled Images (${state.tiledImageGroups.size})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                        items(state.tiledImageGroups, key = { "tile_group_${it.groupId}" }) { group ->
+                            TiledImageGroupCard(
+                                group = group,
+                                stitchProgress = state.tileStitchProgress[group.groupId],
+                                onToggleAxisOrder = { onToggleTileAxisOrder(group.groupId) },
+                                onStitchAndSave = { onStitchTiledImage(group) },
+                                onCancelStitch = { onCancelTileStitch(group.groupId) },
+                                onCopyTileUrls = {
+                                    val payload = BrowserTiledImageUtils.formatUrlsForCopy(group)
+                                    onCopyText(payload, "Copied ${group.tiles.size} tile URL(s).")
+                                },
+                                onRemoveGroup = { onRemoveTileGroup(group.groupId) },
+                            )
+                        }
+                        if (filtered.isNotEmpty()) {
+                            item(key = "tiled_images_divider") {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(
+                                        horizontal = MobantSpacing.md,
+                                        vertical = MobantSpacing.xs,
+                                    ),
+                                )
+                            }
+                        }
+                    }
                     items(filtered, key = { it.url }) { candidate ->
                         MediaCandidateCard(
                             candidate = candidate,

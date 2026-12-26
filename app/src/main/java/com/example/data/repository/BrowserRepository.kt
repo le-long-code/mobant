@@ -1,9 +1,19 @@
 package com.example.data.repository
 
 import android.content.Context
+import com.example.data.browser.BrowserDomInspectorUtils
+import com.example.data.browser.BrowserDomTileStitcher
 import com.example.data.browser.BrowserDownloadEngine
 import com.example.data.browser.BrowserDownloadOutcome
+import com.example.data.browser.BrowserTiledImageGroup
+import com.example.data.browser.BrowserTiledImageStitcher
+import com.example.data.browser.BrowserTiledImageUtils
 import com.example.data.browser.BrowserUrlAndMediaUtils
+import com.example.data.browser.DomContainerComposition
+import com.example.data.browser.DomStitchProgress
+import com.example.data.browser.TileStitchOutcome
+import com.example.data.browser.TileStitchProgress
+import android.graphics.Bitmap
 import com.example.data.local.BrowserBookmarkEntity
 import com.example.data.local.BrowserDownloadEntity
 import com.example.data.local.MobantDatabase
@@ -25,6 +35,16 @@ class BrowserRepository(
     private val downloadDao = database.browserDownloadDao()
     private val artifactDao = database.artifactDao()
     private val downloadEngine = BrowserDownloadEngine(
+        storageEngine = storageEngine,
+        artifactDao = artifactDao,
+        downloadDao = downloadDao,
+    )
+    private val tiledImageStitcher = BrowserTiledImageStitcher(
+        storageEngine = storageEngine,
+        artifactDao = artifactDao,
+        downloadDao = downloadDao,
+    )
+    private val domTileStitcher = BrowserDomTileStitcher(
         storageEngine = storageEngine,
         artifactDao = artifactDao,
         downloadDao = downloadDao,
@@ -118,6 +138,97 @@ class BrowserRepository(
         userAgent = userAgent,
         sourcePageUrl = sourcePageUrl,
         onProgress = onProgress,
+    )
+
+    suspend fun createPendingTileDownload(
+        group: BrowserTiledImageGroup,
+        sourcePageUrl: String,
+    ): BrowserDownloadEntity = withContext(Dispatchers.IO) {
+        val suggested = BrowserTiledImageUtils.buildOutputFileName(
+            group = group,
+            widthPx = group.estimatedWidthPx.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+            heightPx = group.estimatedHeightPx.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+        )
+        val safeName = BrowserUrlAndMediaUtils.sanitizeDownloadFileName(
+            rawName = suggested,
+            mimeType = "image/jpeg",
+        )
+        val entity = BrowserDownloadEntity(
+            url = group.baseDirUrl,
+            fileName = safeName,
+            mimeType = "image/jpeg",
+            status = BrowserDownloadEngine.STATUS_DOWNLOADING,
+            sourcePageUrl = sourcePageUrl,
+            createdAtEpochMs = System.currentTimeMillis(),
+        )
+        val id = downloadDao.insert(entity)
+        entity.copy(id = id)
+    }
+
+    suspend fun stitchTiledImage(
+        downloadId: Long,
+        group: BrowserTiledImageGroup,
+        cookieHeader: String?,
+        userAgent: String?,
+        sourcePageUrl: String,
+        onProgress: (TileStitchProgress) -> Unit,
+    ): TileStitchOutcome = tiledImageStitcher.stitchAndSave(
+        downloadId = downloadId,
+        group = group,
+        cookieHeader = cookieHeader,
+        userAgent = userAgent,
+        sourcePageUrl = sourcePageUrl,
+        onProgress = onProgress,
+    )
+
+    suspend fun createPendingDomDownload(
+        fileName: String,
+        mimeType: String,
+        sourceUrl: String,
+        sourcePageUrl: String,
+    ): BrowserDownloadEntity = withContext(Dispatchers.IO) {
+        val safeName = BrowserUrlAndMediaUtils.sanitizeDownloadFileName(
+            rawName = fileName,
+            mimeType = mimeType,
+        )
+        val entity = BrowserDownloadEntity(
+            url = sourceUrl,
+            fileName = safeName,
+            mimeType = mimeType,
+            status = BrowserDownloadEngine.STATUS_DOWNLOADING,
+            sourcePageUrl = sourcePageUrl,
+            createdAtEpochMs = System.currentTimeMillis(),
+        )
+        val id = downloadDao.insert(entity)
+        entity.copy(id = id)
+    }
+
+    suspend fun stitchDomComposition(
+        downloadId: Long,
+        composition: DomContainerComposition,
+        cookieHeader: String?,
+        userAgent: String?,
+        sourcePageUrl: String,
+        onProgress: (DomStitchProgress) -> Unit,
+    ): TileStitchOutcome = domTileStitcher.stitchComposition(
+        downloadId = downloadId,
+        composition = composition,
+        cookieHeader = cookieHeader,
+        userAgent = userAgent,
+        sourcePageUrl = sourcePageUrl,
+        onProgress = onProgress,
+    )
+
+    suspend fun saveDomNodeRender(
+        downloadId: Long,
+        bitmap: Bitmap,
+        nodeLabel: String,
+        sourcePageUrl: String,
+    ): TileStitchOutcome = domTileStitcher.saveNodeRenderBitmap(
+        downloadId = downloadId,
+        bitmap = bitmap,
+        nodeLabel = nodeLabel,
+        sourcePageUrl = sourcePageUrl,
     )
 
     suspend fun deleteDownload(id: Long) = withContext(Dispatchers.IO) {

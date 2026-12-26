@@ -26,7 +26,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.data.browser.BrowserDomInspectorUtils
+import com.example.data.browser.BrowserTiledImageUtils
 import com.example.data.browser.BrowserUrlAndMediaUtils
+import com.example.data.browser.DomViewportRect
 
 /**
  * Wraps Android WebView inside Compose with strict security defaults:
@@ -68,8 +71,15 @@ fun BrowserWebViewHost(
     ) -> Unit,
     onLinkLongPress: (url: String, isImage: Boolean) -> Unit,
     onMediaScanResult: (String) -> Unit,
+    onTileScanResult: (String) -> Unit = {},
+    onDomNodeResult: (String) -> Unit = {},
+    onDomPickPollResult: (String) -> Unit = {},
+    onDomCompositionResult: (String) -> Unit = {},
+    onDomNodeRenderCaptured: (Bitmap?, pageUrl: String) -> Unit = { _, _ -> },
     isLiveMediaMonitorEnabled: Boolean = false,
+    isAutoTileScanEnabled: Boolean = true,
     onLiveMediaRequest: (url: String, method: String?, acceptHeader: String?) -> Unit = { _, _, _ -> },
+    onLiveTileRequest: (url: String) -> Unit = {},
     onViewportCaptured: (Bitmap?, pageTitle: String, pageUrl: String, wasScrollCapture: Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -77,17 +87,28 @@ fun BrowserWebViewHost(
     val currentDesktop by rememberUpdatedState(isDesktopMode)
     val currentPrivacy by rememberUpdatedState(isPrivacyMode)
     val currentLiveMonitor by rememberUpdatedState(isLiveMediaMonitorEnabled)
+    val currentAutoTileScan by rememberUpdatedState(isAutoTileScanEnabled)
     val currentLiveRequestCallback by rememberUpdatedState(onLiveMediaRequest)
+    val currentLiveTileCallback by rememberUpdatedState(onLiveTileRequest)
+    val currentTileScanCallback by rememberUpdatedState(onTileScanResult)
+    val currentDomNodeCallback by rememberUpdatedState(onDomNodeResult)
+    val currentDomPollCallback by rememberUpdatedState(onDomPickPollResult)
+    val currentDomCompCallback by rememberUpdatedState(onDomCompositionResult)
+    val currentDomRenderCallback by rememberUpdatedState(onDomNodeRenderCaptured)
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var defaultUserAgent by remember { mutableStateOf<String?>(null) }
 
-    DisposableEffect(isLiveMediaMonitorEnabled) {
+    val shouldListenServiceWorker = isLiveMediaMonitorEnabled || isAutoTileScanEnabled
+    DisposableEffect(shouldListenServiceWorker) {
         val listener: (String, String?, String?) -> Unit = { url, method, accept ->
+            if (currentAutoTileScan && url.contains("tile_", ignoreCase = true)) {
+                currentLiveTileCallback(url)
+            }
             if (currentLiveMonitor) {
                 currentLiveRequestCallback(url, method, accept)
             }
         }
-        if (isLiveMediaMonitorEnabled) {
+        if (shouldListenServiceWorker) {
             BrowserServiceWorkerMonitor.register(listener)
         }
         onDispose {
@@ -154,6 +175,53 @@ fun BrowserWebViewHost(
                 wv.evaluateJavascript(BrowserUrlAndMediaUtils.MEDIA_SCAN_JAVASCRIPT) { result ->
                     onMediaScanResult(result ?: "null")
                 }
+                wv.evaluateJavascript(BrowserTiledImageUtils.TILE_SCAN_JAVASCRIPT) { result ->
+                    currentTileScanCallback(result ?: "null")
+                }
+            }
+            BrowserWebAction.SCAN_TILES -> {
+                wv.evaluateJavascript(BrowserTiledImageUtils.TILE_SCAN_JAVASCRIPT) { result ->
+                    currentTileScanCallback(result ?: "null")
+                }
+            }
+            BrowserWebAction.DOM_PICK_ENABLE -> {
+                wv.evaluateJavascript(BrowserDomInspectorUtils.INSPECT_ENABLE_PICK_JS, null)
+            }
+            BrowserWebAction.DOM_PICK_POLL -> {
+                wv.evaluateJavascript(BrowserDomInspectorUtils.INSPECT_POLL_PICKED_JS) { result ->
+                    currentDomPollCallback(result ?: "null")
+                }
+            }
+            BrowserWebAction.DOM_SELECT_PARENT -> {
+                wv.evaluateJavascript(BrowserDomInspectorUtils.INSPECT_SELECT_PARENT_JS) { result ->
+                    currentDomNodeCallback(result ?: "null")
+                }
+            }
+            BrowserWebAction.DOM_SELECT_CHILD -> {
+                wv.evaluateJavascript(BrowserDomInspectorUtils.inspectSelectChildJs(act.indexArg)) { result ->
+                    currentDomNodeCallback(result ?: "null")
+                }
+            }
+            BrowserWebAction.DOM_AUTO_FIND_CONTAINER -> {
+                wv.evaluateJavascript(BrowserDomInspectorUtils.INSPECT_AUTO_FIND_TILE_CONTAINER_JS) { result ->
+                    currentDomNodeCallback(result ?: "null")
+                }
+            }
+            BrowserWebAction.DOM_EXTRACT_TILES -> {
+                wv.evaluateJavascript(BrowserDomInspectorUtils.INSPECT_EXTRACT_TILES_JS) { result ->
+                    currentDomCompCallback(result ?: "null")
+                }
+            }
+            BrowserWebAction.DOM_CAPTURE_NODE_RENDER -> {
+                wv.evaluateJavascript(BrowserDomInspectorUtils.INSPECT_GET_NODE_RECT_JS) { rawRect ->
+                    val rect = BrowserDomInspectorUtils.parseDomViewportRectJson(rawRect ?: "null")
+                    val bmp = if (rect != null) captureWebViewNodeRegion(wv, rect) else null
+                    wv.evaluateJavascript(BrowserDomInspectorUtils.INSPECT_RESTORE_OVERLAY_JS, null)
+                    currentDomRenderCallback(bmp, wv.url ?: currentTab.url)
+                }
+            }
+            BrowserWebAction.DOM_CLEAR_OVERLAY -> {
+                wv.evaluateJavascript(BrowserDomInspectorUtils.INSPECT_CLEAR_OVERLAY_JS, null)
             }
             BrowserWebAction.CAPTURE_VIEWPORT -> {
                 val bmp = captureWebViewViewport(wv)
@@ -189,8 +257,15 @@ fun BrowserWebViewHost(
                 onDownloadRequested = onDownloadRequested,
                 onLinkLongPress = onLinkLongPress,
                 liveMonitorProvider = { currentLiveMonitor },
+                autoTileScanProvider = { currentAutoTileScan },
                 onLiveMediaRequest = { url, method, accept ->
                     currentLiveRequestCallback(url, method, accept)
+                },
+                onLiveTileRequest = { url ->
+                    currentLiveTileCallback(url)
+                },
+                onAutoTileScanResult = { result ->
+                    currentTileScanCallback(result)
                 },
             ).also { wv ->
                 defaultUserAgent = wv.settings.userAgentString
@@ -228,7 +303,10 @@ private fun createSafeWebView(
     ) -> Unit,
     onLinkLongPress: (url: String, isImage: Boolean) -> Unit,
     liveMonitorProvider: () -> Boolean,
+    autoTileScanProvider: () -> Boolean,
     onLiveMediaRequest: (url: String, method: String?, acceptHeader: String?) -> Unit,
+    onLiveTileRequest: (url: String) -> Unit,
+    onAutoTileScanResult: (String) -> Unit,
 ): WebView {
     return WebView(context).apply {
         layoutParams = ViewGroup.LayoutParams(
@@ -298,18 +376,28 @@ private fun createSafeWebView(
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 onTabStateUpdate(url, view?.title, false, 100, view?.canGoBack(), view?.canGoForward(), null, false)
+                if (view != null && autoTileScanProvider()) {
+                    view.evaluateJavascript(BrowserTiledImageUtils.TILE_SCAN_JAVASCRIPT) { result ->
+                        onAutoTileScanResult(result ?: "null")
+                    }
+                }
             }
 
             override fun shouldInterceptRequest(
                 view: WebView?,
                 request: WebResourceRequest?,
             ): WebResourceResponse? {
-                if (request != null && liveMonitorProvider()) {
+                if (request != null) {
                     val url = request.url?.toString()
                     if (!url.isNullOrBlank()) {
-                        val accept = request.requestHeaders?.get("Accept")
-                            ?: request.requestHeaders?.get("accept")
-                        onLiveMediaRequest(url, request.method, accept)
+                        if (autoTileScanProvider() && url.contains("tile_", ignoreCase = true)) {
+                            onLiveTileRequest(url)
+                        }
+                        if (liveMonitorProvider()) {
+                            val accept = request.requestHeaders?.get("Accept")
+                                ?: request.requestHeaders?.get("accept")
+                            onLiveMediaRequest(url, request.method, accept)
+                        }
                     }
                 }
                 // Always return null so Chromium handles the request natively with full HTTP/2, cache, and CORS parity.
@@ -371,6 +459,33 @@ private fun captureWebViewViewport(webView: WebView): Bitmap? {
         canvas.translate(-webView.scrollX.toFloat(), -webView.scrollY.toFloat())
         webView.draw(canvas)
         bitmap
+    }.getOrNull()
+}
+
+private fun captureWebViewNodeRegion(webView: WebView, rect: DomViewportRect): Bitmap? {
+    val viewW = webView.width
+    val viewH = webView.height
+    if (viewW <= 0 || viewH <= 0) return null
+
+    val pxPerCssX = viewW.toDouble() / rect.viewportWidthCss.coerceAtLeast(1.0)
+    val pxPerCssY = viewH.toDouble() / rect.viewportHeightCss.coerceAtLeast(1.0)
+
+    val leftPx = (rect.leftCss * pxPerCssX).toInt().coerceIn(0, viewW - 1)
+    val topPx = (rect.topCss * pxPerCssY).toInt().coerceIn(0, viewH - 1)
+    val rightPx = ((rect.leftCss + rect.widthCss) * pxPerCssX).toInt().coerceIn(leftPx + 1, viewW)
+    val bottomPx = ((rect.topCss + rect.heightCss) * pxPerCssY).toInt().coerceIn(topPx + 1, viewH)
+
+    val cropW = (rightPx - leftPx).coerceAtLeast(1)
+    val cropH = (bottomPx - topPx).coerceAtLeast(1)
+    return runCatching {
+        val fullBmp = Bitmap.createBitmap(viewW, viewH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(fullBmp)
+        canvas.drawColor(android.graphics.Color.WHITE)
+        canvas.translate(-webView.scrollX.toFloat(), -webView.scrollY.toFloat())
+        webView.draw(canvas)
+        val cropped = Bitmap.createBitmap(fullBmp, leftPx, topPx, cropW, cropH)
+        if (cropped !== fullBmp) fullBmp.recycle()
+        cropped
     }.getOrNull()
 }
 

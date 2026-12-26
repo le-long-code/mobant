@@ -51,6 +51,7 @@ import com.example.data.browser.BrowserMediaKind
 import com.example.data.browser.BrowserMediaSizeFilter
 import com.example.data.browser.BrowserMediaSort
 import com.example.data.browser.BrowserMediaSource
+import com.example.data.browser.BrowserTiledImageGroup
 import com.example.data.browser.BrowserUrlAndMediaUtils
 import com.example.data.local.BrowserBookmarkEntity
 import com.example.data.local.BrowserDownloadEntity
@@ -62,6 +63,20 @@ fun BrowserInspectorPanel(
     onClose: () -> Unit,
     onRescanMedia: () -> Unit,
     onToggleLiveMonitor: () -> Unit,
+    onToggleAutoTileScan: () -> Unit,
+    onToggleTileAxisOrder: (String) -> Unit,
+    onStitchTiledImage: (BrowserTiledImageGroup) -> Unit,
+    onCancelTileStitch: (String) -> Unit,
+    onRemoveTileGroup: (String) -> Unit,
+    onToggleDomPickMode: () -> Unit,
+    onAutoFindDomTileContainer: () -> Unit,
+    onSelectDomParent: () -> Unit,
+    onSelectDomChild: (Int) -> Unit,
+    onRefreshDomComposition: () -> Unit,
+    onClearDomSelection: () -> Unit,
+    onStitchDomComposition: () -> Unit,
+    onCancelDomStitch: () -> Unit,
+    onCaptureDomNodeRender: () -> Unit,
     onClearMediaList: () -> Unit,
     onSetMediaFilter: (BrowserMediaKind?) -> Unit,
     onMediaSearchQueryChange: (String) -> Unit,
@@ -120,7 +135,8 @@ fun BrowserInspectorPanel(
             PrimaryTabRow(selectedTabIndex = state.activeSideTab.ordinal) {
                 BrowserSideTab.entries.forEach { tab ->
                     val count = when (tab) {
-                        BrowserSideTab.MEDIA -> state.mediaCandidates.size
+                        BrowserSideTab.MEDIA -> state.mediaCandidates.size + state.tiledImageGroups.size
+                        BrowserSideTab.DOM -> state.domComposition?.tiles?.size ?: 0
                         BrowserSideTab.BOOKMARKS -> state.bookmarks.size
                         BrowserSideTab.DOWNLOADS -> state.downloads.size
                     }
@@ -147,6 +163,11 @@ fun BrowserInspectorPanel(
                         state = state,
                         onRescan = onRescanMedia,
                         onToggleLiveMonitor = onToggleLiveMonitor,
+                        onToggleAutoTileScan = onToggleAutoTileScan,
+                        onToggleTileAxisOrder = onToggleTileAxisOrder,
+                        onStitchTiledImage = onStitchTiledImage,
+                        onCancelTileStitch = onCancelTileStitch,
+                        onRemoveTileGroup = onRemoveTileGroup,
                         onClearMediaList = onClearMediaList,
                         onSetFilter = onSetMediaFilter,
                         onSearchQueryChange = onMediaSearchQueryChange,
@@ -167,6 +188,19 @@ fun BrowserInspectorPanel(
                         onProbeBulkMetadata = onProbeBulkMetadata,
                         onCopyText = onCopyText,
                         onOpenUrlInNewTab = onOpenUrlInNewTab,
+                    )
+                    BrowserSideTab.DOM -> DomInspectorTabContent(
+                        state = state,
+                        onTogglePickMode = onToggleDomPickMode,
+                        onAutoFindTileContainer = onAutoFindDomTileContainer,
+                        onSelectParent = onSelectDomParent,
+                        onSelectChild = onSelectDomChild,
+                        onRefreshComposition = onRefreshDomComposition,
+                        onClearSelection = onClearDomSelection,
+                        onStitchComposition = onStitchDomComposition,
+                        onCancelStitch = onCancelDomStitch,
+                        onCaptureNodeRender = onCaptureDomNodeRender,
+                        onCopyText = onCopyText,
                     )
                     BrowserSideTab.BOOKMARKS -> BookmarksTabContent(
                         bookmarks = state.bookmarks,

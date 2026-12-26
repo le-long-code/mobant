@@ -5,13 +5,19 @@ import com.example.data.browser.BrowserMediaKind
 import com.example.data.browser.BrowserMediaSizeFilter
 import com.example.data.browser.BrowserMediaSort
 import com.example.data.browser.BrowserMediaSource
+import com.example.data.browser.BrowserTiledImageGroup
 import com.example.data.browser.BrowserUrlAndMediaUtils
+import com.example.data.browser.DomContainerComposition
+import com.example.data.browser.DomNodeSummary
+import com.example.data.browser.DomStitchProgress
+import com.example.data.browser.TileStitchProgress
 import com.example.data.local.BrowserBookmarkEntity
 import com.example.data.local.BrowserDownloadEntity
 import com.example.data.local.TutorialStepEntity
 
 enum class BrowserSideTab(val label: String) {
     MEDIA("Media"),
+    DOM("DOM"),
     BOOKMARKS("Bookmarks"),
     DOWNLOADS("Downloads"),
 }
@@ -53,6 +59,15 @@ enum class BrowserWebAction {
     RELOAD,
     STOP,
     SCAN_MEDIA,
+    SCAN_TILES,
+    DOM_PICK_ENABLE,
+    DOM_PICK_POLL,
+    DOM_SELECT_PARENT,
+    DOM_SELECT_CHILD,
+    DOM_AUTO_FIND_CONTAINER,
+    DOM_EXTRACT_TILES,
+    DOM_CAPTURE_NODE_RENDER,
+    DOM_CLEAR_OVERLAY,
     CAPTURE_VIEWPORT,
     CAPTURE_AND_SCROLL,
     CLEAR_SESSION,
@@ -62,6 +77,7 @@ data class BrowserPendingAction(
     val tabId: String,
     val action: BrowserWebAction,
     val nonce: Long = System.nanoTime(),
+    val indexArg: Int = 0,
 )
 
 data class BrowserUiState(
@@ -94,6 +110,14 @@ data class BrowserUiState(
     val mediaSelectedOnly: Boolean = false,
     val isMediaFiltersExpanded: Boolean = false,
     val isLiveMediaMonitorEnabled: Boolean = false,
+    val isAutoTileScanEnabled: Boolean = true,
+    val tiledImageGroups: List<BrowserTiledImageGroup> = emptyList(),
+    val tileStitchProgress: Map<String, TileStitchProgress> = emptyMap(),
+    val isDomPickActive: Boolean = false,
+    val isDomBusy: Boolean = false,
+    val selectedDomNode: DomNodeSummary? = null,
+    val domComposition: DomContainerComposition? = null,
+    val domStitchProgress: DomStitchProgress? = null,
     val isProbingMetadata: Boolean = false,
     val probingMediaUrls: Set<String> = emptySet(),
     val isScanningMedia: Boolean = false,

@@ -6,6 +6,7 @@ import com.example.capture.OcrAndRedactionEngine
 import com.example.capture.PerceptualFrameHasher
 import com.example.capture.PerceptualSignature
 import com.example.core.camera.FrameOutputFormat
+import com.example.data.browser.BrowserDomInspectorUtils
 import com.example.data.browser.BrowserDownloadEngine
 import com.example.data.browser.BrowserMediaCandidate
 import com.example.data.browser.BrowserMediaKind
@@ -13,7 +14,13 @@ import com.example.data.browser.BrowserMediaMetadataProbe
 import com.example.data.browser.BrowserMediaSizeFilter
 import com.example.data.browser.BrowserMediaSort
 import com.example.data.browser.BrowserMediaSource
+import com.example.data.browser.BrowserTileEntry
+import com.example.data.browser.BrowserTiledImageGroup
+import com.example.data.browser.BrowserTiledImageUtils
 import com.example.data.browser.BrowserUrlAndMediaUtils
+import com.example.data.browser.DomContainerComposition
+import com.example.data.browser.DomNodeSummary
+import com.example.data.browser.TileAxisOrder
 import com.example.data.browser.UrlValidationResult
 import com.example.data.local.BrowserDownloadEntity
 import com.example.data.local.TutorialStepEntity
@@ -62,7 +69,14 @@ class BrowserController(
     private val lastCapturedSignatureByTutorial = ConcurrentHashMap<Long, PerceptualSignature>()
     private val pendingLiveRequests = ConcurrentLinkedQueue<BrowserMediaCandidate>()
     private val seenLiveUrlsForSession = ConcurrentHashMap.newKeySet<String>()
+    private val pendingLiveTiles = ConcurrentLinkedQueue<BrowserTileEntry>()
+    private val seenLiveTileUrlsForSession = ConcurrentHashMap.newKeySet<String>()
+    private val notifiedTileGroupIds = ConcurrentHashMap.newKeySet<String>()
+    private val activeTileStitchJobs = ConcurrentHashMap<String, Job>()
+    private var domPickPollJob: Job? = null
+    private var activeDomStitchJob: Job? = null
     private var liveFlushJob: Job? = null
+    private var tileFlushJob: Job? = null
     private var metadataProbeJob: Job? = null
 
     init {
@@ -230,6 +244,13 @@ class BrowserController(
                 activeTabId = id,
                 addressBarText = safeUrl,
                 mediaCandidates = emptyList(),
+                tiledImageGroups = emptyList(),
+                tileStitchProgress = emptyMap(),
+                isDomPickActive = false,
+                isDomBusy = false,
+                selectedDomNode = null,
+                domComposition = null,
+                domStitchProgress = null,
                 selectedMediaUrls = emptySet(),
                 mediaFilterKind = null,
                 mediaSearchQuery = "",
@@ -253,6 +274,13 @@ class BrowserController(
                 addressBarText = tab.url,
                 isAddressFocused = false,
                 mediaCandidates = emptyList(),
+                tiledImageGroups = emptyList(),
+                tileStitchProgress = emptyMap(),
+                isDomPickActive = false,
+                isDomBusy = false,
+                selectedDomNode = null,
+                domComposition = null,
+                domStitchProgress = null,
                 selectedMediaUrls = emptySet(),
                 mediaFilterKind = null,
                 mediaSearchQuery = "",
@@ -422,10 +450,487 @@ class BrowserController(
     private fun resetLiveAndProbeState() {
         pendingLiveRequests.clear()
         seenLiveUrlsForSession.clear()
+        pendingLiveTiles.clear()
+        seenLiveTileUrlsForSession.clear()
+        notifiedTileGroupIds.clear()
+        activeTileStitchJobs.values.forEach { it.cancel() }
+        activeTileStitchJobs.clear()
+        domPickPollJob?.cancel()
+        domPickPollJob = null
+        activeDomStitchJob?.cancel()
+        activeDomStitchJob = null
         liveFlushJob?.cancel()
         liveFlushJob = null
+        tileFlushJob?.cancel()
+        tileFlushJob = null
         metadataProbeJob?.cancel()
         metadataProbeJob = null
+    }
+
+    // --- DOM Inspector & Tile Container Extractor ---
+
+    fun toggleDomPickMode() {
+        val nextActive = !_state.value.isDomPickActive
+        val tabId = _state.value.activeTabId
+        domPickPollJob?.cancel()
+        domPickPollJob = null
+        if (nextActive) {
+            _state.update {
+                it.copy(
+                    isDomPickActive = true,
+                    pendingAction = BrowserPendingAction(tabId = tabId, action = BrowserWebAction.DOM_PICK_ENABLE),
+                )
+            }
+            emitMessage(UiMessage.Snackbar("Tap any tile or element on the page to inspect it."))
+            domPickPollJob = scope.launch {
+                while (true) {
+                    delay(320L)
+                    if (!_state.value.isDomPickActive) break
+                    _state.update {
+                        if (it.pendingAction == null) {
+                            it.copy(pendingAction = BrowserPendingAction(tabId = it.activeTabId, action = BrowserWebAction.DOM_PICK_POLL))
+                        } else {
+                            it
+                        }
+                    }
+                }
+            }
+        } else {
+            _state.update {
+                it.copy(
+                    isDomPickActive = false,
+                    pendingAction = BrowserPendingAction(tabId = tabId, action = BrowserWebAction.DOM_CLEAR_OVERLAY),
+                )
+            }
+        }
+    }
+
+    fun onDomPickPollResult(rawResult: String) {
+        val unwrapped = BrowserUrlAndMediaUtils.unwrapEvaluateJsString(rawResult) ?: return
+        if (unwrapped == "WAITING" || unwrapped == "null" || unwrapped.isBlank()) return
+        domPickPollJob?.cancel()
+        domPickPollJob = null
+        val node = BrowserDomInspectorUtils.parseDomNodeJson(rawResult)
+        if (node != null) {
+            _state.update {
+                it.copy(
+                    isDomPickActive = false,
+                    selectedDomNode = node,
+                    isPanelOpen = true,
+                    activeSideTab = BrowserSideTab.DOM,
+                    pendingAction = BrowserPendingAction(tabId = it.activeTabId, action = BrowserWebAction.DOM_EXTRACT_TILES),
+                )
+            }
+        } else {
+            _state.update { it.copy(isDomPickActive = false) }
+        }
+    }
+
+    fun selectDomParent() {
+        val tabId = _state.value.activeTabId
+        _state.update {
+            it.copy(
+                isDomBusy = true,
+                pendingAction = BrowserPendingAction(tabId = tabId, action = BrowserWebAction.DOM_SELECT_PARENT),
+            )
+        }
+    }
+
+    fun selectDomChild(index: Int) {
+        val tabId = _state.value.activeTabId
+        _state.update {
+            it.copy(
+                isDomBusy = true,
+                pendingAction = BrowserPendingAction(
+                    tabId = tabId,
+                    action = BrowserWebAction.DOM_SELECT_CHILD,
+                    indexArg = index,
+                ),
+            )
+        }
+    }
+
+    fun autoFindDomTileContainer() {
+        domPickPollJob?.cancel()
+        domPickPollJob = null
+        val tabId = _state.value.activeTabId
+        _state.update {
+            it.copy(
+                isDomPickActive = false,
+                isDomBusy = true,
+                isPanelOpen = true,
+                activeSideTab = BrowserSideTab.DOM,
+                pendingAction = BrowserPendingAction(tabId = tabId, action = BrowserWebAction.DOM_AUTO_FIND_CONTAINER),
+            )
+        }
+    }
+
+    fun refreshDomComposition() {
+        val tabId = _state.value.activeTabId
+        _state.update {
+            it.copy(
+                isDomBusy = true,
+                pendingAction = BrowserPendingAction(tabId = tabId, action = BrowserWebAction.DOM_EXTRACT_TILES),
+            )
+        }
+    }
+
+    fun clearDomSelection() {
+        domPickPollJob?.cancel()
+        domPickPollJob = null
+        activeDomStitchJob?.cancel()
+        activeDomStitchJob = null
+        val tabId = _state.value.activeTabId
+        _state.update {
+            it.copy(
+                isDomPickActive = false,
+                isDomBusy = false,
+                selectedDomNode = null,
+                domComposition = null,
+                domStitchProgress = null,
+                pendingAction = BrowserPendingAction(tabId = tabId, action = BrowserWebAction.DOM_CLEAR_OVERLAY),
+            )
+        }
+    }
+
+    fun onDomNodeResult(rawResult: String) {
+        val node = BrowserDomInspectorUtils.parseDomNodeJson(rawResult)
+        if (node == null) {
+            _state.update { it.copy(isDomBusy = false) }
+            emitMessage(UiMessage.Snackbar("No multi-tile container found on this page yet."))
+            return
+        }
+        _state.update {
+            it.copy(
+                selectedDomNode = node,
+                isDomBusy = false,
+                pendingAction = BrowserPendingAction(tabId = it.activeTabId, action = BrowserWebAction.DOM_EXTRACT_TILES),
+            )
+        }
+    }
+
+    fun onDomCompositionResult(rawResult: String) {
+        val comp = BrowserDomInspectorUtils.parseDomCompositionJson(rawResult)
+        _state.update {
+            it.copy(
+                domComposition = comp,
+                isDomBusy = false,
+            )
+        }
+    }
+
+    fun cancelDomStitch() {
+        activeDomStitchJob?.cancel()
+    }
+
+    fun stitchSelectedDomComposition(userAgent: String?) {
+        val comp = _state.value.domComposition ?: return
+        if (activeDomStitchJob?.isActive == true) {
+            emitMessage(UiMessage.Snackbar("Already recomposing DOM tiles…"))
+            return
+        }
+        val activeTab = _state.value.activeTab
+        val cookieHeader = if (_state.value.isPrivacyMode) {
+            null
+        } else {
+            runCatching { CookieManager.getInstance().getCookie(comp.representativeTileUrl) }.getOrNull()
+        }
+        val suggested = BrowserDomInspectorUtils.buildOutputFileName(
+            composition = comp,
+            widthPx = comp.estimatedFullWidthPx,
+            heightPx = comp.estimatedFullHeightPx,
+        )
+        val job = scope.launch {
+            val pending = browserRepository.createPendingDomDownload(
+                fileName = suggested,
+                mimeType = "image/jpeg",
+                sourceUrl = activeTab.url,
+                sourcePageUrl = activeTab.url,
+            )
+            activeDownloadJobs[pending.id] = currentCoroutineContext()[Job]!!
+            try {
+                val outcome = browserRepository.stitchDomComposition(
+                    downloadId = pending.id,
+                    composition = comp,
+                    cookieHeader = cookieHeader,
+                    userAgent = userAgent,
+                    sourcePageUrl = activeTab.url,
+                    onProgress = { progress ->
+                        _state.update { it.copy(domStitchProgress = progress) }
+                    },
+                )
+                if (outcome.status == BrowserDownloadEngine.STATUS_COMPLETED && outcome.artifactId != null) {
+                    val scaleNote = if (outcome.wasScaled) " (auto-scaled)" else ""
+                    emitMessage(
+                        UiMessage.Snackbar(
+                            text = "Saved DOM image ${outcome.widthPx}×${outcome.heightPx} (${outcome.stitchedTiles}/${outcome.totalTiles} tiles)$scaleNote",
+                            actionLabel = "Open",
+                            onAction = {
+                                onOpenDownloadedArtifact(
+                                    outcome.artifactId,
+                                    BrowserUrlAndMediaUtils.DOWNLOAD_FOLDER_NAME,
+                                    outcome.mimeType,
+                                )
+                            },
+                        ),
+                    )
+                } else if (outcome.status == BrowserDownloadEngine.STATUS_FAILED) {
+                    emitMessage(UiMessage.Snackbar("DOM recompose failed: ${outcome.errorMessage}"))
+                }
+            } catch (_: CancellationException) {
+                emitMessage(UiMessage.Snackbar("DOM tile recomposition cancelled."))
+            } finally {
+                activeDownloadJobs.remove(pending.id)
+                activeDomStitchJob = null
+                _state.update { it.copy(domStitchProgress = null) }
+            }
+        }
+        activeDomStitchJob = job
+    }
+
+    fun requestCaptureSelectedDomNodeRender() {
+        val node = _state.value.selectedDomNode ?: return
+        val tabId = _state.value.activeTabId
+        _state.update {
+            it.copy(
+                isDomBusy = true,
+                pendingAction = BrowserPendingAction(tabId = tabId, action = BrowserWebAction.DOM_CAPTURE_NODE_RENDER),
+            )
+        }
+        emitMessage(UiMessage.Snackbar("Capturing rendered <${node.tagName}> region…"))
+    }
+
+    fun onDomNodeRenderCaptured(bitmap: Bitmap?, pageUrl: String) {
+        val nodeLabel = _state.value.selectedDomNode?.displayTitle ?: "dom_node"
+        if (bitmap == null) {
+            _state.update { it.copy(isDomBusy = false) }
+            emitMessage(UiMessage.Snackbar("Could not capture DOM node render (node may be off-screen)."))
+            return
+        }
+        scope.launch {
+            try {
+                val pending = browserRepository.createPendingDomDownload(
+                    fileName = "${nodeLabel.replace(Regex("[^A-Za-z0-9._-]+"), "_")}_${bitmap.width}x${bitmap.height}.png",
+                    mimeType = "image/png",
+                    sourceUrl = pageUrl,
+                    sourcePageUrl = pageUrl,
+                )
+                val outcome = browserRepository.saveDomNodeRender(
+                    downloadId = pending.id,
+                    bitmap = bitmap,
+                    nodeLabel = nodeLabel,
+                    sourcePageUrl = pageUrl,
+                )
+                if (outcome.status == BrowserDownloadEngine.STATUS_COMPLETED && outcome.artifactId != null) {
+                    emitMessage(
+                        UiMessage.Snackbar(
+                            text = "Saved node render ${outcome.widthPx}×${outcome.heightPx}",
+                            actionLabel = "Open",
+                            onAction = {
+                                onOpenDownloadedArtifact(
+                                    outcome.artifactId,
+                                    BrowserUrlAndMediaUtils.DOWNLOAD_FOLDER_NAME,
+                                    outcome.mimeType,
+                                )
+                            },
+                        ),
+                    )
+                } else {
+                    emitMessage(UiMessage.Snackbar("Failed to save node render: ${outcome.errorMessage}"))
+                }
+            } finally {
+                if (!bitmap.isRecycled) bitmap.recycle()
+                _state.update { it.copy(isDomBusy = false) }
+            }
+        }
+    }
+
+    fun toggleAutoTileScan() {
+        val nextEnabled = !_state.value.isAutoTileScanEnabled
+        _state.update { it.copy(isAutoTileScanEnabled = nextEnabled) }
+        if (nextEnabled) {
+            triggerAction(BrowserWebAction.SCAN_TILES)
+            emitMessage(UiMessage.Snackbar("Auto tile scan ON: detecting tile_NNxNN_NNNNN images automatically."))
+        } else {
+            pendingLiveTiles.clear()
+            tileFlushJob?.cancel()
+            tileFlushJob = null
+            emitMessage(UiMessage.Snackbar("Auto tile scan paused."))
+        }
+    }
+
+    fun onLiveTileRequest(url: String) {
+        if (!_state.value.isAutoTileScanEnabled) return
+        if (pendingLiveTiles.size >= BrowserTiledImageUtils.MAX_TOTAL_BUFFERED_TILES) return
+        if (url in seenLiveTileUrlsForSession) return
+        val tile = BrowserTiledImageUtils.parseTileUrl(
+            url = url,
+            source = BrowserMediaSource.LIVE,
+        ) ?: return
+        if (!seenLiveTileUrlsForSession.add(tile.url)) return
+        pendingLiveTiles.add(tile)
+        scheduleTileFlush()
+    }
+
+    fun onTileScanResult(rawJsResult: String) {
+        val parsedCandidates = BrowserUrlAndMediaUtils.parseMediaCandidatesJson(rawJsResult)
+        if (parsedCandidates.isEmpty()) return
+        val tiles = parsedCandidates.mapNotNull { candidate ->
+            BrowserTiledImageUtils.parseTileUrl(
+                url = candidate.url,
+                source = BrowserMediaSource.DOM,
+                nowMs = candidate.discoveredAtMs,
+            )
+        }
+        if (tiles.isEmpty()) return
+        tiles.forEach { seenLiveTileUrlsForSession.add(it.url) }
+        mergeIncomingTiles(tiles, notifyIfPanelClosed = _state.value.isAutoTileScanEnabled)
+    }
+
+    private fun scheduleTileFlush() {
+        if (tileFlushJob?.isActive == true) return
+        tileFlushJob = scope.launch {
+            delay(250L)
+            val batch = mutableListOf<BrowserTileEntry>()
+            while (batch.size < 160) {
+                val next = pendingLiveTiles.poll() ?: break
+                batch.add(next)
+            }
+            if (batch.isNotEmpty()) {
+                mergeIncomingTiles(batch, notifyIfPanelClosed = true)
+            }
+            tileFlushJob = null
+            if (pendingLiveTiles.isNotEmpty()) {
+                scheduleTileFlush()
+            }
+        }
+    }
+
+    private fun mergeIncomingTiles(
+        incoming: List<BrowserTileEntry>,
+        notifyIfPanelClosed: Boolean,
+    ) {
+        var newlyDiscovered: BrowserTiledImageGroup? = null
+        _state.update { state ->
+            val previousIds = state.tiledImageGroups.map { it.groupId }.toSet()
+            val merged = BrowserTiledImageUtils.mergeTilesIntoGroups(
+                existingGroups = state.tiledImageGroups,
+                incomingTiles = incoming,
+            )
+            if (notifyIfPanelClosed && !state.isPanelOpen) {
+                newlyDiscovered = merged.firstOrNull {
+                    it.groupId !in previousIds && notifiedTileGroupIds.add(it.groupId)
+                }
+            } else {
+                merged.forEach { notifiedTileGroupIds.add(it.groupId) }
+            }
+            state.copy(tiledImageGroups = merged)
+        }
+        newlyDiscovered?.let { group ->
+            val tileLabel = if (group.tiles.size == 1) "1 tile" else "${group.tiles.size} tiles"
+            emitMessage(
+                UiMessage.Snackbar(
+                    text = "Detected tiled image ($tileLabel, ${group.gridCols}×${group.gridRows})",
+                    actionLabel = "Open",
+                    onAction = { setPanelOpen(true, BrowserSideTab.MEDIA) },
+                ),
+            )
+        }
+    }
+
+    fun toggleTiledImageAxisOrder(groupId: String) {
+        _state.update { state ->
+            state.copy(
+                tiledImageGroups = state.tiledImageGroups.map { group ->
+                    if (group.groupId == groupId) {
+                        group.copy(axisOrder = group.axisOrder.toggle())
+                    } else {
+                        group
+                    }
+                },
+            )
+        }
+    }
+
+    fun removeTiledImageGroup(groupId: String) {
+        activeTileStitchJobs.remove(groupId)?.cancel()
+        _state.update { state ->
+            val target = state.tiledImageGroups.firstOrNull { it.groupId == groupId }
+            target?.tiles?.forEach { seenLiveTileUrlsForSession.remove(it.url) }
+            notifiedTileGroupIds.remove(groupId)
+            state.copy(
+                tiledImageGroups = state.tiledImageGroups.filterNot { it.groupId == groupId },
+                tileStitchProgress = state.tileStitchProgress - groupId,
+            )
+        }
+    }
+
+    fun cancelTileStitch(groupId: String) {
+        activeTileStitchJobs[groupId]?.cancel()
+    }
+
+    fun stitchTiledImage(group: BrowserTiledImageGroup, userAgent: String?) {
+        if (activeTileStitchJobs[group.groupId]?.isActive == true) {
+            emitMessage(UiMessage.Snackbar("Already stitching this image…"))
+            return
+        }
+        val activeTab = _state.value.activeTab
+        val cookieHeader = if (_state.value.isPrivacyMode) {
+            null
+        } else {
+            runCatching { CookieManager.getInstance().getCookie(group.representativeTileUrl) }.getOrNull()
+        }
+
+        val job = scope.launch {
+            val pending = browserRepository.createPendingTileDownload(
+                group = group,
+                sourcePageUrl = activeTab.url,
+            )
+            activeDownloadJobs[pending.id] = currentCoroutineContext()[Job]!!
+            try {
+                val outcome = browserRepository.stitchTiledImage(
+                    downloadId = pending.id,
+                    group = group,
+                    cookieHeader = cookieHeader,
+                    userAgent = userAgent,
+                    sourcePageUrl = activeTab.url,
+                    onProgress = { progress ->
+                        _state.update { state ->
+                            state.copy(
+                                tileStitchProgress = state.tileStitchProgress + (group.groupId to progress),
+                            )
+                        }
+                    },
+                )
+                if (outcome.status == BrowserDownloadEngine.STATUS_COMPLETED && outcome.artifactId != null) {
+                    val scaleNote = if (outcome.wasScaled) " (scaled)" else ""
+                    emitMessage(
+                        UiMessage.Snackbar(
+                            text = "Saved ${outcome.widthPx}×${outcome.heightPx} (${outcome.stitchedTiles}/${outcome.totalTiles} tiles)$scaleNote",
+                            actionLabel = "Open",
+                            onAction = {
+                                onOpenDownloadedArtifact(
+                                    outcome.artifactId,
+                                    BrowserUrlAndMediaUtils.DOWNLOAD_FOLDER_NAME,
+                                    outcome.mimeType,
+                                )
+                            },
+                        ),
+                    )
+                } else if (outcome.status == BrowserDownloadEngine.STATUS_FAILED) {
+                    emitMessage(UiMessage.Snackbar("Tile stitch failed: ${outcome.errorMessage}"))
+                }
+            } catch (_: CancellationException) {
+                emitMessage(UiMessage.Snackbar("Tile stitching cancelled."))
+            } finally {
+                activeDownloadJobs.remove(pending.id)
+                activeTileStitchJobs.remove(group.groupId)
+                _state.update { state ->
+                    state.copy(tileStitchProgress = state.tileStitchProgress - group.groupId)
+                }
+            }
+        }
+        activeTileStitchJobs[group.groupId] = job
     }
 
     fun toggleLiveMediaMonitor() {
@@ -446,6 +951,14 @@ class BrowserController(
     }
 
     fun onLiveMediaRequest(url: String, method: String?, acceptHeader: String?) {
+        // Route matching tile requests into the dedicated grouped tile queue before the 400-item cap.
+        if (_state.value.isAutoTileScanEnabled && url.contains("tile_", ignoreCase = true)) {
+            val tile = BrowserTiledImageUtils.parseTileUrl(url, BrowserMediaSource.LIVE)
+            if (tile != null) {
+                onLiveTileRequest(url)
+                return
+            }
+        }
         val current = _state.value
         if (!current.isLiveMediaMonitorEnabled) return
         if (current.mediaCandidates.size + pendingLiveRequests.size >= BrowserUrlAndMediaUtils.MAX_MEDIA_CANDIDATES) return
@@ -493,6 +1006,8 @@ class BrowserController(
         _state.update {
             it.copy(
                 mediaCandidates = emptyList(),
+                tiledImageGroups = emptyList(),
+                tileStitchProgress = emptyMap(),
                 selectedMediaUrls = emptySet(),
                 mediaFilterKind = null,
                 mediaSearchQuery = "",
@@ -507,7 +1022,25 @@ class BrowserController(
     }
 
     fun onMediaScanResult(rawJsResult: String) {
-        val candidates = BrowserUrlAndMediaUtils.parseMediaCandidatesJson(rawJsResult)
+        val allCandidates = BrowserUrlAndMediaUtils.parseMediaCandidatesJson(rawJsResult)
+        val tileEntries = mutableListOf<BrowserTileEntry>()
+        val candidates = mutableListOf<BrowserMediaCandidate>()
+        for (item in allCandidates) {
+            val tile = if (item.url.contains("tile_", ignoreCase = true)) {
+                BrowserTiledImageUtils.parseTileUrl(item.url, BrowserMediaSource.DOM, item.discoveredAtMs)
+            } else {
+                null
+            }
+            if (tile != null) {
+                tileEntries.add(tile)
+                seenLiveTileUrlsForSession.add(tile.url)
+            } else {
+                candidates.add(item)
+            }
+        }
+        if (tileEntries.isNotEmpty()) {
+            mergeIncomingTiles(tileEntries, notifyIfPanelClosed = false)
+        }
         candidates.forEach { seenLiveUrlsForSession.add(it.url) }
         _state.update { state ->
             val baseList = if (state.isLiveMediaMonitorEnabled) {
@@ -525,7 +1058,9 @@ class BrowserController(
                 selectedMediaUrls = state.selectedMediaUrls.intersect(merged.map { it.url }.toSet()),
             )
         }
-        if (candidates.isEmpty() && _state.value.mediaCandidates.isEmpty()) {
+        if (candidates.isEmpty() && tileEntries.isEmpty() &&
+            _state.value.mediaCandidates.isEmpty() && _state.value.tiledImageGroups.isEmpty()
+        ) {
             emitMessage(UiMessage.Snackbar("No downloadable media links found on this page."))
         }
     }
