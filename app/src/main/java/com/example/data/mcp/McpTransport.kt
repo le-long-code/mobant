@@ -32,6 +32,11 @@ sealed class McpTransportException(message: String, cause: Throwable? = null) : 
     class Cancelled(
         message: String = "MCP request was cancelled.",
     ) : McpTransportException(message)
+
+    class HostKeyVerificationRequired(
+        val prompt: com.example.data.remote.TofuPromptState,
+        message: String = "SSH host key verification required for ${prompt.incoming.hostPortKey}.",
+    ) : McpTransportException(message)
 }
 
 /**
