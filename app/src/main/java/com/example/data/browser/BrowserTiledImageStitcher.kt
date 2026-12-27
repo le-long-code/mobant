@@ -17,6 +17,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
+import com.example.core.session.SessionDefaults
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -61,6 +62,8 @@ class BrowserTiledImageStitcher(
     private val artifactDao: WorkspaceArtifactDao,
     private val downloadDao: BrowserDownloadDao,
     private val client: OkHttpClient = defaultClient(),
+    private val workspaceIdProvider: () -> Long = { SessionDefaults.DEFAULT_WORKSPACE_ID },
+    private val ownerUserIdProvider: () -> Long = { SessionDefaults.DEFAULT_USER_ID },
 ) {
     suspend fun stitchAndSave(
         downloadId: Long,
@@ -292,6 +295,8 @@ class BrowserTiledImageStitcher(
             val scaledNote = if (wasScaled) " (scaled from ${fullWidth}×${fullHeight})" else ""
             val artifactId = artifactDao.insert(
                 WorkspaceArtifactEntity(
+                    workspaceId = workspaceIdProvider(),
+                    ownerUserId = ownerUserIdProvider(),
                     name = targetFile.name,
                     folderName = BrowserUrlAndMediaUtils.DOWNLOAD_FOLDER_NAME,
                     relativePath = relPath,

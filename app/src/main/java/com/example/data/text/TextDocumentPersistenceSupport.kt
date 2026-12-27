@@ -1,5 +1,6 @@
 package com.example.data.text
 
+import com.example.core.session.SessionDefaults
 import com.example.data.local.TextDocumentEntity
 import com.example.data.local.WorkspaceArtifactEntity
 
@@ -54,8 +55,12 @@ internal fun buildLoadedTextDocumentRecord(
     isReadOnly: Boolean,
     validDraft: String?,
     now: Long,
+    workspaceId: Long = existing?.workspaceId ?: SessionDefaults.DEFAULT_WORKSPACE_ID,
+    ownerUserId: Long = existing?.ownerUserId ?: SessionDefaults.DEFAULT_USER_ID,
 ): TextDocumentEntity = TextDocumentEntity(
     sourceKey = sourceKey,
+    workspaceId = workspaceId,
+    ownerUserId = ownerUserId,
     sourceType = sourceType.name,
     uriOrPath = uriOrPath,
     displayName = displayName,
@@ -110,8 +115,12 @@ internal fun buildSavedTextDocumentEntity(
     cursorIndex: Int,
     textLength: Int,
     now: Long,
+    workspaceId: Long = SessionDefaults.DEFAULT_WORKSPACE_ID,
+    ownerUserId: Long = SessionDefaults.DEFAULT_USER_ID,
 ): TextDocumentEntity = TextDocumentEntity(
     sourceKey = document.sourceKey,
+    workspaceId = workspaceId,
+    ownerUserId = ownerUserId,
     sourceType = document.sourceType.name,
     uriOrPath = document.uriOrPath,
     displayName = document.displayName,

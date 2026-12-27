@@ -280,9 +280,12 @@ class SlideLevelAndCropExportTest {
 
 private object DummyArtifactDao : WorkspaceArtifactDao {
     override fun observeAll() = throw UnsupportedOperationException()
+    override fun observeForWorkspace(workspaceId: Long) = throw UnsupportedOperationException()
     override suspend fun getById(id: Long) = null
     override suspend fun getByRelativePath(relativePath: String) = null
+    override suspend fun getByWorkspaceAndRelativePath(workspaceId: Long, relativePath: String) = null
     override suspend fun count() = 0
+    override suspend fun countForWorkspace(workspaceId: Long) = 0
     override suspend fun insert(artifact: com.example.data.local.WorkspaceArtifactEntity) = 0L
     override suspend fun update(artifact: com.example.data.local.WorkspaceArtifactEntity) = Unit
     override suspend fun deleteById(id: Long) = Unit
@@ -290,6 +293,8 @@ private object DummyArtifactDao : WorkspaceArtifactDao {
 
 private object DummyHandoffDao : HandoffEventDao {
     override fun observeRecent() = throw UnsupportedOperationException()
+    override fun observeRecentForWorkspace(workspaceId: Long) = throw UnsupportedOperationException()
     override suspend fun insert(event: com.example.data.local.HandoffEventEntity) = Unit
     override suspend fun clearAll() = Unit
+    override suspend fun clearForWorkspace(workspaceId: Long) = Unit
 }

@@ -32,7 +32,7 @@ class RemoteServersController(
     private val onNotify: (String) -> Unit,
     private val onHandoffLogged: suspend (from: String, to: String, action: String, artifactName: String) -> Unit,
 ) : com.example.core.miniapp.MiniAppController<RemoteServersUiState> {
-    val repository = RemoteRepository(context)
+    val repository = RemoteRepository(context, sessionManager = mobantRepository.sessionManager)
     private val sshEngine = SshSftpEngine()
     private val httpsEngine = HttpsClientEngine()
 

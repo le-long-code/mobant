@@ -174,6 +174,38 @@ class RemoteSecretVault(
         }
     }
 
+    fun listAliasesWithPrefix(prefix: String): List<String> {
+        if (prefix.isBlank()) return emptyList()
+        return synchronized(lock) {
+            val root = readVaultJsonLocked()
+            val out = mutableListOf<String>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                if (key.startsWith(prefix)) out.add(key)
+            }
+            out
+        }
+    }
+
+    fun deleteAliasesWithPrefix(prefix: String): Int {
+        if (prefix.isBlank()) return 0
+        return synchronized(lock) {
+            val root = readVaultJsonLocked()
+            val toRemove = mutableListOf<String>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                if (key.startsWith(prefix)) toRemove.add(key)
+            }
+            if (toRemove.isNotEmpty()) {
+                toRemove.forEach { root.remove(it) }
+                writeVaultJsonAtomicLocked(root)
+            }
+            toRemove.size
+        }
+    }
+
     private fun readVaultJsonLocked(): JSONObject {
         if (!vaultFile.exists()) return JSONObject()
         return try {
@@ -210,5 +242,23 @@ class RemoteSecretVault(
 
     companion object {
         const val VAULT_FILE_NAME = "remote_secrets_vault.json"
+
+        fun userPrefix(userId: Long): String = "u:$userId:"
+
+        fun workspacePrefix(userId: Long, workspaceId: Long): String = "u:$userId:w:$workspaceId:"
+
+        fun scopedAlias(
+            userId: Long,
+            workspaceId: Long?,
+            entryUid: String = UUID.randomUUID().toString(),
+        ): String {
+            val safeUid = entryUid.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "")
+                .ifEmpty { UUID.randomUUID().toString() }
+            return if (workspaceId != null) {
+                "u:$userId:w:$workspaceId:s:$safeUid"
+            } else {
+                "u:$userId:global:s:$safeUid"
+            }
+        }
     }
 }

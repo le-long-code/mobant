@@ -19,6 +19,7 @@ import com.example.data.local.TutorialStepEntity
 import com.example.data.local.WorkspaceArtifactDao
 import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.storage.WorkspaceStorageEngine
+import com.example.core.session.SessionDefaults
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +31,8 @@ internal class TutorialPdfRepoDelegate(
     private val artifactDao: WorkspaceArtifactDao,
     private val handoffEventDao: HandoffEventDao,
     private val storageEngine: WorkspaceStorageEngine,
+    private val workspaceIdProvider: () -> Long = { SessionDefaults.DEFAULT_WORKSPACE_ID },
+    private val ownerUserIdProvider: () -> Long = { SessionDefaults.DEFAULT_USER_ID },
 ) {
     suspend fun commitPdfImport(
         inspection: PdfImportInspection,
@@ -89,6 +92,8 @@ internal class TutorialPdfRepoDelegate(
                 storageEngine.ensureTutorialSessionDir(sessionFolder)
                 val preserveManifestIdentity = manifest != null && !isBranchNewCopy
                 val newEntity = TutorialProjectEntity(
+                    workspaceId = workspaceIdProvider(),
+                    ownerUserId = ownerUserIdProvider(),
                     title = cleanTitle,
                     targetAppName = cleanTargetApp,
                     sessionFolder = sessionFolder,
@@ -255,6 +260,8 @@ internal class TutorialPdfRepoDelegate(
         }
         handoffEventDao.insert(
             HandoffEventEntity(
+                workspaceId = targetProject.workspaceId,
+                ownerUserId = targetProject.ownerUserId,
                 fromMiniApp = if (inspection.isMobantRepoPdf) "PDF Repo" else "PDF Import",
                 toMiniApp = "Tutorials",
                 actionLabel = actionDesc,
@@ -304,6 +311,8 @@ internal class TutorialPdfRepoDelegate(
         }
         val artifactId = artifactDao.insert(
             WorkspaceArtifactEntity(
+                workspaceId = workspaceIdProvider(),
+                ownerUserId = ownerUserIdProvider(),
                 name = dest.name,
                 folderName = WorkspaceStorageEngine.FOLDER_TUTORIALS,
                 relativePath = relPath,

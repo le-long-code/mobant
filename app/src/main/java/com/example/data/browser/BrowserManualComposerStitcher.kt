@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import com.example.core.session.SessionDefaults
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -44,6 +45,8 @@ class BrowserManualComposerStitcher(
     private val artifactDao: WorkspaceArtifactDao,
     private val downloadDao: BrowserDownloadDao,
     private val client: OkHttpClient = defaultClient(),
+    private val workspaceIdProvider: () -> Long = { SessionDefaults.DEFAULT_WORKSPACE_ID },
+    private val ownerUserIdProvider: () -> Long = { SessionDefaults.DEFAULT_USER_ID },
 ) {
     suspend fun stitchSession(
         downloadId: Long,
@@ -295,6 +298,8 @@ class BrowserManualComposerStitcher(
             val rotNote = if (rotNotes.isNotEmpty()) " • transforms: ${rotNotes.joinToString(", ")}" else ""
             val artifactId = artifactDao.insert(
                 WorkspaceArtifactEntity(
+                    workspaceId = workspaceIdProvider(),
+                    ownerUserId = ownerUserIdProvider(),
                     name = targetFile.name,
                     folderName = BrowserUrlAndMediaUtils.DOWNLOAD_FOLDER_NAME,
                     relativePath = relPath,

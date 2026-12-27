@@ -340,6 +340,8 @@ internal class TutorialStepOperationsDelegate(
         ) ?: return@withContext null
         val artifactId = artifactDao.insert(
             WorkspaceArtifactEntity(
+                workspaceId = project.workspaceId,
+                ownerUserId = project.ownerUserId,
                 name = saved.displayName,
                 folderName = WorkspaceStorageEngine.FOLDER_TUTORIALS,
                 relativePath = saved.relativePath,
@@ -411,6 +413,8 @@ internal class TutorialStepOperationsDelegate(
 
             val artifactId = artifactDao.insert(
                 WorkspaceArtifactEntity(
+                    workspaceId = project.workspaceId,
+                    ownerUserId = project.ownerUserId,
                     name = saved.displayName,
                     folderName = WorkspaceStorageEngine.FOLDER_TUTORIALS,
                     relativePath = saved.relativePath,

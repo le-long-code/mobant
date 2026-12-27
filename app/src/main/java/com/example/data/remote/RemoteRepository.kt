@@ -1,6 +1,8 @@
 package com.example.data.remote
 
 import android.content.Context
+import com.example.core.session.SessionDefaults
+import com.example.core.session.SessionManager
 import com.example.data.local.HttpsPresetEntity
 import com.example.data.local.MobantDatabase
 import com.example.data.local.RemoteActivityLogEntity
@@ -8,9 +10,17 @@ import com.example.data.local.RemoteServerEntity
 import com.example.data.local.SshSnippetEntity
 import com.example.data.local.TrustedHostKeyEntity
 import java.util.UUID
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 
-class RemoteRepository(context: Context) {
+@OptIn(ExperimentalCoroutinesApi::class)
+class RemoteRepository(
+    context: Context,
+    private val sessionManager: SessionManager? = null,
+) {
 
     private val db = MobantDatabase.getInstance(context)
     private val serverDao = db.remoteServerDao()
@@ -21,7 +31,20 @@ class RemoteRepository(context: Context) {
 
     val secretVault = RemoteSecretVault(context)
 
-    val servers: Flow<List<RemoteServerEntity>> = serverDao.observeAll()
+    private fun activeWorkspaceId(): Long =
+        sessionManager?.activeSession?.value?.activeWorkspace?.id ?: SessionDefaults.DEFAULT_WORKSPACE_ID
+
+    private fun activeUserId(): Long =
+        sessionManager?.activeSession?.value?.activeUser?.id ?: SessionDefaults.DEFAULT_USER_ID
+
+    val servers: Flow<List<RemoteServerEntity>> = if (sessionManager == null) {
+        serverDao.observeAll()
+    } else {
+        sessionManager.activeSession
+            .map { it.activeWorkspace?.id ?: SessionDefaults.DEFAULT_WORKSPACE_ID }
+            .distinctUntilChanged()
+            .flatMapLatest { workspaceId -> serverDao.observeForWorkspace(workspaceId) }
+    }
     val trustedHostKeys: Flow<List<TrustedHostKeyEntity>> = hostKeyDao.observeAll()
     val allSnippets: Flow<List<SshSnippetEntity>> = snippetDao.observeAll()
     val allHttpsPresets: Flow<List<HttpsPresetEntity>> = httpsPresetDao.observeAll()
@@ -72,7 +95,16 @@ class RemoteRepository(context: Context) {
 
     suspend fun saveServer(draft: RemoteServerDraft): RemoteServerEntity {
         val now = System.currentTimeMillis()
-        val alias = draft.existingSecretAlias.ifBlank { UUID.randomUUID().toString() }
+        val workspaceId = activeWorkspaceId()
+        val userId = activeUserId()
+        val existingServer = draft.existingId?.takeIf { it > 0L }?.let { serverDao.getById(it) }
+        val alias = draft.existingSecretAlias.ifBlank {
+            RemoteSecretVault.scopedAlias(
+                userId = existingServer?.ownerUserId ?: userId,
+                workspaceId = existingServer?.workspaceId ?: workspaceId,
+                entryUid = UUID.randomUUID().toString(),
+            )
+        }
         val shouldWriteSecret = !draft.keepExistingSecret && draft.authMethod != RemoteAuthMethod.NONE
         val storedAlias = if (shouldWriteSecret) {
             val payload = RemoteSecretPayload(
@@ -98,6 +130,8 @@ class RemoteRepository(context: Context) {
 
         val entity = RemoteServerEntity(
             id = draft.existingId ?: 0L,
+            workspaceId = existingServer?.workspaceId ?: workspaceId,
+            ownerUserId = existingServer?.ownerUserId ?: userId,
             name = draft.name.trim(),
             host = draft.host.trim(),
             sshPort = draft.sshPortText.trim().toIntOrNull()?.coerceIn(1, 65535) ?: 22,

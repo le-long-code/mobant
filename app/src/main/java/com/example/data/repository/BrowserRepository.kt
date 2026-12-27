@@ -25,55 +25,95 @@ import com.example.data.browser.ReferenceMatchResult
 import com.example.data.browser.SavedDomRenderReference
 import java.io.File
 import kotlinx.coroutines.flow.first
+import com.example.core.session.SessionDefaults
+import com.example.core.session.SessionManager
 import com.example.data.local.BrowserBookmarkEntity
 import com.example.data.local.BrowserDownloadEntity
 import com.example.data.local.MobantDatabase
 import com.example.data.storage.WorkspaceStorageEngine
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 /**
  * Repository encapsulating Room bookmarks/downloads persistence and OkHttp media streaming
  * for the Browser mini-app.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class BrowserRepository(
     context: Context,
     database: MobantDatabase = MobantDatabase.getInstance(context),
-    val storageEngine: WorkspaceStorageEngine = WorkspaceStorageEngine(context),
+    private val sessionManager: SessionManager? = null,
+    val storageEngine: WorkspaceStorageEngine = WorkspaceStorageEngine(context) {
+        sessionManager?.activeSession?.value?.activeWorkspace?.storageSubdir.orEmpty()
+    },
 ) {
     private val appContext = context.applicationContext
     private val bookmarkDao = database.browserBookmarkDao()
     private val downloadDao = database.browserDownloadDao()
     private val artifactDao = database.artifactDao()
+
+    private fun activeWorkspaceId(): Long =
+        sessionManager?.activeSession?.value?.activeWorkspace?.id ?: SessionDefaults.DEFAULT_WORKSPACE_ID
+
+    private fun activeUserId(): Long =
+        sessionManager?.activeSession?.value?.activeUser?.id ?: SessionDefaults.DEFAULT_USER_ID
+
     private val downloadEngine = BrowserDownloadEngine(
         storageEngine = storageEngine,
         artifactDao = artifactDao,
         downloadDao = downloadDao,
+        workspaceIdProvider = ::activeWorkspaceId,
+        ownerUserIdProvider = ::activeUserId,
     )
     private val tiledImageStitcher = BrowserTiledImageStitcher(
         storageEngine = storageEngine,
         artifactDao = artifactDao,
         downloadDao = downloadDao,
+        workspaceIdProvider = ::activeWorkspaceId,
+        ownerUserIdProvider = ::activeUserId,
     )
     private val domTileStitcher = BrowserDomTileStitcher(
         storageEngine = storageEngine,
         artifactDao = artifactDao,
         downloadDao = downloadDao,
+        workspaceIdProvider = ::activeWorkspaceId,
+        ownerUserIdProvider = ::activeUserId,
     )
     private val manualComposerStitcher = BrowserManualComposerStitcher(
         storageEngine = storageEngine,
         artifactDao = artifactDao,
         downloadDao = downloadDao,
+        workspaceIdProvider = ::activeWorkspaceId,
+        ownerUserIdProvider = ::activeUserId,
     )
     private val preferencesStore = MobantPreferencesStore(context.applicationContext)
 
-    val bookmarks: Flow<List<BrowserBookmarkEntity>> = bookmarkDao.observeAll()
-    val downloads: Flow<List<BrowserDownloadEntity>> = downloadDao.observeAll()
+    val bookmarks: Flow<List<BrowserBookmarkEntity>> = if (sessionManager == null) {
+        bookmarkDao.observeAll()
+    } else {
+        sessionManager.activeSession
+            .map { it.activeWorkspace?.id ?: SessionDefaults.DEFAULT_WORKSPACE_ID }
+            .distinctUntilChanged()
+            .flatMapLatest { workspaceId -> bookmarkDao.observeForWorkspace(workspaceId) }
+    }
+    val downloads: Flow<List<BrowserDownloadEntity>> = if (sessionManager == null) {
+        downloadDao.observeAll()
+    } else {
+        sessionManager.activeSession
+            .map { it.activeWorkspace?.id ?: SessionDefaults.DEFAULT_WORKSPACE_ID }
+            .distinctUntilChanged()
+            .flatMapLatest { workspaceId -> downloadDao.observeForWorkspace(workspaceId) }
+    }
     val tilePatternPresets: Flow<List<TilePatternPreset>> = preferencesStore.tilePatternPresets
 
     suspend fun toggleBookmark(url: String, title: String): Boolean = withContext(Dispatchers.IO) {
-        val existing = bookmarkDao.getByUrl(url)
+        val workspaceId = activeWorkspaceId()
+        val existing = bookmarkDao.getByUrlInWorkspace(workspaceId, url)
         if (existing != null) {
             bookmarkDao.deleteById(existing.id)
             false
@@ -81,6 +121,8 @@ class BrowserRepository(
             val now = System.currentTimeMillis()
             bookmarkDao.upsert(
                 BrowserBookmarkEntity(
+                    workspaceId = workspaceId,
+                    ownerUserId = activeUserId(),
                     url = url,
                     title = title.trim().ifEmpty { BrowserUrlAndMediaUtils.displayHostFor(url) },
                     createdAtEpochMs = now,
@@ -93,11 +135,14 @@ class BrowserRepository(
 
     suspend fun saveBookmark(url: String, title: String, folder: String = "General") =
         withContext(Dispatchers.IO) {
-            val existing = bookmarkDao.getByUrl(url)
+            val workspaceId = activeWorkspaceId()
+            val existing = bookmarkDao.getByUrlInWorkspace(workspaceId, url)
             val now = System.currentTimeMillis()
             bookmarkDao.upsert(
                 BrowserBookmarkEntity(
                     id = existing?.id ?: 0L,
+                    workspaceId = workspaceId,
+                    ownerUserId = existing?.ownerUserId ?: activeUserId(),
                     url = url,
                     title = title.trim().ifEmpty { BrowserUrlAndMediaUtils.displayHostFor(url) },
                     folder = folder.trim().ifEmpty { "General" },
@@ -126,6 +171,8 @@ class BrowserRepository(
         )
         val (_, resolvedMime) = BrowserUrlAndMediaUtils.inferArtifactKindAndMime(safeName, mimeTypeHint)
         val entity = BrowserDownloadEntity(
+            workspaceId = activeWorkspaceId(),
+            ownerUserId = activeUserId(),
             url = url,
             fileName = safeName,
             mimeType = resolvedMime,
@@ -173,6 +220,8 @@ class BrowserRepository(
             mimeType = "image/jpeg",
         )
         val entity = BrowserDownloadEntity(
+            workspaceId = activeWorkspaceId(),
+            ownerUserId = activeUserId(),
             url = group.baseDirUrl,
             fileName = safeName,
             mimeType = "image/jpeg",
@@ -211,6 +260,8 @@ class BrowserRepository(
             mimeType = mimeType,
         )
         val entity = BrowserDownloadEntity(
+            workspaceId = activeWorkspaceId(),
+            ownerUserId = activeUserId(),
             url = sourceUrl,
             fileName = safeName,
             mimeType = mimeType,
@@ -294,13 +345,8 @@ class BrowserRepository(
 
     fun resolveSafeWorkspaceFile(relativePath: String): File? {
         if (relativePath.isBlank()) return null
-        val rootCanonical = storageEngine.rootDir.canonicalFile
-        val target = File(storageEngine.rootDir, relativePath).canonicalFile
-        return if (target.path.startsWith(rootCanonical.path + File.separator) && target.exists() && target.isFile) {
-            target
-        } else {
-            null
-        }
+        val target = runCatching { storageEngine.resolveFile(relativePath) }.getOrNull() ?: return null
+        return target.takeIf { it.exists() && it.isFile }
     }
 
     suspend fun importReferenceImageFromUri(uri: Uri, sourcePageUrl: String): SavedDomRenderReference? =
@@ -351,6 +397,6 @@ class BrowserRepository(
     }
 
     suspend fun clearCompletedDownloads() = withContext(Dispatchers.IO) {
-        downloadDao.clearCompleted()
+        downloadDao.clearCompletedForWorkspace(activeWorkspaceId())
     }
 }

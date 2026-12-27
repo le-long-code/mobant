@@ -20,13 +20,24 @@ import com.example.data.storage.SafFolderManager
 import com.example.data.storage.WorkspaceStorageEngine
 import com.example.data.storage.ZipArchiveSummary
 import com.example.data.storage.ZipExtractionResult
+import com.example.core.session.SessionDefaults
+import com.example.core.session.SessionManager
+import com.example.core.session.WorkspaceSummary
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
-class MobantRepository(private val context: Context) {
+@OptIn(ExperimentalCoroutinesApi::class)
+class MobantRepository(
+    private val context: Context,
+    val sessionManager: SessionManager? = null,
+) {
 
     private val database = MobantDatabase.getInstance(context)
     private val artifactDao = database.artifactDao()
@@ -35,22 +46,67 @@ class MobantRepository(private val context: Context) {
     private val imageEditRecipeDao = database.imageEditRecipeDao()
     private val pdfEditRecipeDao = database.pdfEditRecipeDao()
 
-    val storageEngine = WorkspaceStorageEngine(context)
+    val storageEngine = WorkspaceStorageEngine(context) {
+        sessionManager?.activeSession?.value?.activeWorkspace?.storageSubdir.orEmpty()
+    }
     val safFolderManager = SafFolderManager(context)
     private val prefsStore = MobantPreferencesStore(context)
     private val archiveDelegate = MobantArchiveDelegate(
         context = context,
         artifactDao = artifactDao,
         storageEngine = storageEngine,
+        workspaceIdProvider = ::activeWorkspaceId,
+        ownerUserIdProvider = ::activeUserId,
     )
 
-    val artifacts: Flow<List<WorkspaceArtifactEntity>> = artifactDao.observeAll()
-    val pinnedFolders: Flow<List<PinnedFolderEntity>> = pinnedFolderDao.observeAll()
-    val recentHandoffs: Flow<List<HandoffEventEntity>> = handoffEventDao.observeRecent()
-    val editedRecipeKeys: Flow<Set<String>> = imageEditRecipeDao.observeAll().map { list ->
+    val activeWorkspaceIdFlow: Flow<Long> = sessionManager?.activeSession
+        ?.map { it.activeWorkspace?.id ?: SessionDefaults.DEFAULT_WORKSPACE_ID }
+        ?.distinctUntilChanged()
+        ?: flowOf(SessionDefaults.DEFAULT_WORKSPACE_ID)
+
+    fun activeWorkspaceId(): Long =
+        sessionManager?.activeSession?.value?.activeWorkspace?.id ?: SessionDefaults.DEFAULT_WORKSPACE_ID
+
+    fun activeUserId(): Long =
+        sessionManager?.activeSession?.value?.activeUser?.id ?: SessionDefaults.DEFAULT_USER_ID
+
+    val artifacts: Flow<List<WorkspaceArtifactEntity>> = if (sessionManager == null) {
+        artifactDao.observeAll()
+    } else {
+        activeWorkspaceIdFlow.flatMapLatest { workspaceId ->
+            artifactDao.observeForWorkspace(workspaceId)
+        }
+    }
+    val pinnedFolders: Flow<List<PinnedFolderEntity>> = if (sessionManager == null) {
+        pinnedFolderDao.observeAll()
+    } else {
+        activeWorkspaceIdFlow.flatMapLatest { workspaceId ->
+            pinnedFolderDao.observeForWorkspace(workspaceId)
+        }
+    }
+    val recentHandoffs: Flow<List<HandoffEventEntity>> = if (sessionManager == null) {
+        handoffEventDao.observeRecent()
+    } else {
+        activeWorkspaceIdFlow.flatMapLatest { workspaceId ->
+            handoffEventDao.observeRecentForWorkspace(workspaceId)
+        }
+    }
+    val editedRecipeKeys: Flow<Set<String>> = (if (sessionManager == null) {
+        imageEditRecipeDao.observeAll()
+    } else {
+        activeWorkspaceIdFlow.flatMapLatest { workspaceId ->
+            imageEditRecipeDao.observeForWorkspace(workspaceId)
+        }
+    }).map { list ->
         list.mapTo(HashSet()) { it.sourceKey }
     }
-    val pdfEditRecipes: Flow<List<PdfEditRecipeEntity>> = pdfEditRecipeDao.observeAll()
+    val pdfEditRecipes: Flow<List<PdfEditRecipeEntity>> = if (sessionManager == null) {
+        pdfEditRecipeDao.observeAll()
+    } else {
+        activeWorkspaceIdFlow.flatMapLatest { workspaceId ->
+            pdfEditRecipeDao.observeForWorkspace(workspaceId)
+        }
+    }
 
     val activeTargetFolder: Flow<String> = prefsStore.activeTargetFolder
     val darkThemePreference: Flow<Boolean?> = prefsStore.darkThemePreference
@@ -65,8 +121,12 @@ class MobantRepository(private val context: Context) {
 
     suspend fun initializeWorkspaceIfNeeded(): List<String> = withContext(Dispatchers.IO) {
         val folders = storageEngine.ensureDefaultFolders()
+        val workspaceId = activeWorkspaceId()
         val alreadySeeded = prefsStore.isWorkspaceSeeded()
-        if (!alreadySeeded && artifactDao.count() == 0) {
+        if (workspaceId == SessionDefaults.DEFAULT_WORKSPACE_ID &&
+            !alreadySeeded &&
+            artifactDao.countForWorkspace(workspaceId) == 0
+        ) {
             seedMobantStarterArtifacts(artifactDao = artifactDao, storageEngine = storageEngine)
             prefsStore.markWorkspaceSeeded()
         }
@@ -100,6 +160,8 @@ class MobantRepository(private val context: Context) {
         releaseTag: String,
     ): WorkspaceArtifactEntity = withContext(Dispatchers.IO) {
         val entity = WorkspaceArtifactEntity(
+            workspaceId = activeWorkspaceId(),
+            ownerUserId = activeUserId(),
             name = file.name,
             folderName = folderName,
             relativePath = storageEngine.relativePathFor(file),
@@ -141,6 +203,8 @@ class MobantRepository(private val context: Context) {
         tags: String,
     ): WorkspaceArtifactEntity = withContext(Dispatchers.IO) {
         val entity = WorkspaceArtifactEntity(
+            workspaceId = activeWorkspaceId(),
+            ownerUserId = activeUserId(),
             name = file.name,
             folderName = folderName,
             relativePath = storageEngine.relativePathFor(file),
@@ -164,9 +228,12 @@ class MobantRepository(private val context: Context) {
         metadataSummary: String,
         tags: String,
     ): WorkspaceArtifactEntity = withContext(Dispatchers.IO) {
+        val workspaceId = activeWorkspaceId()
         val relPath = storageEngine.relativePathFor(file)
-        val existing = artifactDao.getByRelativePath(relPath)
+        val existing = artifactDao.getByWorkspaceAndRelativePath(workspaceId, relPath)
         val entity = (existing ?: WorkspaceArtifactEntity(
+            workspaceId = workspaceId,
+            ownerUserId = activeUserId(),
             name = file.name,
             folderName = folderName,
             relativePath = relPath,
@@ -209,6 +276,8 @@ class MobantRepository(private val context: Context) {
         val file = storageEngine.writeTextFile(folderName, "QR_$ts.json", jsonContent)
         val summary = rawPayload.take(120)
         val entity = WorkspaceArtifactEntity(
+            workspaceId = activeWorkspaceId(),
+            ownerUserId = activeUserId(),
             name = file.name,
             folderName = folderName,
             relativePath = storageEngine.relativePathFor(file),
@@ -236,6 +305,8 @@ class MobantRepository(private val context: Context) {
         }
         val file = storageEngine.writeTextFile(folderName, normalizedName, content)
         val entity = WorkspaceArtifactEntity(
+            workspaceId = activeWorkspaceId(),
+            ownerUserId = activeUserId(),
             name = file.name,
             folderName = folderName,
             relativePath = storageEngine.relativePathFor(file),
@@ -259,6 +330,8 @@ class MobantRepository(private val context: Context) {
             else -> ArtifactKind.OTHER
         }
         val entity = WorkspaceArtifactEntity(
+            workspaceId = activeWorkspaceId(),
+            ownerUserId = activeUserId(),
             name = copied.displayName,
             folderName = folderName,
             relativePath = copied.relativePath,
@@ -311,7 +384,11 @@ class MobantRepository(private val context: Context) {
 
     suspend fun pinSafFolder(treeUri: Uri): PinnedFolderEntity? = withContext(Dispatchers.IO) {
         val persisted = safFolderManager.persistTreePermission(treeUri) ?: return@withContext null
-        val entity = PinnedFolderEntity(treeUri = persisted.first, displayName = persisted.second)
+        val entity = PinnedFolderEntity(
+            treeUri = persisted.first,
+            workspaceId = activeWorkspaceId(),
+            displayName = persisted.second,
+        )
         pinnedFolderDao.upsert(entity)
         entity
     }
@@ -369,7 +446,7 @@ class MobantRepository(private val context: Context) {
     }
 
     suspend fun saveImageEditRecipe(entity: ImageEditRecipeEntity) = withContext(Dispatchers.IO) {
-        imageEditRecipeDao.upsert(entity)
+        imageEditRecipeDao.upsert(entity.copy(workspaceId = activeWorkspaceId()))
     }
 
     suspend fun deleteImageEditRecipe(sourceKey: String) = withContext(Dispatchers.IO) {
@@ -381,7 +458,7 @@ class MobantRepository(private val context: Context) {
     }
 
     suspend fun savePdfEditRecipe(entity: PdfEditRecipeEntity) = withContext(Dispatchers.IO) {
-        pdfEditRecipeDao.upsert(entity)
+        pdfEditRecipeDao.upsert(entity.copy(workspaceId = activeWorkspaceId()))
     }
 
     suspend fun deletePdfEditRecipe(sourceKey: String) = withContext(Dispatchers.IO) {
@@ -432,6 +509,75 @@ class MobantRepository(private val context: Context) {
         onProgress = onProgress,
     )
 
+    suspend fun copyArtifactToWorkspace(
+        artifact: WorkspaceArtifactEntity,
+        targetWorkspace: WorkspaceSummary,
+    ): WorkspaceArtifactEntity? = withContext(Dispatchers.IO) {
+        val copied = storageEngine.copyFileBetweenWorkspaces(
+            sourceRelativePath = artifact.relativePath,
+            targetStorageSubdir = targetWorkspace.storageSubdir,
+            targetFolderName = artifact.folderName,
+        ) ?: return@withContext null
+        val now = System.currentTimeMillis()
+        val copiedEntity = artifact.copy(
+            id = 0L,
+            workspaceId = targetWorkspace.id,
+            ownerUserId = activeUserId(),
+            name = copied.displayName,
+            relativePath = copied.relativePath,
+            sizeBytes = copied.sizeBytes,
+            createdAtEpochMs = now,
+            updatedAtEpochMs = now,
+        )
+        val newId = artifactDao.insert(copiedEntity)
+        handoffEventDao.insert(
+            HandoffEventEntity(
+                workspaceId = targetWorkspace.id,
+                ownerUserId = activeUserId(),
+                fromMiniApp = "File Manager",
+                toMiniApp = targetWorkspace.name,
+                actionLabel = "Copied from another workspace",
+                artifactName = copied.displayName,
+                timestampEpochMs = now,
+            ),
+        )
+        copiedEntity.copy(id = newId)
+    }
+
+    suspend fun moveArtifactToWorkspace(
+        artifact: WorkspaceArtifactEntity,
+        targetWorkspace: WorkspaceSummary,
+    ): WorkspaceArtifactEntity? = withContext(Dispatchers.IO) {
+        if (artifact.workspaceId == targetWorkspace.id) return@withContext artifact
+        val moved = storageEngine.moveFileBetweenWorkspaces(
+            sourceRelativePath = artifact.relativePath,
+            targetStorageSubdir = targetWorkspace.storageSubdir,
+            targetFolderName = artifact.folderName,
+        ) ?: return@withContext null
+        val now = System.currentTimeMillis()
+        val movedEntity = artifact.copy(
+            workspaceId = targetWorkspace.id,
+            ownerUserId = activeUserId(),
+            name = moved.displayName,
+            relativePath = moved.relativePath,
+            sizeBytes = moved.sizeBytes,
+            updatedAtEpochMs = now,
+        )
+        artifactDao.update(movedEntity)
+        handoffEventDao.insert(
+            HandoffEventEntity(
+                workspaceId = targetWorkspace.id,
+                ownerUserId = activeUserId(),
+                fromMiniApp = "File Manager",
+                toMiniApp = targetWorkspace.name,
+                actionLabel = "Moved from another workspace",
+                artifactName = moved.displayName,
+                timestampEpochMs = now,
+            ),
+        )
+        movedEntity
+    }
+
     suspend fun recordHandoff(
         fromMiniApp: String,
         toMiniApp: String,
@@ -440,6 +586,8 @@ class MobantRepository(private val context: Context) {
     ) = withContext(Dispatchers.IO) {
         handoffEventDao.insert(
             HandoffEventEntity(
+                workspaceId = activeWorkspaceId(),
+                ownerUserId = activeUserId(),
                 fromMiniApp = fromMiniApp,
                 toMiniApp = toMiniApp,
                 actionLabel = actionLabel,

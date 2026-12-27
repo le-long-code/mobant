@@ -78,6 +78,8 @@ class TutorialExporter(
             )
             val filterNote = if (normalizedOptions.isLevelFiltered) ", L$minLvl–$maxLvl" else ""
             val zipEntity = WorkspaceArtifactEntity(
+                workspaceId = project.workspaceId,
+                ownerUserId = project.ownerUserId,
                 name = zipFile.name,
                 folderName = WorkspaceStorageEngine.FOLDER_TUTORIALS,
                 relativePath = storageEngine.relativePathFor(zipFile),
@@ -85,7 +87,9 @@ class TutorialExporter(
                 mimeType = "application/zip",
                 sizeBytes = zipFile.length(),
                 sourceMiniApp = "TUTORIALS",
-                metadataSummary = "Cropped free-zone ZIP (${cropSummary.croppedCount} cropped, ${cropSummary.fallbackFullImageCount} full, ${cropSummary.skippedNoZoneCount} skipped$filterNote) for ${project.title}",
+                metadataSummary = "Cropped free-zone ZIP (${cropSummary.exportedCount} images$filterNote) for ${project.title}".let {
+                    "Cropped free-zone ZIP (${cropSummary.croppedCount} cropped, ${cropSummary.fallbackFullImageCount} full, ${cropSummary.skippedNoZoneCount} skipped$filterNote) for ${project.title}"
+                },
                 tags = "tutorial,zip,cropped,safe_zone,export,$slug",
                 createdAtEpochMs = timestamp,
                 updatedAtEpochMs = timestamp,
@@ -93,6 +97,8 @@ class TutorialExporter(
             val savedZip = zipEntity.copy(id = artifactDao.insert(zipEntity))
             handoffEventDao.insert(
                 HandoffEventEntity(
+                    workspaceId = project.workspaceId,
+                    ownerUserId = project.ownerUserId,
                     fromMiniApp = "Tutorials",
                     toMiniApp = "File Manager",
                     actionLabel = "Export Cropped ZIP (${cropSummary.exportedCount} images$filterNote)",
@@ -139,6 +145,8 @@ class TutorialExporter(
             )
             val filterNote = if (normalizedOptions.isLevelFiltered) ", L$minLvl–$maxLvl" else ""
             val zipEntity = WorkspaceArtifactEntity(
+                workspaceId = project.workspaceId,
+                ownerUserId = project.ownerUserId,
                 name = zipFile.name,
                 folderName = WorkspaceStorageEngine.FOLDER_TUTORIALS,
                 relativePath = storageEngine.relativePathFor(zipFile),
@@ -154,6 +162,8 @@ class TutorialExporter(
             val savedZip = zipEntity.copy(id = artifactDao.insert(zipEntity))
             handoffEventDao.insert(
                 HandoffEventEntity(
+                    workspaceId = project.workspaceId,
+                    ownerUserId = project.ownerUserId,
                     fromMiniApp = "Tutorials",
                     toMiniApp = "File Manager",
                     actionLabel = "Export Cutouts ZIP (${cutoutSummary.exportedCutoutCount} WebP$filterNote)",
@@ -257,6 +267,8 @@ class TutorialExporter(
                 val repoSuffix = if (repoVerified) ", Repo v$repoRevision" else ""
                 val repoTag = if (repoVerified) ",mobant_repo,v$repoRevision" else ""
                 val pdfEntity = WorkspaceArtifactEntity(
+                    workspaceId = project.workspaceId,
+                    ownerUserId = project.ownerUserId,
                     name = pdfFile.name,
                     folderName = WorkspaceStorageEngine.FOLDER_TUTORIALS,
                     relativePath = storageEngine.relativePathFor(pdfFile),
@@ -272,6 +284,8 @@ class TutorialExporter(
                 savedPdf = pdfEntity.copy(id = artifactDao.insert(pdfEntity))
 
                 val mdEntity = WorkspaceArtifactEntity(
+                    workspaceId = project.workspaceId,
+                    ownerUserId = project.ownerUserId,
                     name = mdFile.name,
                     folderName = WorkspaceStorageEngine.FOLDER_TUTORIALS,
                     relativePath = storageEngine.relativePathFor(mdFile),
@@ -304,6 +318,8 @@ class TutorialExporter(
                 )
 
                 val zipEntity = WorkspaceArtifactEntity(
+                    workspaceId = project.workspaceId,
+                    ownerUserId = project.ownerUserId,
                     name = zipFile.name,
                     folderName = WorkspaceStorageEngine.FOLDER_TUTORIALS,
                     relativePath = storageEngine.relativePathFor(zipFile),
@@ -334,6 +350,8 @@ class TutorialExporter(
         }
         handoffEventDao.insert(
             HandoffEventEntity(
+                workspaceId = project.workspaceId,
+                ownerUserId = project.ownerUserId,
                 fromMiniApp = "Tutorials",
                 toMiniApp = "File Manager",
                 actionLabel = handoffActionLabel,

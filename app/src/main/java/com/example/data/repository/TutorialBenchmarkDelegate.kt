@@ -10,6 +10,7 @@ import com.example.data.local.TutorialProjectEntity
 import com.example.data.local.WorkspaceArtifactDao
 import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.storage.WorkspaceStorageEngine
+import com.example.core.session.SessionDefaults
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -19,6 +20,8 @@ internal class TutorialBenchmarkDelegate(
     private val artifactDao: WorkspaceArtifactDao,
     private val handoffEventDao: HandoffEventDao,
     private val storageEngine: WorkspaceStorageEngine,
+    private val workspaceIdProvider: () -> Long = { SessionDefaults.DEFAULT_WORKSPACE_ID },
+    private val ownerUserIdProvider: () -> Long = { SessionDefaults.DEFAULT_USER_ID },
 ) {
     suspend fun runPatchBenchmark(
         project: TutorialProjectEntity,
@@ -64,6 +67,8 @@ internal class TutorialBenchmarkDelegate(
             } ?: "no winner"
             val now = System.currentTimeMillis()
             val entity = WorkspaceArtifactEntity(
+                workspaceId = workspaceIdProvider(),
+                ownerUserId = ownerUserIdProvider(),
                 name = file.name,
                 folderName = WorkspaceStorageEngine.FOLDER_TUTORIALS,
                 relativePath = storageEngine.relativePathFor(file),
@@ -79,6 +84,8 @@ internal class TutorialBenchmarkDelegate(
             val id = artifactDao.insert(entity)
             handoffEventDao.insert(
                 HandoffEventEntity(
+                    workspaceId = workspaceIdProvider(),
+                    ownerUserId = ownerUserIdProvider(),
                     fromMiniApp = "Tutorials",
                     toMiniApp = "File Manager",
                     actionLabel = "Export Patch Benchmark (${ext.uppercase(Locale.US)})",

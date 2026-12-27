@@ -57,14 +57,14 @@ class DefaultAppContainer(private val appContext: Context) : AppContainer {
     }
 
     override val mobantRepository: MobantRepository by lazy {
-        MobantRepository(appContext)
+        MobantRepository(appContext, sessionManager = sessionManager)
     }
 
     override val tutorialRepository: TutorialRepository by lazy {
-        TutorialRepository(appContext)
+        TutorialRepository(appContext, sessionManager = sessionManager)
     }
 
     override val browserRepository: BrowserRepository by lazy {
-        BrowserRepository(appContext)
+        BrowserRepository(appContext, sessionManager = sessionManager)
     }
 }

@@ -12,6 +12,7 @@ import com.example.data.local.WorkspaceArtifactDao
 import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.storage.WorkspaceStorageEngine
 import java.io.File
+import com.example.core.session.SessionDefaults
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -45,6 +46,8 @@ class BrowserDomTileStitcher(
     private val artifactDao: WorkspaceArtifactDao,
     private val downloadDao: BrowserDownloadDao,
     private val client: OkHttpClient = defaultClient(),
+    private val workspaceIdProvider: () -> Long = { SessionDefaults.DEFAULT_WORKSPACE_ID },
+    private val ownerUserIdProvider: () -> Long = { SessionDefaults.DEFAULT_USER_ID },
 ) {
     suspend fun stitchComposition(
         downloadId: Long,
@@ -210,6 +213,8 @@ class BrowserDomTileStitcher(
             val scaledNote = if (wasScaled) " (capped from ${fullW}×${fullH})" else ""
             val artifactId = artifactDao.insert(
                 WorkspaceArtifactEntity(
+                    workspaceId = workspaceIdProvider(),
+                    ownerUserId = ownerUserIdProvider(),
                     name = targetFile.name,
                     folderName = BrowserUrlAndMediaUtils.DOWNLOAD_FOLDER_NAME,
                     relativePath = relPath,
@@ -314,6 +319,8 @@ class BrowserDomTileStitcher(
             val hostLabel = BrowserUrlAndMediaUtils.displayHostFor(sourcePageUrl)
             val artifactId = artifactDao.insert(
                 WorkspaceArtifactEntity(
+                    workspaceId = workspaceIdProvider(),
+                    ownerUserId = ownerUserIdProvider(),
                     name = targetFile.name,
                     folderName = BrowserUrlAndMediaUtils.DOWNLOAD_FOLDER_NAME,
                     relativePath = relPath,
@@ -418,6 +425,8 @@ class BrowserDomTileStitcher(
             val relPath = storageEngine.relativePathFor(targetFile)
             val artifactId = artifactDao.insert(
                 WorkspaceArtifactEntity(
+                    workspaceId = workspaceIdProvider(),
+                    ownerUserId = ownerUserIdProvider(),
                     name = targetFile.name,
                     folderName = BrowserUrlAndMediaUtils.DOWNLOAD_FOLDER_NAME,
                     relativePath = relPath,

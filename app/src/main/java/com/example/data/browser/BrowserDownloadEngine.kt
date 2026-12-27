@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.coroutineContext
+import com.example.core.session.SessionDefaults
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -35,6 +36,8 @@ class BrowserDownloadEngine(
     private val artifactDao: WorkspaceArtifactDao,
     private val downloadDao: BrowserDownloadDao,
     private val client: OkHttpClient = defaultClient(),
+    private val workspaceIdProvider: () -> Long = { SessionDefaults.DEFAULT_WORKSPACE_ID },
+    private val ownerUserIdProvider: () -> Long = { SessionDefaults.DEFAULT_USER_ID },
 ) {
     suspend fun executeDownload(
         downloadId: Long,
@@ -156,6 +159,8 @@ class BrowserDownloadEngine(
                 val hostLabel = BrowserUrlAndMediaUtils.displayHostFor(sourcePageUrl.ifBlank { url })
                 val artifactId = artifactDao.insert(
                     WorkspaceArtifactEntity(
+                        workspaceId = workspaceIdProvider(),
+                        ownerUserId = ownerUserIdProvider(),
                         name = targetFile.name,
                         folderName = BrowserUrlAndMediaUtils.DOWNLOAD_FOLDER_NAME,
                         relativePath = relPath,

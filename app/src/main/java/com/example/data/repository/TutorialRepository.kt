@@ -18,9 +18,15 @@ import com.example.data.local.MobantDatabase
 import com.example.data.local.TutorialProjectEntity
 import com.example.data.local.TutorialStepEntity
 import com.example.data.local.WorkspaceArtifactEntity
+import com.example.core.session.SessionDefaults
+import com.example.core.session.SessionManager
 import com.example.data.storage.WorkspaceStorageEngine
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 data class TutorialPdfImportResult(
@@ -31,15 +37,26 @@ data class TutorialPdfImportResult(
     val wasRoundTripRepo: Boolean,
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class TutorialRepository(
     private val context: Context,
     private val database: MobantDatabase = MobantDatabase.getInstance(context),
-    val storageEngine: WorkspaceStorageEngine = WorkspaceStorageEngine(context),
+    private val sessionManager: SessionManager? = null,
+    val storageEngine: WorkspaceStorageEngine = WorkspaceStorageEngine(context) {
+        sessionManager?.activeSession?.value?.activeWorkspace?.storageSubdir.orEmpty()
+    },
     pdfWriter: PdfDocumentWriter = AndroidPdfDocumentWriter,
 ) {
     private val tutorialDao = database.tutorialDao()
     private val artifactDao = database.artifactDao()
     private val handoffEventDao = database.handoffEventDao()
+
+    private fun activeWorkspaceId(): Long =
+        sessionManager?.activeSession?.value?.activeWorkspace?.id ?: SessionDefaults.DEFAULT_WORKSPACE_ID
+
+    private fun activeUserId(): Long =
+        sessionManager?.activeSession?.value?.activeUser?.id ?: SessionDefaults.DEFAULT_USER_ID
+
     val pdfImporter = TutorialPdfImporter(context)
     private val exporter = TutorialExporter(
         context = context,
@@ -54,12 +71,16 @@ class TutorialRepository(
         artifactDao = artifactDao,
         handoffEventDao = handoffEventDao,
         storageEngine = storageEngine,
+        workspaceIdProvider = ::activeWorkspaceId,
+        ownerUserIdProvider = ::activeUserId,
     )
     private val benchmarkDelegate = TutorialBenchmarkDelegate(
         tutorialDao = tutorialDao,
         artifactDao = artifactDao,
         handoffEventDao = handoffEventDao,
         storageEngine = storageEngine,
+        workspaceIdProvider = ::activeWorkspaceId,
+        ownerUserIdProvider = ::activeUserId,
     )
     private val stepOpsDelegate = TutorialStepOperationsDelegate(
         tutorialDao = tutorialDao,
@@ -67,8 +88,22 @@ class TutorialRepository(
         storageEngine = storageEngine,
     )
 
-    val projects: Flow<List<TutorialProjectEntity>> = tutorialDao.observeAllProjects()
-    val steps: Flow<List<TutorialStepEntity>> = tutorialDao.observeAllSteps()
+    val projects: Flow<List<TutorialProjectEntity>> = if (sessionManager == null) {
+        tutorialDao.observeAllProjects()
+    } else {
+        sessionManager.activeSession
+            .map { it.activeWorkspace?.id ?: SessionDefaults.DEFAULT_WORKSPACE_ID }
+            .distinctUntilChanged()
+            .flatMapLatest { workspaceId -> tutorialDao.observeProjectsForWorkspace(workspaceId) }
+    }
+    val steps: Flow<List<TutorialStepEntity>> = if (sessionManager == null) {
+        tutorialDao.observeAllSteps()
+    } else {
+        sessionManager.activeSession
+            .map { it.activeWorkspace?.id ?: SessionDefaults.DEFAULT_WORKSPACE_ID }
+            .distinctUntilChanged()
+            .flatMapLatest { workspaceId -> tutorialDao.observeStepsForWorkspace(workspaceId) }
+    }
 
     suspend fun createProject(
         title: String,
@@ -82,6 +117,8 @@ class TutorialRepository(
         storageEngine.ensureTutorialSessionDir(sessionFolder)
 
         val entity = TutorialProjectEntity(
+            workspaceId = activeWorkspaceId(),
+            ownerUserId = activeUserId(),
             title = cleanTitle,
             targetAppName = targetAppName.trim(),
             sessionFolder = sessionFolder,
@@ -175,6 +212,8 @@ class TutorialRepository(
             }
             val artifactId = artifactDao.insert(
                 WorkspaceArtifactEntity(
+                    workspaceId = project.workspaceId,
+                    ownerUserId = project.ownerUserId,
                     name = finalName,
                     folderName = WorkspaceStorageEngine.FOLDER_TUTORIALS,
                     relativePath = finalRelPath,
@@ -236,7 +275,7 @@ class TutorialRepository(
             if (preferredTutorialId != null) {
                 tutorialDao.getProjectById(preferredTutorialId)?.let { return@withContext it }
             }
-            tutorialDao.getMostRecentProjectSync()?.let { return@withContext it }
+            tutorialDao.getMostRecentProjectForWorkspaceSync(activeWorkspaceId())?.let { return@withContext it }
             createProject(
                 title = "Live Screen Tutorial",
                 targetAppName = "Tablet Screen",
@@ -283,6 +322,8 @@ class TutorialRepository(
         ) ?: return@withContext null
         val artifactId = artifactDao.insert(
             WorkspaceArtifactEntity(
+                workspaceId = project.workspaceId,
+                ownerUserId = project.ownerUserId,
                 name = saved.displayName,
                 folderName = WorkspaceStorageEngine.FOLDER_TUTORIALS,
                 relativePath = saved.relativePath,

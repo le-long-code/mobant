@@ -15,10 +15,44 @@ data class CopiedFileResult(
     val sizeBytes: Long,
 )
 
-class WorkspaceStorageEngine(private val context: Context) {
+class WorkspaceStorageEngine(
+    private val context: Context,
+    private val activeSubdirProvider: () -> String = { "" },
+) {
 
-    val rootDir: File
+    /**
+     * Global app-private workspace container (`filesDir/mobant_workspace`).
+     * All relative paths stored in Room are anchored to this root so both legacy
+     * `"Personal"` files (`captures/...`) and partitioned workspace files
+     * (`workspaces/<uid>/captures/...`) resolve unambiguously.
+     */
+    val storageRootDir: File
         get() = File(context.filesDir, ROOT_FOLDER_NAME).apply { if (!exists()) mkdirs() }
+
+    /**
+     * Active workspace directory. Empty subdir keeps legacy root (`Personal`) intact;
+     * non-empty subdir resolves to `mobant_workspace/workspaces/<uid>`.
+     */
+    val rootDir: File
+        get() {
+            val rawSubdir = activeSubdirProvider().trim().trim('/')
+            if (rawSubdir.isEmpty()) return storageRootDir
+            val resolved = resolveWithin(storageRootDir, rawSubdir)
+            if (!resolved.exists()) resolved.mkdirs()
+            return resolved
+        }
+
+    fun forWorkspace(storageSubdir: String): WorkspaceStorageEngine =
+        WorkspaceStorageEngine(context = context, activeSubdirProvider = { storageSubdir })
+
+    private fun resolveWithin(baseDir: File, relativePath: String): File {
+        val baseCanonical = baseDir.canonicalFile
+        val candidate = File(baseCanonical, relativePath).canonicalFile
+        require(candidate.path == baseCanonical.path || candidate.path.startsWith(baseCanonical.path + File.separator)) {
+            "Invalid workspace path traversal attempt: $relativePath"
+        }
+        return candidate
+    }
 
     fun ensureDefaultFolders(): List<String> {
         DEFAULT_FOLDERS.forEach { folder ->
@@ -31,7 +65,11 @@ class WorkspaceStorageEngine(private val context: Context) {
         val cleaned = raw.trim()
             .replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
             .trim('_')
-        return cleaned.ifEmpty { FOLDER_CAPTURES }
+        return if (cleaned.isEmpty() || cleaned.equals(RESERVED_WORKSPACES_DIR, ignoreCase = true)) {
+            FOLDER_CAPTURES
+        } else {
+            cleaned
+        }
     }
 
     fun sanitizeFileName(raw: String): String {
@@ -48,18 +86,15 @@ class WorkspaceStorageEngine(private val context: Context) {
     }
 
     fun listFolders(): List<String> {
-        val dirs = rootDir.listFiles()?.filter { it.isDirectory }?.map { it.name } ?: emptyList()
+        val isLegacyRoot = activeSubdirProvider().trim().trim('/').isEmpty()
+        val dirs = rootDir.listFiles()
+            ?.filter { it.isDirectory && !(isLegacyRoot && it.name == RESERVED_WORKSPACES_DIR) }
+            ?.map { it.name }
+            ?: emptyList()
         return (DEFAULT_FOLDERS + dirs).distinct().sorted()
     }
 
-    fun resolveFile(relativePath: String): File {
-        val candidate = File(rootDir, relativePath).canonicalFile
-        val rootCanonical = rootDir.canonicalFile
-        require(candidate.path.startsWith(rootCanonical.path)) {
-            "Invalid workspace path traversal attempt: $relativePath"
-        }
-        return candidate
-    }
+    fun resolveFile(relativePath: String): File = resolveWithin(storageRootDir, relativePath)
 
     fun createTargetFile(folderName: String, fileName: String): File {
         val safeFolder = createFolder(folderName)
@@ -77,7 +112,75 @@ class WorkspaceStorageEngine(private val context: Context) {
     }
 
     fun relativePathFor(file: File): String {
-        return file.canonicalFile.relativeTo(rootDir.canonicalFile).path.replace(File.separatorChar, '/')
+        val baseCanonical = storageRootDir.canonicalFile
+        val targetCanonical = file.canonicalFile
+        require(targetCanonical.path == baseCanonical.path || targetCanonical.path.startsWith(baseCanonical.path + File.separator)) {
+            "File escapes workspace root: ${file.path}"
+        }
+        return targetCanonical.relativeTo(baseCanonical).path.replace(File.separatorChar, '/')
+    }
+
+    fun copyFileBetweenWorkspaces(
+        sourceRelativePath: String,
+        targetStorageSubdir: String,
+        targetFolderName: String,
+        desiredName: String? = null,
+    ): CopiedFileResult? {
+        val source = resolveFile(sourceRelativePath)
+        if (!source.exists() || !source.isFile) return null
+        val targetEngine = forWorkspace(targetStorageSubdir)
+        val targetFile = targetEngine.createTargetFile(targetFolderName, desiredName ?: source.name)
+        return try {
+            source.inputStream().use { input ->
+                targetFile.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            }
+            CopiedFileResult(
+                file = targetFile,
+                relativePath = targetEngine.relativePathFor(targetFile),
+                displayName = targetFile.name,
+                mimeType = "",
+                sizeBytes = targetFile.length(),
+            )
+        } catch (_: IOException) {
+            targetFile.delete()
+            null
+        }
+    }
+
+    fun moveFileBetweenWorkspaces(
+        sourceRelativePath: String,
+        targetStorageSubdir: String,
+        targetFolderName: String,
+        desiredName: String? = null,
+    ): CopiedFileResult? {
+        val source = resolveFile(sourceRelativePath)
+        if (!source.exists() || !source.isFile) return null
+        val copied = copyFileBetweenWorkspaces(sourceRelativePath, targetStorageSubdir, targetFolderName, desiredName)
+            ?: return null
+        source.delete()
+        return copied
+    }
+
+    fun deleteWorkspaceDir(storageSubdir: String): Boolean {
+        val trimmed = storageSubdir.trim().trim('/')
+        if (trimmed.isEmpty() || !trimmed.startsWith("$RESERVED_WORKSPACES_DIR/")) return false
+        val target = resolveWithin(storageRootDir, trimmed)
+        if (target.canonicalFile == storageRootDir.canonicalFile) return false
+        return !target.exists() || target.deleteRecursively()
+    }
+
+    fun computeWorkspaceUsageBytes(storageSubdir: String): Long {
+        val trimmed = storageSubdir.trim().trim('/')
+        val base = if (trimmed.isEmpty()) storageRootDir else resolveWithin(storageRootDir, trimmed)
+        if (!base.exists()) return 0L
+        return base.walkTopDown()
+            .onEnter { dir ->
+                !(trimmed.isEmpty() && dir.parentFile?.canonicalFile == storageRootDir.canonicalFile && dir.name == RESERVED_WORKSPACES_DIR)
+            }
+            .filter { it.isFile }
+            .sumOf { it.length() }
     }
 
     fun writeTextFile(folderName: String, fileName: String, content: String): File {
@@ -282,7 +385,7 @@ class WorkspaceStorageEngine(private val context: Context) {
 
     fun deleteTutorialSessionDir(sessionSlug: String) {
         val safeSlug = sanitizeFolderName(sessionSlug)
-        val dir = resolveFile("$FOLDER_TUTORIALS/$safeSlug")
+        val dir = resolveWithin(rootDir, "$FOLDER_TUTORIALS/$safeSlug")
         if (dir.exists() && dir.isDirectory) {
             dir.deleteRecursively()
         }
@@ -337,6 +440,7 @@ class WorkspaceStorageEngine(private val context: Context) {
 
     companion object {
         const val ROOT_FOLDER_NAME = "mobant_workspace"
+        const val RESERVED_WORKSPACES_DIR = "workspaces"
         const val FOLDER_CAPTURES = "captures"
         const val FOLDER_QR_SCANS = "qr_scans"
         const val FOLDER_NOTES = "notes"

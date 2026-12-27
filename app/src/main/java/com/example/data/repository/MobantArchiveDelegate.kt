@@ -11,6 +11,7 @@ import com.example.data.storage.ZipArchiveSummary
 import com.example.data.storage.ZipExtractionResult
 import java.io.File
 import java.io.IOException
+import com.example.core.session.SessionDefaults
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -18,6 +19,8 @@ internal class MobantArchiveDelegate(
     private val context: Context,
     private val artifactDao: WorkspaceArtifactDao,
     private val storageEngine: WorkspaceStorageEngine,
+    private val workspaceIdProvider: () -> Long = { SessionDefaults.DEFAULT_WORKSPACE_ID },
+    private val ownerUserIdProvider: () -> Long = { SessionDefaults.DEFAULT_USER_ID },
 ) {
     suspend fun inspectZipFromUri(zipUri: Uri, archiveFileName: String = "archive.zip"): ZipArchiveSummary? =
         withContext(Dispatchers.IO) {
@@ -112,6 +115,8 @@ internal class MobantArchiveDelegate(
             }
             artifactDao.insert(
                 WorkspaceArtifactEntity(
+                    workspaceId = workspaceIdProvider(),
+                    ownerUserId = ownerUserIdProvider(),
                     name = item.displayName,
                     folderName = folderName,
                     relativePath = storageEngine.relativePathFor(item.file),

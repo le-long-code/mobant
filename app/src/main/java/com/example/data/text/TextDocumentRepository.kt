@@ -8,8 +8,10 @@ import com.example.data.local.MobantDatabase
 import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.repository.MobantRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.withContext
 
 sealed interface LoadDocumentOutcome {
@@ -33,6 +35,7 @@ sealed interface SaveDocumentOutcome {
     data class Failure(val reason: String) : SaveDocumentOutcome
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class TextDocumentRepository(
     private val context: Context,
     private val mobantRepository: MobantRepository,
@@ -45,7 +48,9 @@ class TextDocumentRepository(
 
     val libraryItems: Flow<List<TextLibraryItem>> = combine(
         mobantRepository.artifacts,
-        textDao.observeAll(),
+        mobantRepository.activeWorkspaceIdFlow.flatMapLatest { workspaceId ->
+            textDao.observeForWorkspace(workspaceId)
+        },
     ) { artifacts, savedRecords ->
         val recordsByKey = savedRecords.associateBy { it.sourceKey }
         val result = LinkedHashMap<String, TextLibraryItem>()
@@ -80,8 +85,10 @@ class TextDocumentRepository(
                 return@withContext LoadDocumentOutcome.Failure("File no longer exists in Workspace.")
             }
 
+            val workspaceId = mobantRepository.activeWorkspaceId()
+            val ownerUserId = mobantRepository.activeUserId()
             val artifact = artifactId?.let { artifactDao.getById(it) }
-                ?: artifactDao.getByRelativePath(relativePath)
+                ?: artifactDao.getByWorkspaceAndRelativePath(workspaceId, relativePath)
             val key = TextDocumentCodec.workspaceSourceKey(relativePath)
             val existing = textDao.getBySourceKey(key)
 
@@ -113,6 +120,8 @@ class TextDocumentRepository(
                     isReadOnly = readResult.wasTruncated,
                     validDraft = validDraft,
                     now = now,
+                    workspaceId = artifact?.workspaceId ?: workspaceId,
+                    ownerUserId = artifact?.ownerUserId ?: ownerUserId,
                 ),
             )
 
@@ -177,6 +186,8 @@ class TextDocumentRepository(
                     isReadOnly = isReadOnly,
                     validDraft = validDraft,
                     now = now,
+                    workspaceId = existing?.workspaceId ?: mobantRepository.activeWorkspaceId(),
+                    ownerUserId = existing?.ownerUserId ?: mobantRepository.activeUserId(),
                 ),
             )
 
@@ -257,6 +268,8 @@ class TextDocumentRepository(
                         cursorIndex = cursorIndex,
                         textLength = text.length,
                         now = now,
+                        workspaceId = mobantRepository.activeWorkspaceId(),
+                        ownerUserId = mobantRepository.activeUserId(),
                     ),
                 )
 
@@ -298,6 +311,8 @@ class TextDocumentRepository(
                         cursorIndex = cursorIndex,
                         textLength = text.length,
                         now = now,
+                        workspaceId = mobantRepository.activeWorkspaceId(),
+                        ownerUserId = mobantRepository.activeUserId(),
                     ),
                 )
 
@@ -326,6 +341,8 @@ class TextDocumentRepository(
         val tag = if (format == TextDocumentFormat.MARKDOWN) "doc,markdown" else "doc,text"
         val artifactId = artifactDao.insert(
             WorkspaceArtifactEntity(
+                workspaceId = mobantRepository.activeWorkspaceId(),
+                ownerUserId = mobantRepository.activeUserId(),
                 name = file.name,
                 folderName = folderName,
                 relativePath = relPath,
@@ -357,6 +374,8 @@ class TextDocumentRepository(
         val summary = text.lineSequence().firstOrNull { it.isNotBlank() }?.take(100) ?: "Text document"
         val artifactId = artifactDao.insert(
             WorkspaceArtifactEntity(
+                workspaceId = mobantRepository.activeWorkspaceId(),
+                ownerUserId = mobantRepository.activeUserId(),
                 name = file.name,
                 folderName = folderName,
                 relativePath = relPath,
