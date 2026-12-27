@@ -1,12 +1,17 @@
 package com.example.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.example.core.session.SessionDefaults
 import java.util.UUID
 
-@Entity(tableName = "workspace_artifacts")
+@Entity(
+    tableName = "workspace_artifacts",
+    indices = [Index(value = ["workspaceId"])],
+)
 data class WorkspaceArtifactEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
@@ -20,16 +25,25 @@ data class WorkspaceArtifactEntity(
     val tags: String = "",
     val createdAtEpochMs: Long = System.currentTimeMillis(),
     val updatedAtEpochMs: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "1") val workspaceId: Long = SessionDefaults.DEFAULT_WORKSPACE_ID,
+    @ColumnInfo(defaultValue = "1") val ownerUserId: Long = SessionDefaults.DEFAULT_USER_ID,
 )
 
-@Entity(tableName = "pinned_folders")
+@Entity(
+    tableName = "pinned_folders",
+    indices = [Index(value = ["workspaceId"])],
+)
 data class PinnedFolderEntity(
     @PrimaryKey val treeUri: String,
     val displayName: String,
     val pinnedAtEpochMs: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "1") val workspaceId: Long = SessionDefaults.DEFAULT_WORKSPACE_ID,
 )
 
-@Entity(tableName = "handoff_events")
+@Entity(
+    tableName = "handoff_events",
+    indices = [Index(value = ["workspaceId"])],
+)
 data class HandoffEventEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val fromMiniApp: String,
@@ -37,9 +51,14 @@ data class HandoffEventEntity(
     val actionLabel: String,
     val artifactName: String,
     val timestampEpochMs: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "1") val workspaceId: Long = SessionDefaults.DEFAULT_WORKSPACE_ID,
+    @ColumnInfo(defaultValue = "1") val ownerUserId: Long = SessionDefaults.DEFAULT_USER_ID,
 )
 
-@Entity(tableName = "tutorial_projects")
+@Entity(
+    tableName = "tutorial_projects",
+    indices = [Index(value = ["workspaceId"])],
+)
 data class TutorialProjectEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val title: String,
@@ -54,6 +73,8 @@ data class TutorialProjectEntity(
     val lastSyncedPdfPath: String = "",
     val createdAtEpochMs: Long = System.currentTimeMillis(),
     val updatedAtEpochMs: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "1") val workspaceId: Long = SessionDefaults.DEFAULT_WORKSPACE_ID,
+    @ColumnInfo(defaultValue = "1") val ownerUserId: Long = SessionDefaults.DEFAULT_USER_ID,
 ) {
     companion object {
         const val MIN_CAPTURE_INTERVAL_MS = 100L
@@ -108,7 +129,10 @@ data class TutorialStepEntity(
     val createdAtEpochMs: Long = System.currentTimeMillis(),
 )
 
-@Entity(tableName = "image_edit_recipes")
+@Entity(
+    tableName = "image_edit_recipes",
+    indices = [Index(value = ["workspaceId"])],
+)
 data class ImageEditRecipeEntity(
     @PrimaryKey val sourceKey: String,
     val displayName: String,
@@ -117,9 +141,13 @@ data class ImageEditRecipeEntity(
     val exportQuality: Int = 92,
     val exportResize: String = "ORIGINAL",
     val updatedAtEpochMs: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "1") val workspaceId: Long = SessionDefaults.DEFAULT_WORKSPACE_ID,
 )
 
-@Entity(tableName = "pdf_edit_recipes")
+@Entity(
+    tableName = "pdf_edit_recipes",
+    indices = [Index(value = ["workspaceId"])],
+)
 data class PdfEditRecipeEntity(
     @PrimaryKey val sourceKey: String,
     val displayName: String,
@@ -128,9 +156,13 @@ data class PdfEditRecipeEntity(
     val hasEmbeddedManifest: Boolean = false,
     val pageCount: Int = 0,
     val updatedAtEpochMs: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "1") val workspaceId: Long = SessionDefaults.DEFAULT_WORKSPACE_ID,
 )
 
-@Entity(tableName = "text_documents")
+@Entity(
+    tableName = "text_documents",
+    indices = [Index(value = ["workspaceId"])],
+)
 data class TextDocumentEntity(
     @PrimaryKey val sourceKey: String,
     val sourceType: String,
@@ -147,9 +179,14 @@ data class TextDocumentEntity(
     val lastOpenedAtEpochMs: Long = System.currentTimeMillis(),
     val draftText: String? = null,
     val updatedAtEpochMs: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "1") val workspaceId: Long = SessionDefaults.DEFAULT_WORKSPACE_ID,
+    @ColumnInfo(defaultValue = "1") val ownerUserId: Long = SessionDefaults.DEFAULT_USER_ID,
 )
 
-@Entity(tableName = "remote_servers")
+@Entity(
+    tableName = "remote_servers",
+    indices = [Index(value = ["workspaceId"])],
+)
 data class RemoteServerEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
@@ -169,6 +206,8 @@ data class RemoteServerEntity(
     val secretKeyAlias: String = "",
     val createdAtEpochMs: Long = System.currentTimeMillis(),
     val updatedAtEpochMs: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "1") val workspaceId: Long = SessionDefaults.DEFAULT_WORKSPACE_ID,
+    @ColumnInfo(defaultValue = "1") val ownerUserId: Long = SessionDefaults.DEFAULT_USER_ID,
 )
 
 @Entity(tableName = "remote_host_keys")
@@ -248,7 +287,10 @@ data class RemoteActivityLogEntity(
 
 @Entity(
     tableName = "browser_bookmarks",
-    indices = [Index(value = ["url"], unique = true)],
+    indices = [
+        Index(value = ["workspaceId", "url"], unique = true),
+        Index(value = ["workspaceId"]),
+    ],
 )
 data class BrowserBookmarkEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -257,9 +299,14 @@ data class BrowserBookmarkEntity(
     val folder: String = "General",
     val createdAtEpochMs: Long = System.currentTimeMillis(),
     val updatedAtEpochMs: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "1") val workspaceId: Long = SessionDefaults.DEFAULT_WORKSPACE_ID,
+    @ColumnInfo(defaultValue = "1") val ownerUserId: Long = SessionDefaults.DEFAULT_USER_ID,
 )
 
-@Entity(tableName = "browser_downloads")
+@Entity(
+    tableName = "browser_downloads",
+    indices = [Index(value = ["workspaceId"])],
+)
 data class BrowserDownloadEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val url: String,
@@ -273,6 +320,8 @@ data class BrowserDownloadEntity(
     val sourcePageUrl: String = "",
     val createdAtEpochMs: Long = System.currentTimeMillis(),
     val completedAtEpochMs: Long? = null,
+    @ColumnInfo(defaultValue = "1") val workspaceId: Long = SessionDefaults.DEFAULT_WORKSPACE_ID,
+    @ColumnInfo(defaultValue = "1") val ownerUserId: Long = SessionDefaults.DEFAULT_USER_ID,
 )
 
 

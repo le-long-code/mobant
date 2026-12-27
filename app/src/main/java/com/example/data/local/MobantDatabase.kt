@@ -24,8 +24,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         RemoteActivityLogEntity::class,
         BrowserBookmarkEntity::class,
         BrowserDownloadEntity::class,
+        LocalUserEntity::class,
+        WorkspaceEntity::class,
+        WorkspaceMembershipEntity::class,
     ],
-    version = 15,
+    version = 16,
     exportSchema = false,
 )
 abstract class MobantDatabase : RoomDatabase() {
@@ -43,6 +46,9 @@ abstract class MobantDatabase : RoomDatabase() {
     abstract fun remoteActivityLogDao(): RemoteActivityLogDao
     abstract fun browserBookmarkDao(): BrowserBookmarkDao
     abstract fun browserDownloadDao(): BrowserDownloadDao
+    abstract fun localUserDao(): LocalUserDao
+    abstract fun workspaceDao(): WorkspaceDao
+    abstract fun workspaceMembershipDao(): WorkspaceMembershipDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -383,6 +389,164 @@ abstract class MobantDatabase : RoomDatabase() {
             }
         }
 
+        internal fun seedDefaultSessionSql(db: SupportSQLiteDatabase, nowMs: Long = System.currentTimeMillis()) {
+            db.execSQL(
+                """
+                INSERT OR IGNORE INTO `local_users` (
+                    `id`, `userUid`, `displayName`, `avatarColorKey`, `roleDefaultTier`,
+                    `pinHashBase64`, `pinSaltBase64`, `biometricEnabled`, `isAdmin`,
+                    `autoLockMinutes`, `createdAtEpochMs`, `lastActiveAtEpochMs`
+                ) VALUES (
+                    1, 'default-operator-v1', 'Default Operator', 'teal', 'STARTER',
+                    '', '', 0, 1,
+                    0, ?, ?
+                )
+                """.trimIndent(),
+                arrayOf(nowMs, nowMs),
+            )
+            db.execSQL(
+                """
+                INSERT OR IGNORE INTO `workspaces` (
+                    `id`, `workspaceUid`, `name`, `slug`, `accentColorKey`,
+                    `isDefault`, `storageSubdir`, `createdByUserId`,
+                    `createdAtEpochMs`, `updatedAtEpochMs`
+                ) VALUES (
+                    1, 'personal-workspace-v1', 'Personal', 'personal', 'teal',
+                    1, '', 1,
+                    ?, ?
+                )
+                """.trimIndent(),
+                arrayOf(nowMs, nowMs),
+            )
+            db.execSQL(
+                """
+                INSERT OR IGNORE INTO `workspace_memberships` (
+                    `workspaceId`, `userId`, `role`, `joinedAtEpochMs`
+                ) VALUES (1, 1, 'OWNER', ?)
+                """.trimIndent(),
+                arrayOf(nowMs),
+            )
+        }
+
+        val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `local_users` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `userUid` TEXT NOT NULL,
+                        `displayName` TEXT NOT NULL,
+                        `avatarColorKey` TEXT NOT NULL,
+                        `roleDefaultTier` TEXT NOT NULL,
+                        `pinHashBase64` TEXT NOT NULL,
+                        `pinSaltBase64` TEXT NOT NULL,
+                        `biometricEnabled` INTEGER NOT NULL,
+                        `isAdmin` INTEGER NOT NULL,
+                        `autoLockMinutes` INTEGER NOT NULL,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        `lastActiveAtEpochMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_local_users_userUid` ON `local_users` (`userUid`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `workspaces` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `workspaceUid` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `slug` TEXT NOT NULL,
+                        `accentColorKey` TEXT NOT NULL,
+                        `isDefault` INTEGER NOT NULL,
+                        `storageSubdir` TEXT NOT NULL,
+                        `createdByUserId` INTEGER NOT NULL DEFAULT 1,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        `updatedAtEpochMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_workspaces_workspaceUid` ON `workspaces` (`workspaceUid`)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_workspaces_slug` ON `workspaces` (`slug`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `workspace_memberships` (
+                        `workspaceId` INTEGER NOT NULL,
+                        `userId` INTEGER NOT NULL,
+                        `role` TEXT NOT NULL,
+                        `joinedAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`workspaceId`, `userId`),
+                        FOREIGN KEY(`workspaceId`) REFERENCES `workspaces`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`userId`) REFERENCES `local_users`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_workspace_memberships_workspaceId` ON `workspace_memberships` (`workspaceId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_workspace_memberships_userId` ON `workspace_memberships` (`userId`)")
+
+                seedDefaultSessionSql(db)
+
+                // Add workspaceId (+ ownerUserId where authored) with DEFAULT 1 for existing rows
+                val tablesWithOwner = listOf(
+                    "workspace_artifacts",
+                    "handoff_events",
+                    "tutorial_projects",
+                    "text_documents",
+                    "remote_servers",
+                    "browser_downloads",
+                )
+                tablesWithOwner.forEach { table ->
+                    db.execSQL("ALTER TABLE `$table` ADD COLUMN `workspaceId` INTEGER NOT NULL DEFAULT 1")
+                    db.execSQL("ALTER TABLE `$table` ADD COLUMN `ownerUserId` INTEGER NOT NULL DEFAULT 1")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_${table}_workspaceId` ON `$table` (`workspaceId`)")
+                }
+
+                val tablesWorkspaceOnly = listOf(
+                    "pinned_folders",
+                    "image_edit_recipes",
+                    "pdf_edit_recipes",
+                )
+                tablesWorkspaceOnly.forEach { table ->
+                    db.execSQL("ALTER TABLE `$table` ADD COLUMN `workspaceId` INTEGER NOT NULL DEFAULT 1")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_${table}_workspaceId` ON `$table` (`workspaceId`)")
+                }
+
+                // Rebuild browser_bookmarks to replace unique(url) with composite unique(workspaceId, url)
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `browser_bookmarks_new` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `url` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `folder` TEXT NOT NULL,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        `updatedAtEpochMs` INTEGER NOT NULL,
+                        `workspaceId` INTEGER NOT NULL DEFAULT 1,
+                        `ownerUserId` INTEGER NOT NULL DEFAULT 1
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `browser_bookmarks_new` (`id`, `url`, `title`, `folder`, `createdAtEpochMs`, `updatedAtEpochMs`, `workspaceId`, `ownerUserId`)
+                    SELECT `id`, `url`, `title`, `folder`, `createdAtEpochMs`, `updatedAtEpochMs`, 1, 1 FROM `browser_bookmarks`
+                    """.trimIndent(),
+                )
+                db.execSQL("DROP TABLE `browser_bookmarks`")
+                db.execSQL("ALTER TABLE `browser_bookmarks_new` RENAME TO `browser_bookmarks`")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_browser_bookmarks_workspaceId_url` ON `browser_bookmarks` (`workspaceId`, `url`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_browser_bookmarks_workspaceId` ON `browser_bookmarks` (`workspaceId`)")
+            }
+        }
+
+        private val DEFAULT_SESSION_CALLBACK = object : Callback() {
+            override fun onCreate(db: SupportSQLiteDatabase) {
+                super.onCreate(db)
+                seedDefaultSessionSql(db)
+            }
+        }
+
         @Volatile
         private var INSTANCE: MobantDatabase? = null
 
@@ -408,7 +572,9 @@ abstract class MobantDatabase : RoomDatabase() {
                         MIGRATION_12_13,
                         MIGRATION_13_14,
                         MIGRATION_14_15,
+                        MIGRATION_15_16,
                     )
+                    .addCallback(DEFAULT_SESSION_CALLBACK)
                     .build()
                     .also { INSTANCE = it }
             }

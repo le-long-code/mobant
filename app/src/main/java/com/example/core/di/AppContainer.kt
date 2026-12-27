@@ -2,6 +2,7 @@ package com.example.core.di
 
 import android.content.Context
 import androidx.annotation.VisibleForTesting
+import com.example.core.session.SessionManager
 import com.example.data.repository.BrowserRepository
 import com.example.data.repository.MobantRepository
 import com.example.data.repository.TutorialRepository
@@ -12,6 +13,7 @@ import java.lang.ref.WeakReference
  * across Activities, ViewModels, and Services without requiring a heavy DI framework.
  */
 interface AppContainer {
+    val sessionManager: SessionManager
     val mobantRepository: MobantRepository
     val tutorialRepository: TutorialRepository
     val browserRepository: BrowserRepository
@@ -49,6 +51,10 @@ class DefaultAppContainer(private val appContext: Context) : AppContainer {
     private val contextRef = WeakReference(appContext)
 
     internal fun matchesContext(candidate: Context): Boolean = contextRef.get() === candidate
+
+    override val sessionManager: SessionManager by lazy {
+        SessionManager(appContext)
+    }
 
     override val mobantRepository: MobantRepository by lazy {
         MobantRepository(appContext)

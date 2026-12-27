@@ -95,6 +95,32 @@ internal class MobantPreferencesStore(private val context: Context) {
             com.example.data.browser.TileComposerMath.decodePatterns(prefs[KEY_BROWSER_TILE_PATTERNS])
         }
 
+    val activeUserIdPreference: Flow<Long> = context.mobantPrefsDataStore.data.map { prefs ->
+        prefs[KEY_ACTIVE_USER_ID] ?: com.example.core.session.SessionDefaults.DEFAULT_USER_ID
+    }
+
+    val activeWorkspaceIdPreference: Flow<Long> = context.mobantPrefsDataStore.data.map { prefs ->
+        prefs[KEY_ACTIVE_WORKSPACE_ID] ?: com.example.core.session.SessionDefaults.DEFAULT_WORKSPACE_ID
+    }
+
+    val lastSessionActivityMsPreference: Flow<Long> = context.mobantPrefsDataStore.data.map { prefs ->
+        prefs[KEY_LAST_SESSION_ACTIVITY_MS] ?: 0L
+    }
+
+    suspend fun saveActiveSessionSelection(userId: Long, workspaceId: Long, activityMs: Long) {
+        context.mobantPrefsDataStore.edit { prefs ->
+            prefs[KEY_ACTIVE_USER_ID] = userId
+            prefs[KEY_ACTIVE_WORKSPACE_ID] = workspaceId
+            prefs[KEY_LAST_SESSION_ACTIVITY_MS] = activityMs
+        }
+    }
+
+    suspend fun updateLastSessionActivityMs(activityMs: Long) {
+        context.mobantPrefsDataStore.edit { prefs ->
+            prefs[KEY_LAST_SESSION_ACTIVITY_MS] = activityMs
+        }
+    }
+
     suspend fun saveTilePatternPresets(patterns: List<com.example.data.browser.TilePatternPreset>) {
         context.mobantPrefsDataStore.edit { prefs ->
             prefs[KEY_BROWSER_TILE_PATTERNS] = com.example.data.browser.TileComposerMath.encodePatterns(patterns)
@@ -262,5 +288,8 @@ internal class MobantPreferencesStore(private val context: Context) {
         private val KEY_PROFILE_LAUNCH_COUNTS = stringPreferencesKey("profile_launch_counts")
         private val KEY_SUBJECT_CUTOUT_CONFIG = stringPreferencesKey("subject_cutout_config_v2")
         private val KEY_BROWSER_TILE_PATTERNS = stringPreferencesKey("browser_tile_patterns_v1")
+        private val KEY_ACTIVE_USER_ID = longPreferencesKey("active_local_user_id_v1")
+        private val KEY_ACTIVE_WORKSPACE_ID = longPreferencesKey("active_workspace_id_v1")
+        private val KEY_LAST_SESSION_ACTIVITY_MS = longPreferencesKey("last_session_activity_ms_v1")
     }
 }
