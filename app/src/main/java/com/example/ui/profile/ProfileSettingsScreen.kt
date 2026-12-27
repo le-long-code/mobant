@@ -22,6 +22,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.outlined.PushPin
@@ -51,6 +53,9 @@ import com.example.core.profile.ProfileFeatureGroup
 import com.example.core.profile.ProfileFeatureKey
 import com.example.core.profile.ProfileFeatureResolver
 import com.example.core.profile.UserProfileLevel
+import com.example.ui.session.LocalSessionUiHost
+import com.example.ui.session.UserAvatarCircle
+import com.example.ui.session.WorkspaceRoleBadge
 import com.example.ui.viewmodel.MobantUiState
 import com.example.ui.viewmodel.MobantViewModel
 
@@ -145,6 +150,75 @@ fun ProfileSettingsScreen(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text("Reset")
+                    }
+                }
+            }
+
+            // 0. Users & Workspaces Card
+            val sessionHost = LocalSessionUiHost.current
+            if (sessionHost.session.isInitialized) {
+                val activeUser = sessionHost.session.activeUser
+                val activeWs = sessionHost.session.activeWorkspace
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            UserAvatarCircle(
+                                initials = activeUser?.initials ?: "U",
+                                colorKey = activeUser?.avatarColorKey ?: "teal",
+                                size = 40.dp,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = activeUser?.displayName ?: "Default Operator",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = "Workspace: ${activeWs?.name ?: "Personal"} · Local-only profile",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            WorkspaceRoleBadge(role = sessionHost.session.activeRole)
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = sessionHost.onOpenUsersAndWorkspaces,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("profile_manage_users_workspaces_button"),
+                            ) {
+                                Icon(Icons.Filled.ManageAccounts, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Manage Users & Workspaces")
+                            }
+                            if (activeUser?.hasPin == true || activeUser?.biometricEnabled == true) {
+                                OutlinedButton(
+                                    onClick = sessionHost.onLockNow,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("profile_lock_now_button"),
+                                ) {
+                                    Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Lock Now")
+                                }
+                            }
+                        }
                     }
                 }
             }

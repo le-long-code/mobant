@@ -36,6 +36,13 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.session.WorkspaceAction
+import com.example.ui.session.CopyOrMoveArtifactDialog
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -272,6 +279,13 @@ internal fun InspectorOrEmptyPane(
         )
     } else if (uiState.fileSourceMode == FileSourceMode.WORKSPACE && uiState.selectedArtifact != null) {
         val artifact = uiState.selectedArtifact
+        val sessionState by viewModel.sessionState.collectAsStateWithLifecycle()
+        val accessibleWorkspaces by viewModel.accessibleWorkspaces.collectAsStateWithLifecycle()
+        var showCopyMoveDialog by remember(artifact.id) { mutableStateOf(false) }
+        val canWrite = sessionState.can(WorkspaceAction.WRITE_CONTENT)
+        val canDelete = sessionState.can(WorkspaceAction.DELETE_CONTENT)
+        val hasOtherWorkspace = accessibleWorkspaces.any { it.id != sessionState.activeWorkspaceId }
+
         WorkspaceArtifactInspector(
             artifact = artifact,
             textContent = uiState.selectedArtifactText,
@@ -306,10 +320,34 @@ internal fun InspectorOrEmptyPane(
             onSendToServer = {
                 viewModel.handoffSendArtifactToServer(artifact, fromMiniApp = "File Manager")
             },
+            onCopyOrMoveWorkspace = if (hasOtherWorkspace) {
+                { showCopyMoveDialog = true }
+            } else {
+                null
+            },
+            canWrite = canWrite,
+            canDelete = canDelete,
             isUnzipping = uiState.isUnzipping,
             cacheBustToken = uiState.imageCacheBustToken,
             modifier = modifier,
         )
+
+        if (showCopyMoveDialog) {
+            CopyOrMoveArtifactDialog(
+                artifactName = artifact.name,
+                sourceWorkspaceId = sessionState.activeWorkspaceId,
+                accessibleWorkspaces = accessibleWorkspaces,
+                canMoveFromSource = canDelete,
+                onConfirm = { targetWorkspace, moveInsteadOfCopy ->
+                    if (moveInsteadOfCopy) {
+                        viewModel.moveArtifactToWorkspace(artifact, targetWorkspace)
+                    } else {
+                        viewModel.copyArtifactToWorkspace(artifact, targetWorkspace)
+                    }
+                },
+                onDismiss = { showCopyMoveDialog = false },
+            )
+        }
     } else {
         WorkspaceEmptyListCard(
             onLaunchCamera = onLaunchCamera,

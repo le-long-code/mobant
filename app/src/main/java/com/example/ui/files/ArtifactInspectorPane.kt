@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -100,6 +101,9 @@ fun WorkspaceArtifactInspector(
     onInspectPdfFormatLab: (() -> Unit)? = null,
     onOpenInTextEditor: (() -> Unit)? = null,
     onSendToServer: (() -> Unit)? = null,
+    onCopyOrMoveWorkspace: (() -> Unit)? = null,
+    canWrite: Boolean = true,
+    canDelete: Boolean = true,
     isUnzipping: Boolean = false,
     cacheBustToken: Long = 0L,
     modifier: Modifier = Modifier,
@@ -187,6 +191,19 @@ fun WorkspaceArtifactInspector(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+                if (!canWrite) {
+                    androidx.compose.material3.Surface(
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    ) {
+                        Text(
+                            text = "Read-only",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
                 }
             }
 
@@ -313,13 +330,23 @@ fun WorkspaceArtifactInspector(
                         }
                     }
                 }
+                if (onCopyOrMoveWorkspace != null) {
+                    AssistChip(
+                        onClick = onCopyOrMoveWorkspace,
+                        leadingIcon = { Icon(Icons.Filled.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Copy / Move") },
+                        modifier = Modifier.testTag("inspector_copy_move_workspace_button"),
+                    )
+                }
                 AssistChip(
                     onClick = { showRenameDialog = true },
+                    enabled = canWrite,
                     leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp)) },
                     label = { Text("Rename") },
                 )
                 AssistChip(
                     onClick = { showDeleteDialog = true },
+                    enabled = canDelete,
                     leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp)) },
                     label = { Text("Delete") },
                     modifier = Modifier.testTag("inspector_delete_button"),
@@ -347,7 +374,9 @@ fun WorkspaceArtifactInspector(
                     onToggleEdit(false)
                 },
                 onSaveText = onSaveText,
-                onStartEdit = { onToggleEdit(true) },
+                onStartEdit = {
+                    if (canWrite) onToggleEdit(true)
+                },
             )
 
             ArtifactMetadataCard(artifact = artifact)

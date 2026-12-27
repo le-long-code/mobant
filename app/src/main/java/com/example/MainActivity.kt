@@ -40,4 +40,14 @@ class MainActivity : FragmentActivity() {
         setIntent(intent)
         mobantViewModel.handleIncomingIntent(intent)
     }
+
+    override fun onStart() {
+        super.onStart()
+        mobantViewModel.checkAutoLockIfIdle()
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        mobantViewModel.recordSessionActivity()
+    }
 }

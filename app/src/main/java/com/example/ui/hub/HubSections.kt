@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -50,12 +52,15 @@ import com.example.core.profile.UserProfileLevel
 import com.example.core.profile.UserProfileState
 import com.example.data.local.HandoffEventEntity
 import com.example.ui.profile.ProfileBadgeChip
+import com.example.ui.session.LocalSessionUiHost
+import com.example.ui.session.SessionSwitcherChip
 import com.example.ui.updater.GitHubReleaseItem
 import com.example.ui.viewmodel.MobantUiState
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun HubHeaderRow(
     profile: UserProfileState,
@@ -64,45 +69,63 @@ internal fun HubHeaderRow(
     onToggleTheme: () -> Unit,
     onOpenProfileSettings: () -> Unit,
 ) {
-    Row(
+    val sessionHost = LocalSessionUiHost.current
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "MOBANT",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                text = when {
-                    isCompactGrid -> "Pick a tool to get started"
-                    profile.baseProfile == UserProfileLevel.MASTER -> "Command Deck · Full Controls"
-                    else -> "Creator Workspace"
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            IconButton(
-                onClick = onToggleTheme,
-                modifier = Modifier.testTag("hub_theme_toggle"),
-            ) {
-                Icon(
-                    imageVector = if (isDarkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
-                    contentDescription = "Toggle light or dark theme",
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "MOBANT",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = when {
+                        isCompactGrid -> "Pick a tool to get started"
+                        profile.baseProfile == UserProfileLevel.MASTER -> "Command Deck · Full Controls"
+                        else -> "Creator Workspace"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            ProfileBadgeChip(
-                profile = profile,
-                onClick = onOpenProfileSettings,
-            )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                IconButton(
+                    onClick = onToggleTheme,
+                    modifier = Modifier.testTag("hub_theme_toggle"),
+                ) {
+                    Icon(
+                        imageVector = if (isDarkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
+                        contentDescription = "Toggle light or dark theme",
+                    )
+                }
+                ProfileBadgeChip(
+                    profile = profile,
+                    onClick = onOpenProfileSettings,
+                )
+            }
+        }
+
+        if (sessionHost.session.isInitialized) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SessionSwitcherChip(
+                    session = sessionHost.session,
+                    onClick = sessionHost.onOpenSwitcherSheet,
+                )
+            }
         }
     }
 }

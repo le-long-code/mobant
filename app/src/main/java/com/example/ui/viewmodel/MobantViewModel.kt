@@ -21,6 +21,13 @@ import com.example.core.miniapp.MiniAppId
 import com.example.core.profile.ProfileFeatureGroup
 import com.example.core.profile.ProfileFeatureKey
 import com.example.core.profile.UserProfileLevel
+import com.example.core.session.ActiveSessionState
+import com.example.core.session.LocalUserSummary
+import com.example.core.session.SessionManager
+import com.example.core.session.WorkspaceAction
+import com.example.core.session.WorkspaceMemberSummary
+import com.example.core.session.WorkspaceRole
+import com.example.core.session.WorkspaceSummary
 import com.example.data.export.PdfExtractionMode
 import com.example.data.export.PdfImportConflictResolution
 import com.example.data.export.PdfImportInspection
@@ -66,6 +73,7 @@ import kotlinx.coroutines.launch
 class MobantViewModel(application: Application) : AndroidViewModel(application) {
 
     val appContainer: AppContainer = AppContainer.get(application)
+    val sessionManager: SessionManager = appContainer.sessionManager
     val repository: MobantRepository = appContainer.mobantRepository
     val tutorialRepository: TutorialRepository = appContainer.tutorialRepository
     val browserRepository: BrowserRepository = appContainer.browserRepository
@@ -104,6 +112,24 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
     val archiveController: ArchiveOperationsController get() = graph.archiveController
     val batchImageController: BatchImageOperationsController get() = graph.batchImageController
     private val handoffCoordinator: MobantHandoffCoordinator get() = graph.handoffCoordinator
+    private val sessionDelegate: MobantSessionDelegate by lazy {
+        MobantSessionDelegate(
+            application = application,
+            scope = viewModelScope,
+            sessionManager = sessionManager,
+            repository = repository,
+            workspaceDelegate = workspaceDelegate,
+            onWorkspaceFoldersRefreshed = { folders ->
+                textEditorController.updateAvailableWorkspaceFolders(folders)
+            },
+            emitMessage = { _messages.tryEmit(it) },
+        )
+    }
+
+    val sessionState: StateFlow<ActiveSessionState> get() = sessionDelegate.sessionState
+    val localUsers: StateFlow<List<LocalUserSummary>> get() = sessionDelegate.localUsers
+    val allWorkspaces: StateFlow<List<WorkspaceSummary>> get() = sessionDelegate.allWorkspaces
+    val accessibleWorkspaces: StateFlow<List<WorkspaceSummary>> get() = sessionDelegate.accessibleWorkspaces
 
     val videoQualityPreference: StateFlow<VideoQualityOption> =
         repository.videoQualityPreference.stateIn(
@@ -183,6 +209,7 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         viewModelScope.launch {
+            sessionDelegate.initialize()
             val folders = workspaceDelegate.initializeWorkspace()
             textEditorController.updateAvailableWorkspaceFolders(folders)
         }
@@ -304,14 +331,89 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
     fun setSearchQuery(query: String) = workspaceDelegate.setSearchQuery(query)
     fun selectWorkspaceArtifact(artifact: WorkspaceArtifactEntity) = workspaceDelegate.selectWorkspaceArtifact(artifact)
     fun setEditingText(editing: Boolean) = workspaceDelegate.setEditingText(editing)
-    fun saveEditedArtifactText(artifact: WorkspaceArtifactEntity, updatedContent: String) =
+    fun saveEditedArtifactText(artifact: WorkspaceArtifactEntity, updatedContent: String) {
+        if (!sessionDelegate.checkPermissionOrNotify(WorkspaceAction.WRITE_CONTENT)) return
         workspaceDelegate.saveEditedArtifactText(artifact, updatedContent)
-    fun createFolder(name: String) = workspaceDelegate.createFolder(name)
-    fun createTextDocument(folderName: String, fileName: String, content: String) =
+    }
+    fun createFolder(name: String) {
+        if (!sessionDelegate.checkPermissionOrNotify(WorkspaceAction.WRITE_CONTENT)) return
+        workspaceDelegate.createFolder(name)
+    }
+    fun createTextDocument(folderName: String, fileName: String, content: String) {
+        if (!sessionDelegate.checkPermissionOrNotify(WorkspaceAction.WRITE_CONTENT)) return
         workspaceDelegate.createTextDocument(folderName, fileName, content)
-    fun importMediaUris(uris: List<Uri>, folderName: String) = workspaceDelegate.importMediaUris(uris, folderName)
-    fun renameArtifact(artifact: WorkspaceArtifactEntity, newName: String) = workspaceDelegate.renameArtifact(artifact, newName)
-    fun deleteArtifact(artifact: WorkspaceArtifactEntity) = workspaceDelegate.deleteArtifact(artifact)
+    }
+    fun importMediaUris(uris: List<Uri>, folderName: String) {
+        if (!sessionDelegate.checkPermissionOrNotify(WorkspaceAction.WRITE_CONTENT)) return
+        workspaceDelegate.importMediaUris(uris, folderName)
+    }
+    fun renameArtifact(artifact: WorkspaceArtifactEntity, newName: String) {
+        if (!sessionDelegate.checkPermissionOrNotify(WorkspaceAction.WRITE_CONTENT)) return
+        workspaceDelegate.renameArtifact(artifact, newName)
+    }
+    fun deleteArtifact(artifact: WorkspaceArtifactEntity) {
+        if (!sessionDelegate.checkPermissionOrNotify(WorkspaceAction.DELETE_CONTENT)) return
+        workspaceDelegate.deleteArtifact(artifact)
+    }
+
+    // --- Local Multi-User & Multi-Workspace Sessions ---
+
+    fun observeWorkspaceMembers(workspaceId: Long) = sessionDelegate.observeWorkspaceMembers(workspaceId)
+    fun recordSessionActivity() = sessionDelegate.recordSessionActivity()
+    fun checkAutoLockIfIdle() = sessionDelegate.checkAutoLockIfIdle()
+    fun lockSession() = sessionDelegate.lockSession()
+    fun unlockWithPin(pin: String, onResult: (String?) -> Unit = {}) = sessionDelegate.unlockWithPin(pin, onResult)
+    fun unlockViaBiometric() = sessionDelegate.unlockViaBiometric()
+    fun switchUser(userId: Long, pin: String? = null, onResult: (String?) -> Unit = {}) =
+        sessionDelegate.switchUser(userId, pin, onResult)
+    fun switchWorkspace(workspaceId: Long) = sessionDelegate.switchWorkspace(workspaceId)
+    fun createLocalUser(
+        displayName: String,
+        avatarColorKey: String,
+        defaultTier: UserProfileLevel,
+        pin: String?,
+        biometricEnabled: Boolean,
+        autoLockMinutes: Int,
+        grantDefaultWorkspaceRole: WorkspaceRole = WorkspaceRole.EDITOR,
+        onComplete: (String?) -> Unit = {},
+    ) = sessionDelegate.createLocalUser(
+        displayName = displayName,
+        avatarColorKey = avatarColorKey,
+        defaultTier = defaultTier,
+        pin = pin,
+        biometricEnabled = biometricEnabled,
+        autoLockMinutes = autoLockMinutes,
+        grantDefaultWorkspaceRole = grantDefaultWorkspaceRole,
+        onComplete = onComplete,
+    )
+    fun updateUserLock(
+        userId: Long,
+        newPin: String?,
+        biometricEnabled: Boolean,
+        autoLockMinutes: Int,
+        onComplete: (String?) -> Unit = {},
+    ) = sessionDelegate.updateUserLock(userId, newPin, biometricEnabled, autoLockMinutes, onComplete)
+    fun createWorkspace(
+        name: String,
+        accentColorKey: String,
+        switchImmediately: Boolean = true,
+        onComplete: (String?) -> Unit = {},
+    ) = sessionDelegate.createWorkspace(name, accentColorKey, switchImmediately, onComplete)
+    fun renameWorkspace(
+        workspaceId: Long,
+        newName: String,
+        newAccentColorKey: String,
+        onComplete: (String?) -> Unit = {},
+    ) = sessionDelegate.renameWorkspace(workspaceId, newName, newAccentColorKey, onComplete)
+    fun assignMemberRole(workspaceId: Long, targetUserId: Long, newRole: WorkspaceRole) =
+        sessionDelegate.assignMemberRole(workspaceId, targetUserId, newRole)
+    fun removeMember(workspaceId: Long, targetUserId: Long) =
+        sessionDelegate.removeMember(workspaceId, targetUserId)
+    fun deleteWorkspace(workspace: WorkspaceSummary) = sessionDelegate.deleteWorkspace(workspace)
+    fun copyArtifactToWorkspace(artifact: WorkspaceArtifactEntity, targetWorkspace: WorkspaceSummary) =
+        sessionDelegate.copyArtifactToWorkspace(artifact, targetWorkspace)
+    fun moveArtifactToWorkspace(artifact: WorkspaceArtifactEntity, targetWorkspace: WorkspaceSummary) =
+        sessionDelegate.moveArtifactToWorkspace(artifact, targetWorkspace)
 
     // --- Cross-Mini-App Handoffs ---
 

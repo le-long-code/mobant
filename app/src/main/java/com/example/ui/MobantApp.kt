@@ -58,8 +58,16 @@ import com.example.ui.hub.AllAppsSwitcherSheet
 import com.example.ui.hub.CollapsibleDrawerEdgeHandle
 import com.example.ui.hub.MiniAppDrawerSheetContent
 import com.example.ui.profile.MiniAppStarterTopBar
+import androidx.compose.runtime.CompositionLocalProvider
+import com.example.core.session.LocalUserSummary
 import com.example.ui.remote.SendToServerDialog
 import com.example.ui.remote.TofuHostKeyDialog
+import com.example.ui.session.LocalSessionUiHost
+import com.example.ui.session.PinPromptDialog
+import com.example.ui.session.SessionLockOverlay
+import com.example.ui.session.SessionSwitcherSheet
+import com.example.ui.session.SessionUiHost
+import com.example.ui.session.UsersAndWorkspacesScreen
 import com.example.ui.tutorials.TutorialSlideshowPlayer
 import com.example.ui.viewmodel.MobantViewModel
 import com.example.ui.viewmodel.UiMessage
@@ -71,6 +79,10 @@ fun MobantApp(
     isDarkTheme: Boolean,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val sessionState by viewModel.sessionState.collectAsStateWithLifecycle()
+    val localUsers by viewModel.localUsers.collectAsStateWithLifecycle()
+    val allWorkspaces by viewModel.allWorkspaces.collectAsStateWithLifecycle()
+    val accessibleWorkspaces by viewModel.accessibleWorkspaces.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(Unit) {
@@ -99,14 +111,34 @@ fun MobantApp(
 
     val showNavShell = uiState.profile.features.showNavShell
     var showAllAppsSheet by remember { mutableStateOf(false) }
+    var showSessionSwitcherSheet by remember { mutableStateOf(false) }
+    var showUsersAndWorkspaces by remember { mutableStateOf(false) }
+    var pendingPinSwitchUser by remember { mutableStateOf<LocalUserSummary?>(null) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val drawerScope = rememberCoroutineScope()
 
-    if (drawerState.isOpen && !uiState.tutorials.isSlideshowOpen) {
+    val requestSwitchUser: (LocalUserSummary) -> Unit = { target ->
+        if (target.hasPin) {
+            pendingPinSwitchUser = target
+        } else {
+            viewModel.switchUser(target.id)
+        }
+    }
+
+    val sessionUiHost = remember(sessionState) {
+        SessionUiHost(
+            session = sessionState,
+            onOpenSwitcherSheet = { showSessionSwitcherSheet = true },
+            onOpenUsersAndWorkspaces = { showUsersAndWorkspaces = true },
+            onLockNow = { viewModel.lockSession() },
+        )
+    }
+
+    if (drawerState.isOpen && !uiState.tutorials.isSlideshowOpen && !showUsersAndWorkspaces && !sessionState.isLocked) {
         BackHandler {
             drawerScope.launch { drawerState.close() }
         }
-    } else if (uiState.currentMiniApp != MiniAppId.HUB && !uiState.tutorials.isSlideshowOpen) {
+    } else if (uiState.currentMiniApp != MiniAppId.HUB && !uiState.tutorials.isSlideshowOpen && !showUsersAndWorkspaces && !sessionState.isLocked) {
         BackHandler {
             viewModel.navigateTo(MiniAppId.HUB)
         }
@@ -167,6 +199,7 @@ fun MobantApp(
         }
     }
 
+    CompositionLocalProvider(LocalSessionUiHost provides sessionUiHost) {
     Box(modifier = Modifier.fillMaxSize()) {
         if (showNavShell) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -448,5 +481,81 @@ fun MobantApp(
                 }
             }
         }
+
+        AnimatedVisibility(
+            visible = showUsersAndWorkspaces && !sessionState.isLocked,
+            enter = fadeIn(),
+            exit = fadeOut(),
+        ) {
+            UsersAndWorkspacesScreen(
+                session = sessionState,
+                localUsers = localUsers,
+                allWorkspaces = allWorkspaces,
+                accessibleWorkspaces = accessibleWorkspaces,
+                viewModel = viewModel,
+                onClose = { showUsersAndWorkspaces = false },
+                onRequestSwitchUser = requestSwitchUser,
+            )
+        }
+
+        if (showSessionSwitcherSheet) {
+            SessionSwitcherSheet(
+                session = sessionState,
+                localUsers = localUsers,
+                accessibleWorkspaces = accessibleWorkspaces,
+                onSwitchWorkspace = { viewModel.switchWorkspace(it) },
+                onRequestSwitchUser = requestSwitchUser,
+                onLockNow = { viewModel.lockSession() },
+                onOpenManageScreen = { showUsersAndWorkspaces = true },
+                onDismiss = { showSessionSwitcherSheet = false },
+            )
+        }
+
+        pendingPinSwitchUser?.let { target ->
+            PinPromptDialog(
+                targetUser = target,
+                onSubmitPin = { pin, onError ->
+                    viewModel.switchUser(target.id, pin, onError)
+                },
+                onDismiss = { pendingPinSwitchUser = null },
+            )
+        }
+
+        val activeUserForLock = sessionState.activeUser
+        if (sessionState.isLocked && activeUserForLock != null) {
+            val canUseBio = remember(context) { BiometricAuthHelper.canAuthenticate(context) }
+            SessionLockOverlay(
+                activeUser = activeUserForLock,
+                canUseBiometric = canUseBio,
+                hasOtherUsers = localUsers.size > 1,
+                onUnlockWithPin = { pin, onError ->
+                    viewModel.unlockWithPin(pin, onError)
+                },
+                onBiometricUnlockRequested = {
+                    val activity = context as? FragmentActivity
+                    if (activity == null) {
+                        viewModel.showNotice("Biometric prompt requires an active screen.")
+                    } else {
+                        BiometricAuthHelper.authenticate(
+                            activity = activity,
+                            title = "Unlock ${activeUserForLock.displayName}",
+                            subtitle = "Verify identity to resume MOBANT",
+                        ) { authResult ->
+                            when (authResult) {
+                                BiometricGateResult.Success -> viewModel.unlockViaBiometric()
+                                BiometricGateResult.UnavailableFallbackAllowed -> {
+                                    viewModel.showNotice("Biometrics unavailable. Enter your PIN.")
+                                }
+                                is BiometricGateResult.CancelledOrFailed -> {
+                                    viewModel.showNotice(authResult.message)
+                                }
+                            }
+                        }
+                    }
+                },
+                onOpenSwitchUser = { showSessionSwitcherSheet = true },
+            )
+        }
+    }
     }
 }

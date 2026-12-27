@@ -52,6 +52,8 @@ import com.example.core.designsystem.MobantSpacing
 import com.example.core.miniapp.MiniAppId
 import com.example.core.miniapp.MiniAppModule
 import com.example.ui.profile.ColorfulAppIconBadge
+import com.example.ui.session.LocalSessionUiHost
+import com.example.ui.session.SessionSwitcherChip
 import com.example.ui.viewmodel.MobantUiState
 
 /**
@@ -120,6 +122,18 @@ internal fun MiniAppDrawerSheetContent(
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            val sessionHost = LocalSessionUiHost.current
+            if (sessionHost.session.isInitialized) {
+                Spacer(Modifier.height(MobantSpacing.sm))
+                SessionSwitcherChip(
+                    session = sessionHost.session,
+                    onClick = {
+                        onCloseDrawer()
+                        sessionHost.onOpenSwitcherSheet()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             Spacer(Modifier.height(MobantSpacing.sm))
 
             // Scrollable navigation list

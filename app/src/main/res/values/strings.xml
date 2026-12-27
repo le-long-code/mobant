@@ -156,4 +156,27 @@
     <string name="slide_map_pan_active_pill">Pan mode • drag map</string>
     <string name="slide_map_no_layer_pill">Layers hidden</string>
     <string name="slide_map_hidden_slide_badge">Hidden</string>
+    <string name="session_switcher_cd">Switch local user or workspace</string>
+    <string name="session_switcher_title">Users &amp; Workspaces</string>
+    <string name="session_switcher_subtitle">Local-only profiles · Isolated workspace storage</string>
+    <string name="session_switch_workspace_header">Workspaces</string>
+    <string name="session_switch_user_header">Local Users</string>
+    <string name="session_manage_action">Manage Users &amp; Workspaces</string>
+    <string name="session_lock_now_action">Lock Now</string>
+    <string name="session_lock_title">Session Locked</string>
+    <string name="session_lock_subtitle">Enter your PIN to resume %1$s</string>
+    <string name="session_lock_biometric_button">Unlock with Biometrics</string>
+    <string name="session_lock_switch_user">Switch User</string>
+    <string name="session_lock_backspace_cd">Delete last digit</string>
+    <string name="session_lock_clear_cd">Clear PIN</string>
+    <string name="session_local_only_notice">Local device profiles only — not cloud-synced and not encrypted against root/ADB access.</string>
+    <string name="session_role_separation_hint">Workspace roles (Owner / Editor / Viewer) control permissions. Experience tiers (Starter / Member / Master) only adjust UI complexity.</string>
+    <string name="session_tab_users">Users</string>
+    <string name="session_tab_workspaces">Workspaces</string>
+    <string name="session_create_user">New User</string>
+    <string name="session_create_workspace">New Workspace</string>
+    <string name="session_back_cd">Back from Users and Workspaces</string>
+    <string name="session_copy_or_move_label">Copy / Move</string>
+    <string name="session_copy_or_move_title">Copy or Move to Workspace</string>
+    <string name="session_read_only_badge">Read-only</string>
 </resources>

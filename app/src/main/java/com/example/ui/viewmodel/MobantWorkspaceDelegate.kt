@@ -85,6 +85,19 @@ internal class MobantWorkspaceDelegate(
         return folders
     }
 
+    suspend fun onWorkspaceSwitched(): List<String> {
+        _selectedFolderFilter.value = null
+        _searchQuery.value = ""
+        _artifactFilter.value = ArtifactFilter.ALL
+        _selectedArtifactId.value = null
+        _selectedArtifactText.value = ""
+        _isEditingText.value = false
+        _fileSourceMode.value = FileSourceMode.WORKSPACE
+        val folders = repository.initializeWorkspaceIfNeeded()
+        _workspaceFolders.value = folders
+        return folders
+    }
+
     fun setFileSourceMode(mode: FileSourceMode) {
         _fileSourceMode.value = mode
     }
