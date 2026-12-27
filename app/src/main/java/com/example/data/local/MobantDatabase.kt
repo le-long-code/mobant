@@ -27,8 +27,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         LocalUserEntity::class,
         WorkspaceEntity::class,
         WorkspaceMembershipEntity::class,
+        McpServerEntity::class,
+        McpCachedCapabilityEntity::class,
+        McpActivityLogEntity::class,
     ],
-    version = 16,
+    version = 17,
     exportSchema = false,
 )
 abstract class MobantDatabase : RoomDatabase() {
@@ -49,6 +52,9 @@ abstract class MobantDatabase : RoomDatabase() {
     abstract fun localUserDao(): LocalUserDao
     abstract fun workspaceDao(): WorkspaceDao
     abstract fun workspaceMembershipDao(): WorkspaceMembershipDao
+    abstract fun mcpServerDao(): McpServerDao
+    abstract fun mcpCapabilityDao(): McpCapabilityDao
+    abstract fun mcpActivityLogDao(): McpActivityLogDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -540,6 +546,83 @@ abstract class MobantDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `mcp_servers` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `serverUid` TEXT NOT NULL,
+                        `workspaceId` INTEGER,
+                        `ownerUserId` INTEGER NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `transportType` TEXT NOT NULL,
+                        `endpointUrl` TEXT NOT NULL,
+                        `allowCleartextHttp` INTEGER NOT NULL,
+                        `linkedRemoteServerId` INTEGER,
+                        `stdioCommand` TEXT NOT NULL,
+                        `stdioArgsJson` TEXT NOT NULL,
+                        `authMode` TEXT NOT NULL,
+                        `secretKeyAlias` TEXT NOT NULL,
+                        `customHeadersJson` TEXT NOT NULL,
+                        `safeModeEnabled` INTEGER NOT NULL,
+                        `timeoutSeconds` INTEGER NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `lastLatencyMs` INTEGER,
+                        `lastConnectedAtEpochMs` INTEGER,
+                        `serverInfoJson` TEXT NOT NULL,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        `updatedAtEpochMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_mcp_servers_serverUid` ON `mcp_servers` (`serverUid`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_mcp_servers_workspaceId` ON `mcp_servers` (`workspaceId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_mcp_servers_ownerUserId` ON `mcp_servers` (`ownerUserId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `mcp_cached_capabilities` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `serverId` INTEGER NOT NULL,
+                        `kind` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `schemaJson` TEXT NOT NULL,
+                        `annotationsJson` TEXT NOT NULL,
+                        `cachedAtEpochMs` INTEGER NOT NULL,
+                        FOREIGN KEY(`serverId`) REFERENCES `mcp_servers`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_mcp_cached_capabilities_serverId` ON `mcp_cached_capabilities` (`serverId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_mcp_cached_capabilities_serverId_kind` ON `mcp_cached_capabilities` (`serverId`, `kind`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `mcp_activity_logs` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `workspaceId` INTEGER NOT NULL,
+                        `userId` INTEGER NOT NULL,
+                        `serverId` INTEGER NOT NULL,
+                        `serverName` TEXT NOT NULL,
+                        `kind` TEXT NOT NULL,
+                        `targetName` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `durationMs` INTEGER NOT NULL,
+                        `payloadSizeBytes` INTEGER NOT NULL,
+                        `redactedSummary` TEXT NOT NULL,
+                        `timestampEpochMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_mcp_activity_logs_workspaceId` ON `mcp_activity_logs` (`workspaceId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_mcp_activity_logs_serverId` ON `mcp_activity_logs` (`serverId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_mcp_activity_logs_timestampEpochMs` ON `mcp_activity_logs` (`timestampEpochMs`)")
+            }
+        }
+
         private val DEFAULT_SESSION_CALLBACK = object : Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
                 super.onCreate(db)
@@ -573,6 +656,7 @@ abstract class MobantDatabase : RoomDatabase() {
                         MIGRATION_13_14,
                         MIGRATION_14_15,
                         MIGRATION_15_16,
+                        MIGRATION_16_17,
                     )
                     .addCallback(DEFAULT_SESSION_CALLBACK)
                     .build()

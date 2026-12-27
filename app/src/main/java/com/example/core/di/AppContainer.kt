@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.annotation.VisibleForTesting
 import com.example.core.session.SessionManager
 import com.example.data.repository.BrowserRepository
+import com.example.data.repository.McpRepository
 import com.example.data.repository.MobantRepository
 import com.example.data.repository.TutorialRepository
 import java.lang.ref.WeakReference
@@ -17,6 +18,7 @@ interface AppContainer {
     val mobantRepository: MobantRepository
     val tutorialRepository: TutorialRepository
     val browserRepository: BrowserRepository
+    val mcpRepository: McpRepository
 
     companion object {
         @Volatile
@@ -66,5 +68,9 @@ class DefaultAppContainer(private val appContext: Context) : AppContainer {
 
     override val browserRepository: BrowserRepository by lazy {
         BrowserRepository(appContext, sessionManager = sessionManager)
+    }
+
+    override val mcpRepository: McpRepository by lazy {
+        McpRepository(appContext, sessionManager = sessionManager)
     }
 }
