@@ -216,4 +216,26 @@ Organize large tutorial decks into collapsible sections using HTML-style implici
   - **Logs:** Inspect real-time **Console** errors/warnings and the passive **Network** request timeline with idle status.
 - **QR Code Handoff:** When scanning a URL QR code in **Camera & QR**, tap **Browser** to open it directly inside MOBANT.
 
+---
 
+## 9. Multi-User & Multi-Workspace *(Planned — Sprints 1–3)*
+
+Full design spec: [`docs/MULTI_USER_WORKSPACE_PLAN.md`](MULTI_USER_WORKSPACE_PLAN.md).
+
+- **Local Operator Profiles (No Cloud Account Required):** Share one tablet safely across multiple local profiles (`Default Operator` inherits all existing Room `v15` data inside the `"Personal"` workspace automatically).
+- **Isolated Workspaces:** Keep client projects, captures, tutorials, bookmarks, downloads, recipes, and server configurations separated by workspace. Use explicit **Copy to Workspace...** or **Move to Workspace...** actions when transferring artifacts.
+- **Quick Switcher & Roles:** Tap the **User / Workspace pill** in the top bar (or navigation rail on tablets) to switch profiles or workspaces. Access roles (`OWNER`, `EDITOR`, `VIEWER`) are independent from your UI complexity preset (`Starter`, `Member`, `Master`).
+- **Optional PIN & Biometric Lock:** Enable a local PIN and/or `BiometricPrompt` lock plus idle auto-lock (`Off / 5m / 15m / 30m`) per profile. *(Note: local profiles keep workflows organized on one device; for strict OS-level separation between untrusted users, use Android's built-in Multiple Users.)*
+
+---
+
+## 10. MCP Servers Client *(Planned — Sprints 4–7)*
+
+Full design spec: [`docs/MCP_SERVERS_PLAN.md`](MCP_SERVERS_PLAN.md).
+
+- **Connect Real MCP Servers (Zero Cloud LLM Cost):** Register either:
+  - **Streamable HTTP** endpoints (HTTPS by default; Bearer token or OAuth 2.1 PKCE `S256` stored securely inside `AndroidKeyStore`), or
+  - **SSH-Tunneled `stdio`** servers linked to an existing **Remote Servers** host with strict host-key verification.
+- **Scope Per Workspace or Personal:** Keep project MCP tools isolated to one workspace or mark personal dev tools visible across all workspaces owned by your local profile.
+- **Browse Tools, Resources & Prompts:** Inspect server capabilities in a tablet split-pane view (`Tools`, `Resources`, `Prompts`, and redacted `Activity Log`).
+- **Safe Tool Runner:** Tapping any tool generates an input form directly from its JSON schema (with a Raw JSON toggle). Mutating/destructive tools trigger a **Safe Mode confirmation prompt** showing the target workspace, server, tool name, and formatted arguments (`VIEWER` roles stay read-only). Save outputs directly to `/notes` or `/imports/mcp` in one tap.

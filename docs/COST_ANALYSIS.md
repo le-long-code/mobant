@@ -15,9 +15,11 @@ This document evaluates the annual operating cost of adding optional cloud **Gem
 | **Smart Slide Triage** (`RollingSignatureWindow`, burst detection, diff Auto-Spotlight) | 100% On-Device | **$0 / year** |
 | **Bundled ML Kit Offline OCR & PII Redaction** (`text-recognition:16.0.1`, regex classifier, Blur Mosaic / Solid Bar) | 100% On-Device | **$0 / year** |
 | Video Frame Extractor, Title Cards & PDF / Markdown / ZIP Export | 100% On-Device | **$0 / year** |
-| Scoped Workspace + SAF File Manager + Safe ZIP/7Z Extractor (`zip4j`) + Room v5 Index | 100% On-Device | **$0 / year** |
+| Scoped Workspace + SAF File Manager + Safe ZIP/7Z Extractor (`zip4j`) + Room Index (`v15`, planned `v16`/`v17`) | 100% On-Device | **$0 / year** |
+| **Planned Local Multi-User & Multi-Workspace** (Room `v16`, PBKDF2 PIN / Biometric, subfolder isolation) | 100% On-Device | **$0 / year** |
+| **Planned Standalone MCP Servers Client** (Streamable HTTP + SSH `stdio`, Inspector & Tool Runner) | Direct Client / User Server | **$0 / year** *(no LLM tokens)* |
 | GitHub Releases Updater (direct API check & APK download) | Public GitHub API | **$0 / year** |
-| **Planned Cloud AI Features** (SOP Rewriting, Semantic Step Captioning, Doc/QR Summary, Video Audit) | Cloud via `Firebase.ai` | **See scenarios below** |
+| **Planned Cloud AI Features** (SOP Rewriting, Semantic Step Captioning, Doc/QR Summary, Video Audit, Optional Sprint 9A Gemini+MCP loop) | Cloud via `Firebase.ai` | **See scenarios below** |
 
 > **Platform Overhead:** Using the **Firebase AI Logic** SDK and **Firebase App Check** carries **$0 platform markup**—you pay only for underlying Gemini input/output tokens (and optional Firestore sync if enabled later).
 
@@ -74,3 +76,4 @@ In the Gemini API, multimodal files convert to tokens billed at standard model r
 4. **Keep Editing, QR, PDF/ZIP & Metadata Indexing On-Device:** Continue running Image Editor/Batch processing, ZXing QR decoding, `zip4j` archive handling, PDF/ZIP exports, and Room v5 indexing locally (`$0`).
 5. **Model Tier Routing & Thinking Budget:** Route primary multimodal/SOP generation to **`gemini-4-hydrogen`** (`ThinkingLevel.LOW`) and high-volume tagging/fallback to **`gemini-3.5-flash-lite`** (`ThinkingLevel.MINIMAL`); reserve Pro-tier reasoning only for complex multi-artifact audits.
 6. **Enforce Firebase App Check & Structured Output:** App Check carries zero platform fee and blocks unauthorized callers. Use Batch API (50% discount for async deck polish), context caching, and `Schema.obj(...)` with bounded `maxOutputTokens` to prevent runaway output/thinking token spend.
+7. **Bound MCP Tool-Schema Tokens (Optional Sprint 9A Gemini + MCP):** When adding agentic tool calling on top of cached MCP servers, attach only the **user-selected server(s)** and relevant tool subset per turn (typical tool definition costs ~80–250 input tokens; attaching 40+ unused tools adds ~4,000–10,000 input tokens per request). Use **Safe Mode** confirmations and cap max tool-call iterations per user prompt.

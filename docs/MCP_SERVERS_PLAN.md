@@ -1,0 +1,109 @@
+# MCP Servers Client Implementation Plan (`docs/MCP_SERVERS_PLAN.md`)
+
+Status: **Planned (Sprint 4–7 — Room v17)**  
+Mini-App ID: `MiniAppId.MCP_SERVERS` (`route = "mcp_servers"`)  
+Scope: **Standalone MCP Client (Inspector, Resource Browser & Safe Tool Runner)** — zero cloud LLM tokens required in v1. Optional **Firebase AI Logic (Gemini)** agentic tool-calling is planned for Sprint 9A.
+
+---
+
+## 1. Goals & Approved Decisions
+
+Connect **MOBANT** directly to real **Model Context Protocol (MCP)** servers from an Android tablet—reusing existing `OkHttp` and `JSch` dependencies for **~0 MB added native APK weight** and **$0/year baseline cost**.
+
+| Decision | Chosen Option | Key Rationale |
+| :--- | :--- | :--- |
+| **Q1. Role** | **MCP Client only** (no on-device LAN server host) | Avoids background HTTP server battery/lifecycle fragility and minimizes tablet attack surface. |
+| **Q2. Transports** | **Streamable HTTP** + **SSH-tunneled `stdio`** | Covers both modern remote/cloud MCP endpoints and homelab/dev-machine CLI MCP servers via existing `JSch` TOFU-pinned SSH connections. |
+| **Q3. Execution Mode** | **Standalone Inspector & Tool Runner first** | Lets operators validate discovery, JSON schemas, secrets, and Safe Mode approvals at `$0` cost before layering Gemini tool-calling later. |
+| **Q4. Secret Scope** | **Workspace-scoped (default) or Personal/Global** | Keeps client credentials separated per project while allowing personal dev tools to follow a user across their workspaces. |
+
+---
+
+## 2. Protocol & Security Best Practices (Current MCP Spec)
+
+### 1. Streamable HTTP Transport (Modern MCP Standard)
+- Uses a **single HTTP endpoint** accepting `POST` JSON-RPC 2.0 requests (replacing legacy dual-endpoint HTTP+SSE).
+- Handles both `Content-Type: application/json` direct responses and request-scoped `Content-Type: text/event-stream` (SSE) progress/notification streams terminating in the final JSON-RPC response.
+- Propagates protocol version metadata and client capabilities cleanly on `initialize` and subsequent calls, with explicit per-request coroutine cancellation and timeouts.
+
+### 2. OAuth 2.1 & Bearer Auth Hygiene
+- **Phase A (Bearer Token):** Simple personal access token / API key stored strictly in `RemoteSecretVault` (`AndroidKeyStore` AES-256-GCM) and sent only via `Authorization: Bearer <token>` over HTTPS.
+- **Phase B (OAuth 2.1 + PKCE):**
+  - Handle `401 Unauthorized` `WWW-Authenticate` discovery via **RFC 9728** Protected Resource Metadata.
+  - Enforce **PKCE with `S256`** code challenge via Android Custom Tabs (abort immediately if `code_challenge_methods_supported` omits `S256`).
+  - Include **RFC 8707 Resource Indicators** (`resource=<canonical-mcp-url>`) during authorization and token exchange so tokens are cryptographically bound to a single MCP server.
+  - **No Token Passthrough:** Never forward one MCP server's token to another server or embed tokens inside exported logs/traces.
+
+### 3. Transport & Network Safeguards
+- **HTTPS by default:** Reject `cleartext http://` unless the user explicitly enables `allowCleartextHttp` for a trusted LAN/homelab endpoint.
+- **URL Validation:** Allow only `http://` and `https://` schemes (block `file:`, `javascript:`, `data:`, `content:`, `intent:`); warn/block link-local cloud metadata endpoints (e.g., `169.254.169.254`).
+- **Response Size Caps:** Guard memory on tablets with bounded streaming caps (5 MB JSON/text responses, 50 MB resource downloads into `/imports/mcp`).
+- **Strict Redaction:** Strip `Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`, Bearer strings, and password-like JSON fields before writing `mcp_activity_logs` or exporting traces.
+
+### 4. SSH-Tunneled `stdio` Safeguards
+- Reuses MOBANT's existing `RemoteServerEntity`, `SshSftpEngine`, and **strict TOFU host-key pinning** (`evaluateTofuStatus`). Host-key mismatch blocks execution immediately.
+- Launches MCP processes over `JSch` `ChannelExec` using newline-delimited JSON-RPC 2.0 over `stdin` / `stdout` (capturing `stderr` separately for diagnostics).
+- Accepts **separate `executable` and `args` list fields** and applies strict POSIX single-quote escaping—never interpolating untrusted tool arguments into shell command strings.
+- Sends cooperative cancellation and closes the `ChannelExec` stream cleanly when leaving a workspace, canceling a call, or switching users.
+
+### 5. Human-in-the-Loop Safe Mode
+- Every MCP tool without explicit annotation **`readOnlyHint: true`** (or flagged `destructiveHint: true`) is classified as **Mutating**.
+- When `safeModeEnabled = true` (default ON), invoking a mutating tool shows a confirmation modal displaying:
+  - Active **Workspace** & **User**
+  - **MCP Server** name & endpoint/host
+  - **Tool Name** & risk badge (`READ-ONLY` / `MUTATING` / `DESTRUCTIVE`)
+  - Pretty-printed, redacted **JSON arguments preview**
+- `VIEWER` workspace roles are blocked from executing mutating tools even with Safe Mode confirmation.
+
+---
+
+## 3. Data Schema (`MobantDatabase`, `v16 → v17`)
+
+- **`mcp_servers`:**
+  - `id` (PK), `serverUid` (UUID), `workspaceId` (nullable for personal/global scope), `ownerUserId`
+  - `name`, `transportType` (`STREAMABLE_HTTP | SSH_STDIO`), `endpointUrl`, `allowCleartextHttp`
+  - `linkedRemoteServerId` (nullable FK to `remote_servers`), `stdioCommand`, `stdioArgsJson`
+  - `authMode` (`NONE | BEARER | OAUTH_PKCE`), `secretKeyAlias`, `customHeadersJson` (non-secret header names/values only)
+  - `safeModeEnabled` (default `true`), `timeoutSeconds` (default `30`), `status` (`IDLE | CONNECTED | AUTH_REQUIRED | FAILED`), `lastLatencyMs`, `lastConnectedAtEpochMs`, `serverInfoJson`, `createdAtEpochMs`, `updatedAtEpochMs`
+- **`mcp_cached_capabilities`:**
+  - `id` (PK), `serverId` (FK cascade), `kind` (`TOOL | RESOURCE | PROMPT`), `name`, `title`, `description`, `schemaJson`, `annotationsJson`, `cachedAtEpochMs`
+- **`mcp_activity_logs`:**
+  - `id` (PK), `workspaceId`, `userId`, `serverId`, `serverName`, `kind` (`CONNECT | LIST | TOOL_CALL | RESOURCE_READ | PROMPT_GET`), `targetName`, `status` (`SUCCESS | FAILED | CANCELLED | DENIED`), `durationMs`, `payloadSizeBytes`, `redactedSummary`, `timestampEpochMs`
+
+> All tokens, API keys, custom auth headers, and OAuth refresh tokens live exclusively inside `RemoteSecretVault` under `u:<userId>:w:<workspaceId>:s:<serverUid>` (or `u:<userId>:global:s:<serverUid>`).
+
+---
+
+## 4. Module Architecture
+
+- **Pure-Kotlin Protocol Core (`data/mcp/`):**
+  - `McpModels.kt` — server config, capability metadata, JSON-RPC 2.0 request/response/error envelopes, tool call results, annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`).
+  - `McpJsonRpcCodec.kt` — strict serialization/parsing of `initialize`, `notifications/initialized`, `tools/list`, `tools/call`, `resources/list`, `resources/read`, `prompts/list`, `prompts/get`, and `notifications/cancelled`.
+  - `McpUrlAndSecurityValidator.kt` — URL scheme/TLS/metadata checks, POSIX argument quoting for SSH `stdio`, Safe Mode classification, and header/payload redaction.
+  - `McpSchemaFormModel.kt` — converts JSON Schema (`object`, `string`, `integer`, `number`, `boolean`, `enum`, `required`) into Compose form state with client-side validation + Raw JSON fallback toggle.
+- **Transports (`data/mcp/`):**
+  - `McpTransport.kt` — common coroutine interface (`initialize`, `sendRequest`, `sendNotification`, `close`).
+  - `StreamableHttpMcpTransport.kt` — `OkHttp` `POST` client supporting JSON and incremental SSE framing, streaming caps, and RFC 9728 `WWW-Authenticate` extraction.
+  - `McpOAuthPkceHelper.kt` — PKCE `S256` generator, RFC 9728 metadata parser, RFC 8707 `resource` parameter builder, and Custom Tabs redirect handler.
+  - `SshStdioMcpTransport.kt` — reuses `JSch` session management + TOFU verification from `data/remote/` to frame newline-delimited JSON-RPC over `ChannelExec`.
+- **Repository (`data/repository/McpRepository.kt`):**
+  - Wired through `AppContainer`, scoped by `SessionManager`, enforces `WorkspaceRole` checks, writes redacted `mcp_activity_logs`, and persists large tool/resource outputs into `/imports/mcp` via `WorkspaceStorageEngine`.
+- **Adaptive UI (`ui/mcp/`):**
+  - `McpServersMiniAppScreen` — split-pane (`>= 720dp`) server directory + tabbed inspector (**Tools / Resources / Prompts / Activity**).
+  - `McpServerFormDialog` — Streamable HTTP vs. SSH `stdio` setup, workspace vs. personal scope toggle, TLS opt-in warning, Vault token input, and Safe Mode switch.
+  - `McpToolRunnerPane` — auto-generated schema form, Raw JSON toggle, Safe Mode confirmation modal, live cancel button, structured output viewer, **Copy**, **Save to Workspace**, and **Open in Text Studio** handoffs.
+
+---
+
+## 5. Verification & Future Gemini Agent Loop
+
+- **Pure-JVM Unit Tests (Sprints 4–6):**
+  - JSON-RPC 2.0 round-trip & malformed/error payload handling.
+  - SSE chunked event parsing (multi-line `data:`, comments, premature EOF, size cap).
+  - URL scheme blocking, cleartext gate, metadata IP warning, and log redaction.
+  - POSIX argument quoting safety for SSH `stdio`.
+  - JSON Schema form generation & required-field validation.
+  - OAuth PKCE `S256` challenge math & RFC 9728 header parsing.
+- **Optional Sprint 9A (Gemini + MCP Orchestration):**
+  - When explicitly requested, provision **Firebase AI Logic** (`Firebase.ai`) + **App Check**.
+  - Convert cached `mcp_cached_capabilities` (`TOOL` entries) into bounded Gemini `FunctionDeclaration` schemas (routing only user-selected servers to keep prompt tokens tight), run local PII redaction first, and keep **Safe Mode** confirmation gates active before executing any tool call requested by Gemini.

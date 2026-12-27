@@ -236,7 +236,8 @@ private fun DeveloperGuideSection() {
             "Persistence (Room v15 + KSP): MIGRATION_14_15 added browser_bookmarks and browser_downloads alongside tutorial_steps (through v14 subject cutouts), image_edit_recipes, pdf_edit_recipes, text_documents, and remote_* tables.",
             "Slide Levels & Cropped Free-Zone ZIP: SlideLevel & FreeZoneCropMath centralize rounding, clamping, and >=1x1 safe crop bounds; TutorialCroppedZoneZipExporter streams EXIF-aware PNG/JPEG crops + mobant.cropped_zones/v1 index.json with immediate bitmap recycling; PdfRepoHashAndJson appends |L<n> only when level != 0 for backward-compatible hashes.",
             "CI/CD & Testing: .github/workflows/build-apk.yml runs Node.js 24 actions, Gradle 9.9.4, and fail-closed DEBUG_KEYSTORE_BASE64 signing (keytool SHA256 verification; fails instead of random key generation). BrowserUrlAndMediaUtilsTest runs pure-JVM alongside Robolectric tests.",
-            "Full documentation: See docs/DEVELOPER_GUIDE.md and docs/BROWSER_MINI_APP_PLAN.md in the repository.",
+            "Planned Multi-User Workspaces (v16) & MCP Client (v17): Local-only profiles (PBKDF2 PIN/biometric, RBAC roles separate from UI tier, workspaceId scoping + subfolders) and standalone MCP client (Streamable HTTP + OAuth 2.1 PKCE + SSH-tunneled stdio via JSch, Safe Mode, redacted logs, ~0 MB native growth).",
+            "Full documentation: See docs/DEVELOPER_GUIDE.md, docs/MULTI_USER_WORKSPACE_PLAN.md, docs/MCP_SERVERS_PLAN.md, and docs/BROWSER_MINI_APP_PLAN.md in the repository.",
         ),
     )
 
@@ -262,6 +263,7 @@ private fun AgentContractSection() {
             "Browser Security: Enforce HTTPS-first validation, disable file/content access and JS bridges in WebView, and confine OkHttp downloads inside /imports/downloads.",
             "Offline ML Kit & Redaction: Use bundled text-recognition:16.0.1 locally; keep PII regex helpers pure Kotlin; Redact writes a new timestamped PNG so Coil reloads automatically.",
             "CI & APK Size Guardrails: Keep GitHub Actions on Node.js 24 tags, local gradle-wrapper.properties at 9.3.1, and preserve opt-in -PmobantAbiFilters / -PmobantCompressNativeLibs flags (CI ~34 MB arm64-v8a; local universal).",
+            "Planned Multi-User & MCP Guardrails (v16/v17): Scope DAO queries & files by workspaceId with trailing-separator checks; separate UI tier from RBAC (OWNER/EDITOR/VIEWER); keep Bearer/OAuth tokens in RemoteSecretVault (PKCE S256 + RFC 9728/8707, no passthrough); POSIX-quote SSH stdio args; enforce Safe Mode for non-read-only tools and redact mcp_activity_logs.",
             "Optional Cloud AI Extension: When requested, use Firebase AI Logic (Firebase.ai) + App Check with gemini-4-hydrogen (ThinkingLevel.LOW) and gemini-3.5-flash-lite fallback after local triage & redaction.",
         ),
     )
@@ -288,6 +290,7 @@ private fun CostAnalysisSection() {
             "Downscale upload copies of photos/slides to <=768x768 (258 tokens/tile) while keeping full resolution locally.",
             "Route primary reasoning to gemini-4-hydrogen (ThinkingLevel.LOW) and high-volume tagging/fallback to gemini-3.5-flash-lite (ThinkingLevel.MINIMAL).",
             "Enable Firebase App Check and bounded Schema.obj(...) JSON outputs to block abuse and cap token spend.",
+            "Planned Local Multi-User & Standalone MCP Client: $0 / year (no LLM tokens). If Sprint 9A adds Gemini + MCP tool calling, attach only selected servers/tools per turn to avoid 4K–10K extra input tokens.",
             "Full breakdown & Vertex AI vs Developer API comparison: See docs/COST_ANALYSIS.md.",
         ),
     )
