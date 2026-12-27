@@ -64,8 +64,8 @@ MainActivity (enableEdgeToEdge + MobantTheme + Intent deep-link routing)
               │                               LiveCaptureControlCard, TutorialTriageDialog,
               │                               SpotlightCalloutOverlay)
               ├── BrowserMiniAppModule     -> BrowserMiniAppScreen (BrowserController,
-              │                               BrowserWebViewHost, BrowserSidePane,
-              │                               BrowserToolbars)
+              │                               BrowserAutomationDelegate, BrowserWebViewHost,
+              │                               BrowserSidePane, BrowserAutomateTab, BrowserToolbars)
               ├── UpdatesMiniAppModule     -> UpdaterMiniAppScreen (badge via hasBadge(), UpdaterController)
               └── DocsMiniAppModule        -> GuideDocsMiniAppScreen
                     ▲

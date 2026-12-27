@@ -32,7 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.designsystem.LocalMobantExtendedColors
 import com.example.core.designsystem.MobantSpacing
+import com.example.data.browser.AutoActionType
 import com.example.data.browser.BrowserDownloadEngine
 import com.example.data.browser.BrowserMediaCandidate
 import com.example.data.browser.BrowserMediaKind
@@ -108,6 +109,26 @@ fun BrowserInspectorPanel(
     onOpenDownloadArtifact: (BrowserDownloadEntity) -> Unit,
     onDeleteDownload: (Long) -> Unit,
     onClearCompletedDownloads: () -> Unit,
+    onAutoRequestSnapshot: () -> Unit = {},
+    onAutoRequestAudit: () -> Unit = {},
+    onAutoRequestSomCapture: () -> Unit = {},
+    onAutoRequestCaptureBaseline: () -> Unit = {},
+    onAutoRequestDiffBaseline: () -> Unit = {},
+    onAutoRequestOcrAudit: () -> Unit = {},
+    onAutoHighlightRef: (String) -> Unit = {},
+    onAutoQuickAction: (AutoActionType, String, String) -> Unit = { _, _, _ -> },
+    onAutoAddStep: (AutoActionType, String, String) -> Unit = { _, _, _ -> },
+    onAutoRemoveStep: (String) -> Unit = {},
+    onAutoClearSteps: () -> Unit = {},
+    onAutoResetStepStatuses: () -> Unit = {},
+    onAutoRunAllSteps: () -> Unit = {},
+    onAutoRunSingleStep: (String) -> Unit = {},
+    onAutoStopFlow: () -> Unit = {},
+    onAutoApprovePendingStep: () -> Unit = {},
+    onAutoCancelPendingStep: () -> Unit = {},
+    onAutoToggleSafeMode: () -> Unit = {},
+    onAutoExportTrace: () -> Unit = {},
+    onAutoClearLogs: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -135,11 +156,15 @@ fun BrowserInspectorPanel(
                 }
             }
 
-            PrimaryTabRow(selectedTabIndex = state.activeSideTab.ordinal) {
+            PrimaryScrollableTabRow(
+                selectedTabIndex = state.activeSideTab.ordinal,
+                edgePadding = MobantSpacing.sm,
+            ) {
                 BrowserSideTab.entries.forEach { tab ->
                     val count = when (tab) {
                         BrowserSideTab.MEDIA -> state.mediaCandidates.size + state.tiledImageGroups.size
                         BrowserSideTab.DOM -> state.domComposition?.tiles?.size ?: 0
+                        BrowserSideTab.AUTO -> state.autoSnapshot?.elements?.size ?: 0
                         BrowserSideTab.BOOKMARKS -> state.bookmarks.size
                         BrowserSideTab.DOWNLOADS -> state.downloads.size
                     }
@@ -206,6 +231,30 @@ fun BrowserInspectorPanel(
                         onStitchComposition = onStitchDomComposition,
                         onCancelStitch = onCancelDomStitch,
                         onCaptureNodeRender = onCaptureDomNodeRender,
+                        onCopyText = onCopyText,
+                    )
+                    BrowserSideTab.AUTO -> AutomateTabContent(
+                        state = state,
+                        onRequestSnapshot = onAutoRequestSnapshot,
+                        onRequestAudit = onAutoRequestAudit,
+                        onRequestSomCapture = onAutoRequestSomCapture,
+                        onRequestCaptureBaseline = onAutoRequestCaptureBaseline,
+                        onRequestDiffBaseline = onAutoRequestDiffBaseline,
+                        onRequestOcrAudit = onAutoRequestOcrAudit,
+                        onHighlightRef = onAutoHighlightRef,
+                        onQuickAction = onAutoQuickAction,
+                        onAddStep = onAutoAddStep,
+                        onRemoveStep = onAutoRemoveStep,
+                        onClearSteps = onAutoClearSteps,
+                        onResetStepStatuses = onAutoResetStepStatuses,
+                        onRunAllSteps = onAutoRunAllSteps,
+                        onRunSingleStep = onAutoRunSingleStep,
+                        onStopFlow = onAutoStopFlow,
+                        onApprovePendingStep = onAutoApprovePendingStep,
+                        onCancelPendingStep = onAutoCancelPendingStep,
+                        onToggleSafeMode = onAutoToggleSafeMode,
+                        onExportTrace = onAutoExportTrace,
+                        onClearLogs = onAutoClearLogs,
                         onCopyText = onCopyText,
                     )
                     BrowserSideTab.BOOKMARKS -> BookmarksTabContent(

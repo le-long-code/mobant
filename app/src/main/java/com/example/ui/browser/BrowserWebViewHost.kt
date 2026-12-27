@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Build
 import android.view.ViewGroup
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.ServiceWorkerClient
 import android.webkit.ServiceWorkerController
@@ -26,6 +27,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.data.browser.AutoConsoleLevel
+import com.example.data.browser.BrowserAutomationUtils
 import com.example.data.browser.BrowserDomInspectorUtils
 import com.example.data.browser.BrowserTiledImageUtils
 import com.example.data.browser.BrowserUrlAndMediaUtils
@@ -76,6 +79,16 @@ fun BrowserWebViewHost(
     onDomPickPollResult: (String) -> Unit = {},
     onDomCompositionResult: (String) -> Unit = {},
     onDomNodeRenderCaptured: (Bitmap?, pageUrl: String) -> Unit = { _, _ -> },
+    onAutoSnapshotResult: (String) -> Unit = {},
+    onAutoAuditResult: (String) -> Unit = {},
+    onAutoActionJsResult: (String) -> Unit = {},
+    onAutoWaitCheckJsResult: (String) -> Unit = {},
+    onAutoSetOfMarkCaptured: (Bitmap?, pageUrl: String) -> Unit = { _, _ -> },
+    onAutoBaselineCaptured: (Bitmap?, pageUrl: String) -> Unit = { _, _ -> },
+    onAutoDiffCaptured: (Bitmap?) -> Unit = {},
+    onAutoOcrAuditCaptured: (Bitmap?) -> Unit = {},
+    onConsoleLog: (level: AutoConsoleLevel, message: String, source: String, lineNumber: Int) -> Unit = { _, _, _, _ -> },
+    onNetworkLog: (url: String, method: String?, acceptHeader: String?) -> Unit = { _, _, _ -> },
     isLiveMediaMonitorEnabled: Boolean = false,
     isAutoTileScanEnabled: Boolean = true,
     onLiveMediaRequest: (url: String, method: String?, acceptHeader: String?) -> Unit = { _, _, _ -> },
@@ -95,6 +108,16 @@ fun BrowserWebViewHost(
     val currentDomPollCallback by rememberUpdatedState(onDomPickPollResult)
     val currentDomCompCallback by rememberUpdatedState(onDomCompositionResult)
     val currentDomRenderCallback by rememberUpdatedState(onDomNodeRenderCaptured)
+    val currentAutoSnapshotCallback by rememberUpdatedState(onAutoSnapshotResult)
+    val currentAutoAuditCallback by rememberUpdatedState(onAutoAuditResult)
+    val currentAutoActionCallback by rememberUpdatedState(onAutoActionJsResult)
+    val currentAutoWaitCallback by rememberUpdatedState(onAutoWaitCheckJsResult)
+    val currentAutoSomCallback by rememberUpdatedState(onAutoSetOfMarkCaptured)
+    val currentAutoBaselineCallback by rememberUpdatedState(onAutoBaselineCaptured)
+    val currentAutoDiffCallback by rememberUpdatedState(onAutoDiffCaptured)
+    val currentAutoOcrCallback by rememberUpdatedState(onAutoOcrAuditCaptured)
+    val currentConsoleCallback by rememberUpdatedState(onConsoleLog)
+    val currentNetworkCallback by rememberUpdatedState(onNetworkLog)
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var defaultUserAgent by remember { mutableStateOf<String?>(null) }
 
@@ -223,6 +246,46 @@ fun BrowserWebViewHost(
             BrowserWebAction.DOM_CLEAR_OVERLAY -> {
                 wv.evaluateJavascript(BrowserDomInspectorUtils.INSPECT_CLEAR_OVERLAY_JS, null)
             }
+            BrowserWebAction.AUTO_SNAPSHOT -> {
+                wv.evaluateJavascript(BrowserAutomationUtils.AUTO_SNAPSHOT_JS) { result ->
+                    currentAutoSnapshotCallback(result ?: "null")
+                }
+            }
+            BrowserWebAction.AUTO_AUDIT -> {
+                wv.evaluateJavascript(BrowserAutomationUtils.PAGE_AUDIT_JS) { result ->
+                    currentAutoAuditCallback(result ?: "null")
+                }
+            }
+            BrowserWebAction.AUTO_EXECUTE_JS -> {
+                if (act.scriptArg.isNotBlank()) {
+                    wv.evaluateJavascript(act.scriptArg) { result ->
+                        currentAutoActionCallback(result ?: "null")
+                    }
+                }
+            }
+            BrowserWebAction.AUTO_WAIT_CHECK_JS -> {
+                if (act.scriptArg.isNotBlank()) {
+                    wv.evaluateJavascript(act.scriptArg) { result ->
+                        currentAutoWaitCallback(result ?: "null")
+                    }
+                }
+            }
+            BrowserWebAction.AUTO_CAPTURE_SOM -> {
+                val bmp = captureWebViewViewport(wv)
+                currentAutoSomCallback(bmp, wv.url ?: currentTab.url)
+            }
+            BrowserWebAction.AUTO_CAPTURE_BASELINE -> {
+                val bmp = captureWebViewViewport(wv)
+                currentAutoBaselineCallback(bmp, wv.url ?: currentTab.url)
+            }
+            BrowserWebAction.AUTO_DIFF_BASELINE -> {
+                val bmp = captureWebViewViewport(wv)
+                currentAutoDiffCallback(bmp)
+            }
+            BrowserWebAction.AUTO_CAPTURE_OCR_AUDIT -> {
+                val bmp = captureWebViewViewport(wv)
+                currentAutoOcrCallback(bmp)
+            }
             BrowserWebAction.CAPTURE_VIEWPORT -> {
                 val bmp = captureWebViewViewport(wv)
                 onViewportCaptured(bmp, wv.title.orEmpty(), wv.url ?: currentTab.url, false)
@@ -267,6 +330,12 @@ fun BrowserWebViewHost(
                 onAutoTileScanResult = { result ->
                     currentTileScanCallback(result)
                 },
+                onConsoleLog = { level, message, source, line ->
+                    currentConsoleCallback(level, message, source, line)
+                },
+                onNetworkLog = { url, method, accept ->
+                    currentNetworkCallback(url, method, accept)
+                },
             ).also { wv ->
                 defaultUserAgent = wv.settings.userAgentString
                 webViewRef = wv
@@ -307,6 +376,8 @@ private fun createSafeWebView(
     onLiveMediaRequest: (url: String, method: String?, acceptHeader: String?) -> Unit,
     onLiveTileRequest: (url: String) -> Unit,
     onAutoTileScanResult: (String) -> Unit,
+    onConsoleLog: (level: AutoConsoleLevel, message: String, source: String, lineNumber: Int) -> Unit,
+    onNetworkLog: (url: String, method: String?, acceptHeader: String?) -> Unit,
 ): WebView {
     return WebView(context).apply {
         layoutParams = ViewGroup.LayoutParams(
@@ -354,6 +425,23 @@ private fun createSafeWebView(
             override fun onReceivedTitle(view: WebView?, title: String?) {
                 onTabStateUpdate(null, title, null, null, null, null, null, false)
             }
+
+            override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                if (consoleMessage != null) {
+                    val level = when (consoleMessage.messageLevel()) {
+                        ConsoleMessage.MessageLevel.ERROR -> AutoConsoleLevel.ERROR
+                        ConsoleMessage.MessageLevel.WARNING -> AutoConsoleLevel.WARN
+                        else -> AutoConsoleLevel.LOG
+                    }
+                    onConsoleLog(
+                        level,
+                        consoleMessage.message().orEmpty(),
+                        consoleMessage.sourceId().orEmpty(),
+                        consoleMessage.lineNumber(),
+                    )
+                }
+                return super.onConsoleMessage(consoleMessage)
+            }
         }
 
         webViewClient = object : WebViewClient() {
@@ -390,12 +478,13 @@ private fun createSafeWebView(
                 if (request != null) {
                     val url = request.url?.toString()
                     if (!url.isNullOrBlank()) {
+                        val accept = request.requestHeaders?.get("Accept")
+                            ?: request.requestHeaders?.get("accept")
+                        onNetworkLog(url, request.method, accept)
                         if (autoTileScanProvider() && url.contains("tile_", ignoreCase = true)) {
                             onLiveTileRequest(url)
                         }
                         if (liveMonitorProvider()) {
-                            val accept = request.requestHeaders?.get("Accept")
-                                ?: request.requestHeaders?.get("accept")
                             onLiveMediaRequest(url, request.method, accept)
                         }
                     }

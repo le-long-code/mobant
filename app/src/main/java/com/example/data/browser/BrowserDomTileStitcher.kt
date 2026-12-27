@@ -382,6 +382,110 @@ class BrowserDomTileStitcher(
         }
     }
 
+    suspend fun saveTextArtifact(
+        downloadId: Long,
+        fileName: String,
+        content: String,
+        mimeType: String = "application/json",
+        tags: String = "browser,automation,trace,json",
+        metadataSummary: String,
+    ): TileStitchOutcome = withContext(Dispatchers.IO) {
+        var tempOutputFile: File? = null
+        try {
+            val importsRoot = File(storageEngine.rootDir, BrowserUrlAndMediaUtils.DOWNLOAD_FOLDER_NAME)
+            val downloadsDir = File(importsRoot, BrowserUrlAndMediaUtils.DOWNLOAD_SUBFOLDER_NAME)
+            if (!downloadsDir.exists()) downloadsDir.mkdirs()
+
+            val safeName = BrowserUrlAndMediaUtils.sanitizeDownloadFileName(
+                rawName = fileName,
+                mimeType = mimeType,
+            )
+            val targetFile = uniqueFileIn(downloadsDir, safeName)
+            val canonicalRoot = storageEngine.rootDir.canonicalFile
+            require(targetFile.canonicalFile.path.startsWith(canonicalRoot.path + File.separator)) {
+                "Output path escaped workspace root."
+            }
+
+            tempOutputFile = File(downloadsDir, ".${targetFile.name}.${System.nanoTime()}.part")
+            tempOutputFile.writeText(content, Charsets.UTF_8)
+            if (!tempOutputFile.renameTo(targetFile)) {
+                tempOutputFile.copyTo(targetFile, overwrite = true)
+                tempOutputFile.delete()
+            }
+            val size = targetFile.length()
+            tempOutputFile = null
+
+            val relPath = storageEngine.relativePathFor(targetFile)
+            val artifactId = artifactDao.insert(
+                WorkspaceArtifactEntity(
+                    name = targetFile.name,
+                    folderName = BrowserUrlAndMediaUtils.DOWNLOAD_FOLDER_NAME,
+                    relativePath = relPath,
+                    kind = ArtifactKind.DOCUMENT.name,
+                    mimeType = mimeType,
+                    sizeBytes = size,
+                    sourceMiniApp = "BROWSER",
+                    metadataSummary = metadataSummary.take(180),
+                    tags = tags,
+                ),
+            )
+            downloadDao.updateCompletion(
+                id = downloadId,
+                status = BrowserDownloadEngine.STATUS_COMPLETED,
+                sizeBytes = size,
+                mimeType = mimeType,
+                fileName = targetFile.name,
+                artifactId = artifactId,
+                relativePath = relPath,
+                errorMessage = "",
+                completedAtEpochMs = System.currentTimeMillis(),
+            )
+            TileStitchOutcome(
+                downloadId = downloadId,
+                status = BrowserDownloadEngine.STATUS_COMPLETED,
+                fileName = targetFile.name,
+                mimeType = mimeType,
+                sizeBytes = size,
+                widthPx = 0,
+                heightPx = 0,
+                stitchedTiles = 1,
+                totalTiles = 1,
+                wasScaled = false,
+                artifactId = artifactId,
+                relativePath = relPath,
+            )
+        } catch (t: Throwable) {
+            tempOutputFile?.delete()
+            val msg = t.message?.take(180).orEmpty().ifBlank { "Failed to save trace artifact." }
+            downloadDao.updateCompletion(
+                id = downloadId,
+                status = BrowserDownloadEngine.STATUS_FAILED,
+                sizeBytes = 0L,
+                mimeType = mimeType,
+                fileName = fileName,
+                artifactId = null,
+                relativePath = "",
+                errorMessage = msg,
+                completedAtEpochMs = System.currentTimeMillis(),
+            )
+            TileStitchOutcome(
+                downloadId = downloadId,
+                status = BrowserDownloadEngine.STATUS_FAILED,
+                fileName = fileName,
+                mimeType = mimeType,
+                sizeBytes = 0L,
+                widthPx = 0,
+                heightPx = 0,
+                stitchedTiles = 0,
+                totalTiles = 1,
+                wasScaled = false,
+                artifactId = null,
+                relativePath = "",
+                errorMessage = msg,
+            )
+        }
+    }
+
     private fun downloadTileToFile(
         url: String,
         targetFile: File,

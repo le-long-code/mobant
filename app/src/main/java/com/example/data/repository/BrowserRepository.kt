@@ -250,6 +250,22 @@ class BrowserRepository(
         sourcePageUrl = sourcePageUrl,
     )
 
+    suspend fun saveBrowserTextArtifact(
+        downloadId: Long,
+        fileName: String,
+        content: String,
+        mimeType: String = "application/json",
+        tags: String = "browser,automation,trace,json",
+        metadataSummary: String,
+    ): TileStitchOutcome = domTileStitcher.saveTextArtifact(
+        downloadId = downloadId,
+        fileName = fileName,
+        content = content,
+        mimeType = mimeType,
+        tags = tags,
+        metadataSummary = metadataSummary,
+    )
+
     suspend fun saveTilePatternPreset(preset: TilePatternPreset) = withContext(Dispatchers.IO) {
         val current = preferencesStore.tilePatternPresets.first()
         val updated = (listOf(preset) + current.filterNot { it.id == preset.id })

@@ -89,6 +89,15 @@ class BrowserController(
     private var tileFlushJob: Job? = null
     private var metadataProbeJob: Job? = null
 
+    val automation = BrowserAutomationDelegate(
+        scope = scope,
+        state = _state,
+        browserRepository = browserRepository,
+        submitUrl = ::submitUrl,
+        onOpenDownloadedArtifact = onOpenDownloadedArtifact,
+        emitMessage = emitMessage,
+    )
+
     init {
         scope.launch {
             browserRepository.bookmarks.collect { bookmarks ->
@@ -484,6 +493,7 @@ class BrowserController(
         tileFlushJob = null
         metadataProbeJob?.cancel()
         metadataProbeJob = null
+        automation.resetOnTabSwitch()
     }
 
     // --- DOM Inspector & Tile Container Extractor ---

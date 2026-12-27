@@ -208,5 +208,12 @@ Organize large tutorial decks into collapsible sections using HTML-style implici
   - **Find Media Scanner:** Tap the **Media** icon to run an on-demand page scan listing `<img>`, `<video>`, `<audio>`, `<source>`, and media anchor links. Filter by type, multi-select, and batch-download straight to the Workspace.
   - **Automatic Artifact Registration:** Completed downloads appear immediately in **File Manager**, and tapping **Open** routes images to **Image Editor**, PDFs to **PDF Studio**, and text files to **Text Studio**.
 - **Bookmarks, Desktop View & Privacy Mode:** Save/manage bookmarks in the **Inspector Panel** (split-pane on tablets `>= 720dp`, bottom sheet on phones), toggle **Desktop Site View** for wide dashboards, enable **Privacy Mode** to disable cookies, or tap **Clear Cookies & Cache** in one click.
+- **Automation, DOM Snapshots & Screen Analysis (`Auto` Tab):**
+  - **Snapshot:** Build a Playwright-style list of visible interactive elements (`e1`, `e2`, … across open Shadow DOM and same-origin iframes), copy resilient locators (`data-testid`, `getByRole`, CSS, XPath), highlight elements on the page, or run **Click** / **Fill** actions directly.
+  - **Set-of-Mark (SoM) PNG:** Save a viewport screenshot stamped with numbered element badges aligned to the current DOM snapshot into `/imports/downloads`.
+  - **Audit, Baseline Diff & OCR/PII:** Flag broken images, missing `alt`, unlabeled inputs, horizontal overflow, and JS errors; save a **Baseline** frame to run perceptual **Diff** checks; and scan the screen offline with **OCR/PII**.
+  - **Flow Runner & Trace Export:** Queue **Click**, **Fill**, **Go To**, **Wait Text**, **Reload**, and **Back** steps with step-by-step or full replay. **Safe Mode** pauses for approval on password fields and sensitive actions (e.g., Pay/Checkout/Delete), and **Trace** exports a redacted JSON bundle (steps, snapshot, audit, console, network).
+  - **Logs:** Inspect real-time **Console** errors/warnings and the passive **Network** request timeline with idle status.
 - **QR Code Handoff:** When scanning a URL QR code in **Camera & QR**, tap **Browser** to open it directly inside MOBANT.
+
 

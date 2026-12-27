@@ -67,3 +67,8 @@ Add a focused, secure, zero-APK-bloat **Internet Browser** mini-app inside MOBAN
 
 - JVM unit tests in `app/src/test/java/com/example/browser/BrowserUrlAndMediaUtilsTest.kt`.
 - Full debug build verification via `compile_applet`.
+
+## 6. v2 Extension — Automation, DOM Snapshots & Screen Analysis
+
+See [`docs/BROWSER_AUTOMATION_PLAN.md`](BROWSER_AUTOMATION_PLAN.md) for the Playwright-inspired **Auto** tab added inside `BrowserInspectorPanel` (structured interactive DOM snapshot with Shadow DOM / same-origin iframe traversal, ranked locators, Set-of-Mark PNG capture, page health audit, baseline visual diff, OCR/PII scan, safe-mode playbook runner, console/network diagnostics, and redacted JSON trace export — zero `@JavascriptInterface` bridges, zero new permissions, zero Room schema bump).
+

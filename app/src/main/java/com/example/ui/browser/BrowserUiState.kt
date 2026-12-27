@@ -1,5 +1,8 @@
 package com.example.ui.browser
 
+import com.example.data.browser.AutoDomDiffReport
+import com.example.data.browser.AutoDomSnapshot
+import com.example.data.browser.AutoStep
 import com.example.data.browser.BrowserMediaCandidate
 import com.example.data.browser.BrowserMediaKind
 import com.example.data.browser.BrowserMediaSizeFilter
@@ -7,13 +10,18 @@ import com.example.data.browser.BrowserMediaSort
 import com.example.data.browser.BrowserMediaSource
 import com.example.data.browser.BrowserTiledImageGroup
 import com.example.data.browser.BrowserUrlAndMediaUtils
+import com.example.data.browser.ConsoleLogEntry
 import com.example.data.browser.DomContainerComposition
 import com.example.data.browser.DomNodeSummary
 import com.example.data.browser.DomStitchProgress
 import com.example.data.browser.ManualStitchProgress
 import com.example.data.browser.ManualTileComposerSession
+import com.example.data.browser.NetworkLogEntry
+import com.example.data.browser.PageHealthAudit
 import com.example.data.browser.ReferenceMatchProgress
 import com.example.data.browser.SavedDomRenderReference
+import com.example.data.browser.ScreenDiffReport
+import com.example.data.browser.ScreenOcrAuditReport
 import com.example.data.browser.TilePatternPreset
 import com.example.data.browser.TileStitchProgress
 import com.example.data.local.BrowserBookmarkEntity
@@ -23,6 +31,7 @@ import com.example.data.local.TutorialStepEntity
 enum class BrowserSideTab(val label: String) {
     MEDIA("Media"),
     DOM("DOM"),
+    AUTO("Auto"),
     BOOKMARKS("Bookmarks"),
     DOWNLOADS("Downloads"),
 }
@@ -73,6 +82,14 @@ enum class BrowserWebAction {
     DOM_EXTRACT_TILES,
     DOM_CAPTURE_NODE_RENDER,
     DOM_CLEAR_OVERLAY,
+    AUTO_SNAPSHOT,
+    AUTO_AUDIT,
+    AUTO_EXECUTE_JS,
+    AUTO_WAIT_CHECK_JS,
+    AUTO_CAPTURE_SOM,
+    AUTO_CAPTURE_BASELINE,
+    AUTO_DIFF_BASELINE,
+    AUTO_CAPTURE_OCR_AUDIT,
     CAPTURE_VIEWPORT,
     CAPTURE_AND_SCROLL,
     CLEAR_SESSION,
@@ -83,6 +100,8 @@ data class BrowserPendingAction(
     val action: BrowserWebAction,
     val nonce: Long = System.nanoTime(),
     val indexArg: Int = 0,
+    val scriptArg: String = "",
+    val refArg: String = "",
 )
 
 data class BrowserUiState(
@@ -128,6 +147,21 @@ data class BrowserUiState(
     val composerSession: ManualTileComposerSession? = null,
     val manualStitchProgress: ManualStitchProgress? = null,
     val referenceMatchProgress: ReferenceMatchProgress? = null,
+    val autoSnapshot: AutoDomSnapshot? = null,
+    val autoDomDiff: AutoDomDiffReport? = null,
+    val autoAudit: PageHealthAudit? = null,
+    val autoOcrReport: ScreenOcrAuditReport? = null,
+    val autoDiffReport: ScreenDiffReport? = null,
+    val hasAutoBaseline: Boolean = false,
+    val autoBaselineLabel: String = "",
+    val autoSteps: List<AutoStep> = emptyList(),
+    val autoSafeModeEnabled: Boolean = true,
+    val isAutoBusy: Boolean = false,
+    val isAutoRunningFlow: Boolean = false,
+    val pendingConfirmStepId: String? = null,
+    val autoConsoleLogs: List<ConsoleLogEntry> = emptyList(),
+    val autoNetworkLogs: List<NetworkLogEntry> = emptyList(),
+    val lastNetworkActivityEpochMs: Long = 0L,
     val isProbingMetadata: Boolean = false,
     val probingMediaUrls: Set<String> = emptySet(),
     val isScanningMedia: Boolean = false,
