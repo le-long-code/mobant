@@ -294,18 +294,7 @@ class McpRepository(
         serverInfo: McpServerInfo? = null,
     ) = withContext(Dispatchers.IO) {
         val now = clockMs()
-        val infoJson = serverInfo?.let {
-            McpJsonRpcCodec.toJson(
-                mapOf(
-                    "name" to it.name,
-                    "version" to it.version,
-                    "protocolVersion" to it.protocolVersion,
-                    "supportsTools" to it.supportsTools,
-                    "supportsResources" to it.supportsResources,
-                    "supportsPrompts" to it.supportsPrompts,
-                ),
-            )
-        } ?: ""
+        val infoJson = serverInfo?.let(McpJsonRpcCodec::encodeServerInfoJson) ?: ""
         serverDao.updateConnectionStatus(
             serverId = serverId,
             status = status.name,

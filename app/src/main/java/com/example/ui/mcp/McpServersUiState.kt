@@ -6,15 +6,19 @@ import com.example.data.local.McpCachedCapabilityEntity
 import com.example.data.local.McpServerEntity
 import com.example.data.local.RemoteServerEntity
 import com.example.data.mcp.McpCapabilityKind
+import com.example.data.mcp.McpJsonRpcCodec
 import com.example.data.mcp.McpPromptDefinition
 import com.example.data.mcp.McpPromptResult
+import com.example.data.mcp.McpRateLimitStatus
 import com.example.data.mcp.McpResourceContent
 import com.example.data.mcp.McpResourceDefinition
+import com.example.data.mcp.McpSchemaFormModel
+import com.example.data.mcp.McpServerInfo
 import com.example.data.mcp.McpServerStatus
 import com.example.data.mcp.McpToolCallResult
 import com.example.data.mcp.McpToolDefinition
 import com.example.data.mcp.McpToolRisk
-import com.example.data.mcp.McpJsonRpcCodec
+import com.example.data.mcp.McpToolRiskFilter
 import com.example.data.remote.TofuPromptState
 import com.example.data.repository.McpRepository
 
@@ -43,12 +47,19 @@ data class McpOAuthPromptState(
     val isInProgress: Boolean = false,
 )
 
+enum class McpOutputViewMode(val label: String) {
+    TEXT("Text"),
+    STRUCTURED_JSON("Structured JSON"),
+}
+
 @Immutable
 data class McpOutputPayload(
     val title: String,
     val suggestedFileName: String,
     val mimeType: String,
     val text: String,
+    val textOnly: String = text,
+    val structuredJson: String? = null,
     val isError: Boolean = false,
     val durationMs: Long = 0L,
     val targetLabel: String = "",
@@ -76,9 +87,18 @@ data class McpServersUiState(
     val pendingTofuPrompt: TofuPromptState? = null,
     val pendingOAuthPrompt: McpOAuthPromptState? = null,
     val searchQuery: String = "",
+    val toolRiskFilter: McpToolRiskFilter = McpToolRiskFilter.ALL,
+    val toolPrefixFilter: String? = null,
+    val rateLimitsByServerId: Map<Long, McpRateLimitStatus> = emptyMap(),
 ) {
     val selectedServer: McpServerEntity?
         get() = servers.firstOrNull { it.id == selectedServerId } ?: servers.firstOrNull()
+
+    val selectedServerInfo: McpServerInfo?
+        get() = McpJsonRpcCodec.parseServerInfoJson(selectedServer?.serverInfoJson)
+
+    val selectedServerRateLimit: McpRateLimitStatus?
+        get() = selectedServer?.id?.let { rateLimitsByServerId[it] }
 
     val isSelectedConnected: Boolean
         get() = selectedServer?.id?.let { it in connectedServerIds } == true
@@ -87,6 +107,17 @@ data class McpServersUiState(
         get() = capabilities
             .filter { it.kind == McpCapabilityKind.TOOL.name }
             .map(McpRepository::entityToTool)
+
+    val availableToolPrefixes: List<String>
+        get() = McpSchemaFormModel.extractToolPrefixes(tools.map { it.name })
+
+    val filteredTools: List<McpToolDefinition>
+        get() = filterTools(
+            tools = tools,
+            query = searchQuery,
+            riskFilter = toolRiskFilter,
+            prefixFilter = toolPrefixFilter,
+        )
 
     val resources: List<McpResourceDefinition>
         get() = capabilities
@@ -115,7 +146,10 @@ data class McpServersUiState(
             }
 
     val selectedTool: McpToolDefinition?
-        get() = tools.firstOrNull { it.name == selectedToolName } ?: tools.firstOrNull()
+        get() = filteredTools.firstOrNull { it.name == selectedToolName }
+            ?: tools.firstOrNull { it.name == selectedToolName }
+            ?: filteredTools.firstOrNull()
+            ?: tools.firstOrNull()
 
     val selectedResource: McpResourceDefinition?
         get() = resources.firstOrNull { it.uri == selectedResourceUri } ?: resources.firstOrNull()
@@ -129,12 +163,19 @@ data class McpServersUiState(
     }
 
     fun formatToolResult(toolName: String, result: McpToolCallResult, durationMs: Long): McpOutputPayload {
+        val combined = result.combinedText()
+        val prettyStructured = result.structuredJson?.takeIf { it.isNotBlank() }
+            ?.let(McpJsonRpcCodec::prettyPrintJson)
+        val textOnlyBody = when {
+            combined.isNotBlank() -> combined
+            prettyStructured != null -> prettyStructured
+            else -> McpJsonRpcCodec.prettyPrintJson(result.rawJson)
+        }
         val textBody = buildString {
-            val combined = result.combinedText()
             if (combined.isNotBlank()) append(combined)
-            if (!result.structuredJson.isNullOrBlank()) {
+            if (prettyStructured != null) {
                 if (isNotEmpty()) append("\n\n--- Structured JSON ---\n")
-                append(McpJsonRpcCodec.prettyPrintJson(result.structuredJson))
+                append(prettyStructured)
             }
             if (isEmpty()) {
                 append(McpJsonRpcCodec.prettyPrintJson(result.rawJson))
@@ -148,6 +189,8 @@ data class McpServersUiState(
             suggestedFileName = "${toolName}_output.$ext",
             mimeType = mime,
             text = textBody,
+            textOnly = textOnlyBody,
+            structuredJson = prettyStructured,
             isError = result.isError,
             durationMs = durationMs,
             targetLabel = toolName,
@@ -199,6 +242,35 @@ data class McpServersUiState(
             McpToolRisk.READ_ONLY -> 0
             McpToolRisk.MUTATING -> 1
             McpToolRisk.DESTRUCTIVE -> 2
+        }
+
+        fun filterTools(
+            tools: List<McpToolDefinition>,
+            query: String,
+            riskFilter: McpToolRiskFilter,
+            prefixFilter: String?,
+        ): List<McpToolDefinition> {
+            val normalizedQuery = query.trim().lowercase()
+            return tools.filter { tool ->
+                val matchesRisk = when (riskFilter) {
+                    McpToolRiskFilter.ALL -> true
+                    McpToolRiskFilter.READ_ONLY -> tool.risk == McpToolRisk.READ_ONLY
+                    McpToolRiskFilter.MUTATING -> tool.risk == McpToolRisk.MUTATING
+                    McpToolRiskFilter.DESTRUCTIVE -> tool.risk == McpToolRisk.DESTRUCTIVE
+                    McpToolRiskFilter.DRY_RUN -> tool.supportsDryRun
+                }
+                val matchesPrefix = prefixFilter.isNullOrBlank() ||
+                    tool.name.startsWith("${prefixFilter}_") ||
+                    tool.name.startsWith("${prefixFilter}:") ||
+                    tool.name.startsWith("${prefixFilter}.") ||
+                    tool.name.startsWith("${prefixFilter}/") ||
+                    tool.name == prefixFilter
+                val matchesQuery = normalizedQuery.isEmpty() ||
+                    tool.name.lowercase().contains(normalizedQuery) ||
+                    tool.title.lowercase().contains(normalizedQuery) ||
+                    tool.description.lowercase().contains(normalizedQuery)
+                matchesRisk && matchesPrefix && matchesQuery
+            }
         }
     }
 }

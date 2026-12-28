@@ -107,3 +107,25 @@ Connect **MOBANT** directly to real **Model Context Protocol (MCP)** servers fro
 - **Optional Sprint 9A (Gemini + MCP Orchestration):**
   - When explicitly requested, provision **Firebase AI Logic** (`Firebase.ai`) + **App Check**.
   - Convert cached `mcp_cached_capabilities` (`TOOL` entries) into bounded Gemini `FunctionDeclaration` schemas (routing only user-selected servers to keep prompt tokens tight), run local PII redaction first, and keep **Safe Mode** confirmation gates active before executing any tool call requested by Gemini.
+
+---
+
+## 6. Sprint 8B — Live-Server Hardening, Large-Catalog UX & Telemetry (`Room v17`, No Migration)
+
+Validated against a real-world 72-tool Streamable HTTP server (`papihost-php-mcp` v1.4.0, MCP `2025-03-26`), Sprint 8B upgrades MOBANT's standalone MCP client without altering the Room `v17` database schema or adding native APK weight:
+
+| Enhancement | Layer | Key Design |
+| :--- | :--- | :--- |
+| **`initialize.instructions` & Token Expiry** | `McpModels`, `McpJsonRpcCodec`, `McpServersMiniAppScreen` | Parses `instructions` from `initialize`, extracts optional ISO-8601 expiry timestamps (API 24+ pure-JVM UTC parsing), persists inside existing `mcp_servers.serverInfoJson`, and shows a compact banner with `EXPIRING SOON` (< 24h) / `EXPIRED` warning pills. |
+| **HTTP Rate-Limit Telemetry** | `StreamableHttpMcpTransport`, `McpServersController`, `McpServersMiniAppScreen` | Reads `X-WS-RateLimit-*` (with `X-RateLimit-*` fallback) response headers, surfaces `Quota remaining/limit` in the server header, and highlights low-quota states (≤ 10% remaining or ≤ 10 requests). |
+| **Large-Catalog Tool Browser** | `McpServersUiState`, `McpToolBrowserBar`, `McpToolRunnerPane` | Replaces the single horizontal chip strip with a searchable tool list, risk/capability filter chips (`All`, `Read-Only`, `Mutating`, `Destructive`, `Dry-Run`), auto-grouped namespace prefix chips (when ≥ 8 tools share a prefix), and `IDEM` / `OPEN-WORLD` / `DRY-RUN` micro-badges. |
+| **First-Class `dry_run` Safety** | `McpSchemaFormModel`, `McpToolRunnerPane`, `McpServerFormDialog` | Detects boolean `dry_run` parameters in tool schemas, defaults `dry_run` to `true` in forms for safer exploration, adds a **Preview (Dry Run)** button in the runner, and offers a one-tap **Dry Run** button directly inside the Safe Mode confirmation modal. |
+| **Collapsible Large Forms & Untyped JSON** | `McpSchemaFormModel`, `McpToolRunnerPane` | Auto-collapses optional parameters when a tool exposes > 5 fields (keeping required fields front-and-center) and renders untyped JSON fields (missing `type`, e.g., KV values) with explicit JSON-value guidance. |
+| **Text vs. Structured JSON Viewer** | `McpJsonRpcCodec`, `McpServersUiState`, `McpToolRunnerPane` | Parses `outputSchema` from `tools/list`, preserves `structuredContent` separately from combined text in `McpOutputPayload`, and adds a **Text / Structured JSON** toggle on `McpOutputCard` (copying/saving respects the active view). |
+
+### Companion Backend Workflow Alignment
+When connected to a shared-host workspace MCP server (e.g., `papihost-php-mcp` or equivalent), operators should use **least-privilege, short-lived, read-only or member-scoped Bearer tokens** stored strictly in `RemoteSecretVault`—never chat-pasted `admin` tokens. MOBANT remains read-safe by default through `VIEWER` RBAC gates, Safe Mode approvals, and `dry_run` previews.
+
+### Sprint 8B Verification Additions
+- Pure-JVM tests covering `initialize.instructions` + ISO-8601 UTC expiry classification (`ACTIVE` / `EXPIRING_SOON` / `EXPIRED`), `serverInfoJson` round-trip & legacy row compatibility, `outputSchema` parsing, `dry_run` detection/defaulting/injection, untyped JSON schema fields, tool filtering & prefix extraction, and loopback `X-WS-RateLimit-*` / `X-RateLimit-*` header capture.
+

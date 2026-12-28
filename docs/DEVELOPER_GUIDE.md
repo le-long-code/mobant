@@ -321,10 +321,11 @@ Detailed specs live in [`MULTI_USER_WORKSPACE_PLAN.md`](MULTI_USER_WORKSPACE_PLA
 - **Crypto Hygiene:** Hash optional PINs with salted `PBKDF2WithHmacSHA256`, compare hashes in constant time, and namespace secrets in `RemoteSecretVault` by `u:<userId>:w:<workspaceId>:s:<serverUid>`.
 - **Storage Confinement & Reactive Scoping:** Partition new files under `mobant_workspace/workspaces/<workspaceUid>/`, validate canonical paths with a trailing `File.separator`, preserve legacy `"Personal"` root resolution for zero data loss, and cancel/re-subscribe workspace-bound `Flow`s and active streams via `SessionManager` on switch.
 
-### MCP Client Best Practices (Sprints 4–7, Room `v17`)
+### MCP Client Best Practices (Sprints 4–7 & 8B, Room `v17`)
 - **Zero Native SDK Bloat:** Reuse `OkHttp` (Streamable HTTP) and `JSch` (SSH-tunneled `stdio`) so APK size stays essentially unchanged (`~0 MB` native additions).
 - **Modern Spec Alignment:** Target single-endpoint **Streamable HTTP** (`POST` returning JSON or request-scoped SSE), **OAuth 2.1 PKCE (`S256`)**, **RFC 9728** Protected Resource Metadata (`401 WWW-Authenticate`), and **RFC 8707** `resource` indicators; forbid token passthrough.
 - **Transport & Shell Safety:** Enforce HTTPS by default (explicit opt-in for LAN cleartext), block unsafe schemes & cloud metadata IPs (`169.254.169.254`), enforce streaming response caps (5 MB JSON / 50 MB resources), and POSIX-quote separate `executable` + `args` fields over TOFU-pinned SSH `ChannelExec`.
-- **Safe Mode & Redaction:** Treat every tool with `readOnlyHint != true` as mutating requiring human approval (blocked entirely for `VIEWER`), and scrub `Authorization`, `Cookie`, API keys, and password-like values before writing `mcp_activity_logs`.
+- **Safe Mode, `dry_run` & Redaction:** Treat every tool with `readOnlyHint != true` as mutating requiring human approval (blocked entirely for `VIEWER`). Default schema `dry_run` booleans to `true`, offer one-tap **Dry Run** previews in the runner and Safe Mode dialog, and scrub `Authorization`, `Cookie`, API keys, and password-like values before writing `mcp_activity_logs`.
+- **Telemetry & Large-Catalog UX (Sprint 8B, No Migration):** Persist `initialize.instructions` and extracted ISO-8601 `tokenExpiresAtIso` inside existing `mcp_servers.serverInfoJson` (with API 24+ pure-JVM UTC expiry classification), track `X-WS-RateLimit-*` / `X-RateLimit-*` headers in `StreamableHttpMcpTransport`, parse `outputSchema`, keep `structuredContent` toggleable vs. text, auto-collapse optional params when forms exceed 5 fields, and provide searchable risk/prefix filtering (`McpToolBrowserComponents.kt`).
 
 

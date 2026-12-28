@@ -2,12 +2,17 @@ package com.example.mcp
 
 import com.example.data.mcp.MCP_PROTOCOL_VERSION
 import com.example.data.mcp.McpJsonRpcCodec
+import com.example.data.mcp.McpRateLimitStatus
 import com.example.data.mcp.McpSchemaFieldType
 import com.example.data.mcp.McpSchemaFormModel
+import com.example.data.mcp.McpTokenExpiryLevel
 import com.example.data.mcp.McpToolAnnotations
+import com.example.data.mcp.McpToolDefinition
 import com.example.data.mcp.McpToolRisk
+import com.example.data.mcp.McpToolRiskFilter
 import com.example.data.mcp.McpUrlAndSecurityValidator
 import com.example.data.mcp.McpValidationResult
+import com.example.ui.mcp.McpServersUiState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -196,5 +201,84 @@ class McpProtocolAndSecurityTest {
         assertEquals(0.75, (parsed["ratio"] as Number).toDouble(), 0.001)
         assertEquals(true, parsed["recursive"])
         assertEquals("fast", parsed["mode"])
+    }
+
+    @Test
+    fun initializeInstructionsExpiryAndServerInfoRoundTrip(): Unit {
+        val initResp = McpJsonRpcCodec.parseResponse(
+            """
+            {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","instructions":"Authenticated as tier \"admin\". Token expires at 2026-12-29T11:00:00+00:00.","capabilities":{"tools":{},"resources":{},"prompts":{}},"serverInfo":{"name":"papihost-php-mcp","version":"1.4.0"}}}
+            """.trimIndent(),
+        )!!
+        val info = McpJsonRpcCodec.parseInitializeResult(initResp.resultJson!!)
+        assertEquals("papihost-php-mcp", info.name)
+        assertTrue(info.instructions.contains("admin"))
+        assertEquals("2026-12-29T11:00:00+00:00", info.tokenExpiresAtIso)
+
+        val encoded = McpJsonRpcCodec.encodeServerInfoJson(info)
+        val decoded = McpJsonRpcCodec.parseServerInfoJson(encoded)
+        assertNotNull(decoded)
+        assertEquals(info.instructions, decoded!!.instructions)
+        assertEquals(info.tokenExpiresAtIso, decoded.tokenExpiresAtIso)
+
+        // Legacy row without instructions still parses cleanly
+        val legacy = McpJsonRpcCodec.parseServerInfoJson("""{"name":"legacy","version":"1.0","protocolVersion":"2025-03-26","supportsTools":true}""")
+        assertNotNull(legacy)
+        assertEquals("", legacy!!.instructions)
+        assertNull(legacy.tokenExpiresAtIso)
+
+        // Token expiry levels (EXPIRING_SOON, ACTIVE, EXPIRED)
+        val soonMs = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ", java.util.Locale.US)
+            .parse("2026-12-29T00:00:00+0000")!!.time
+        val activeMs = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ", java.util.Locale.US)
+            .parse("2026-12-27T00:00:00+0000")!!.time
+        val expiredMs = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ", java.util.Locale.US)
+            .parse("2026-12-30T00:00:00+0000")!!.time
+        assertEquals(McpTokenExpiryLevel.EXPIRING_SOON, McpJsonRpcCodec.evaluateTokenExpiry(info.tokenExpiresAtIso, soonMs)?.level)
+        assertEquals(McpTokenExpiryLevel.ACTIVE, McpJsonRpcCodec.evaluateTokenExpiry(info.tokenExpiresAtIso, activeMs)?.level)
+        assertEquals(McpTokenExpiryLevel.EXPIRED, McpJsonRpcCodec.evaluateTokenExpiry(info.tokenExpiresAtIso, expiredMs)?.level)
+    }
+
+    @Test
+    fun dryRunDefaultsUntypedJsonOutputSchemaAndLargeCatalogFiltering(): Unit {
+        val toolsPayload = """
+            {"tools":[
+              {"name":"host_workspace_kv_set","description":"Store value","inputSchema":{"type":"object","properties":{"key":{"type":"string"},"value":{"description":"Any JSON value"},"dry_run":{"type":"boolean"}},"required":["key"]},"annotations":{"idempotentHint":true},"outputSchema":{"type":"object","additionalProperties":true}},
+              {"name":"host_workspace_db_list","description":"List sqlite","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true}},
+              {"name":"host_workspace_db_drop","description":"Drop sqlite","inputSchema":{"type":"object","properties":{"dry_run":{"type":"boolean"}}},"annotations":{"destructiveHint":true}},
+              {"name":"host_list_files","description":"List files","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true}},
+              {"name":"host_list_logs","description":"Tail logs","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true}},
+              {"name":"host_list_cron","description":"Cron jobs","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true}},
+              {"name":"host_deploy_bundle","description":"Deploy zip","inputSchema":{"type":"object","properties":{"dry_run":{"type":"boolean"}}},"annotations":{"readOnlyHint":false,"openWorldHint":true}},
+              {"name":"host_rollback","description":"Rollback release","inputSchema":{"type":"object","properties":{}},"annotations":{"destructiveHint":true}}
+            ]}
+        """.trimIndent()
+        val (tools, _) = McpJsonRpcCodec.parseToolsListResult(toolsPayload)
+        val kvSet = tools.first { it.name == "host_workspace_kv_set" }
+        assertTrue(kvSet.supportsDryRun)
+        assertTrue(kvSet.isIdempotent)
+        assertNotNull(kvSet.outputSchemaJson)
+
+        val fields = McpSchemaFormModel.parseSchemaFields(kvSet.inputSchemaJson)
+        assertTrue(fields.first { it.name == "value" }.isUntypedJson)
+        assertEquals(McpSchemaFieldType.JSON_RAW, fields.first { it.name == "value" }.type)
+        assertEquals("true", fields.first { it.name == "dry_run" }.defaultValue)
+
+        val injected = McpSchemaFormModel.injectDryRunFlag("""{"key":"greeting"}""", enabled = true)
+        assertEquals(true, McpJsonRpcCodec.parseObjectMap(injected)?.get("dry_run"))
+
+        val prefixes = McpSchemaFormModel.extractToolPrefixes(tools.map { it.name })
+        assertTrue(prefixes.contains("host_workspace"))
+        assertTrue(prefixes.contains("host_list"))
+
+        val dryRunOnly = McpServersUiState.filterTools(tools, "", McpToolRiskFilter.DRY_RUN, null)
+        assertEquals(3, dryRunOnly.size)
+        val workspaceDestr = McpServersUiState.filterTools(tools, "drop", McpToolRiskFilter.DESTRUCTIVE, "host_workspace")
+        assertEquals(listOf("host_workspace_db_drop"), workspaceDestr.map { it.name })
+
+        // Rate-limit low quota detection
+        assertFalse(McpRateLimitStatus(limit = 1000, remaining = 999).isLowQuota)
+        assertTrue(McpRateLimitStatus(limit = 1000, remaining = 50).isLowQuota)
+        assertEquals("Quota 999/1000", McpRateLimitStatus(limit = 1000, remaining = 999).formatLabel())
     }
 }

@@ -464,6 +464,7 @@ fun McpServerFormDialog(
 fun McpSafeModeConfirmDialog(
     request: McpSafeModeConfirmRequest,
     onConfirm: () -> Unit,
+    onDryRun: (() -> Unit)? = null,
     onCancel: () -> Unit,
 ) {
     val isDestructive = request.tool.risk == McpToolRisk.DESTRUCTIVE
@@ -541,7 +542,17 @@ fun McpSafeModeConfirmDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onCancel) { Text("Cancel") }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = onCancel) { Text("Cancel") }
+                if (onDryRun != null) {
+                    OutlinedButton(
+                        onClick = onDryRun,
+                        modifier = Modifier.testTag("mcp_safe_mode_dry_run_button"),
+                    ) {
+                        Text(stringResource(R.string.mcp_safe_mode_dry_run))
+                    }
+                }
+            }
         },
     )
 }

@@ -4,6 +4,9 @@ import com.squareup.moshi.JsonAdapter
 import com.squareup.moshi.JsonWriter
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 import okio.Buffer
 
 /**
@@ -217,6 +220,8 @@ object McpJsonRpcCodec {
             ?: MCP_PROTOCOL_VERSION
         val serverInfoMap = map["serverInfo"] as? Map<*, *>
         val caps = map["capabilities"] as? Map<*, *>
+        val instructions = (map["instructions"] as? String).orEmpty().trim()
+        val tokenExpiresAt = extractTokenExpiryIso(instructions)
         return McpServerInfo(
             name = (serverInfoMap?.get("name") as? String)?.ifBlank { "MCP Server" } ?: "MCP Server",
             version = (serverInfoMap?.get("version") as? String).orEmpty(),
@@ -224,7 +229,107 @@ object McpJsonRpcCodec {
             supportsTools = caps?.containsKey("tools") == true,
             supportsResources = caps?.containsKey("resources") == true,
             supportsPrompts = caps?.containsKey("prompts") == true,
+            instructions = instructions,
+            tokenExpiresAtIso = tokenExpiresAt,
         )
+    }
+
+    fun encodeServerInfoJson(info: McpServerInfo): String {
+        val payload = linkedMapOf<String, Any?>(
+            "name" to info.name,
+            "version" to info.version,
+            "protocolVersion" to info.protocolVersion,
+            "supportsTools" to info.supportsTools,
+            "supportsResources" to info.supportsResources,
+            "supportsPrompts" to info.supportsPrompts,
+        )
+        if (info.instructions.isNotBlank()) payload["instructions"] = info.instructions
+        if (!info.tokenExpiresAtIso.isNullOrBlank()) payload["tokenExpiresAtIso"] = info.tokenExpiresAtIso
+        return toJson(payload)
+    }
+
+    fun parseServerInfoJson(rawJson: String?): McpServerInfo? {
+        val map = parseObjectMap(rawJson) ?: return null
+        val name = (map["name"] as? String)?.takeIf { it.isNotBlank() } ?: return null
+        val instructions = (map["instructions"] as? String).orEmpty().trim()
+        val explicitExpiry = (map["tokenExpiresAtIso"] as? String)?.takeIf { it.isNotBlank() }
+        return McpServerInfo(
+            name = name,
+            version = (map["version"] as? String).orEmpty(),
+            protocolVersion = (map["protocolVersion"] as? String)?.ifBlank { MCP_PROTOCOL_VERSION }
+                ?: MCP_PROTOCOL_VERSION,
+            supportsTools = map["supportsTools"] as? Boolean ?: false,
+            supportsResources = map["supportsResources"] as? Boolean ?: false,
+            supportsPrompts = map["supportsPrompts"] as? Boolean ?: false,
+            instructions = instructions,
+            tokenExpiresAtIso = explicitExpiry ?: extractTokenExpiryIso(instructions),
+        )
+    }
+
+    private val expiryIsoRegex = Regex(
+        """(?i)expir\w*\s+(?:at|on|:)?\s*(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2}))""",
+    )
+
+    fun extractTokenExpiryIso(instructions: String?): String? {
+        if (instructions.isNullOrBlank()) return null
+        return expiryIsoRegex.find(instructions)?.groupValues?.getOrNull(1)?.trim()
+    }
+
+    fun evaluateTokenExpiry(
+        isoTimestamp: String?,
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ): McpTokenExpiryStatus? {
+        val raw = isoTimestamp?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val expiryMs = parseIso8601EpochMs(raw) ?: return null
+        val diffMs = expiryMs - nowEpochMs
+        val utcDate = SimpleDateFormat("yyyy-MM-dd HH:mm 'UTC'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }.format(java.util.Date(expiryMs))
+        return when {
+            diffMs <= 0L -> McpTokenExpiryStatus(
+                isoTimestamp = raw,
+                level = McpTokenExpiryLevel.EXPIRED,
+                label = "Token expired ($utcDate)",
+            )
+            diffMs <= 24L * 60L * 60L * 1000L -> {
+                val hoursLeft = (diffMs / (60L * 60L * 1000L)).coerceAtLeast(0L)
+                val minutesLeft = ((diffMs % (60L * 60L * 1000L)) / (60L * 1000L)).coerceAtLeast(0L)
+                val rel = if (hoursLeft > 0L) "${hoursLeft}h ${minutesLeft}m left" else "${minutesLeft}m left"
+                McpTokenExpiryStatus(
+                    isoTimestamp = raw,
+                    level = McpTokenExpiryLevel.EXPIRING_SOON,
+                    label = "Token expires in $rel",
+                )
+            }
+            else -> McpTokenExpiryStatus(
+                isoTimestamp = raw,
+                level = McpTokenExpiryLevel.ACTIVE,
+                label = "Token valid until $utcDate",
+            )
+        }
+    }
+
+    private fun parseIso8601EpochMs(raw: String): Long? {
+        val normalized = when {
+            raw.endsWith("Z", ignoreCase = true) -> raw.dropLast(1) + "+0000"
+            raw.length >= 6 && (raw[raw.length - 6] == '+' || raw[raw.length - 6] == '-') && raw[raw.length - 3] == ':' ->
+                raw.removeRange(raw.length - 3, raw.length - 2)
+            else -> raw
+        }
+        val patterns = listOf(
+            "yyyy-MM-dd'T'HH:mm:ss.SSSZ",
+            "yyyy-MM-dd'T'HH:mm:ssZ",
+            "yyyy-MM-dd'T'HH:mm:ss",
+        )
+        for (pattern in patterns) {
+            val sdf = SimpleDateFormat(pattern, Locale.US).apply {
+                isLenient = false
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+            val parsed = runCatching { sdf.parse(normalized)?.time }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        return null
     }
 
     fun parseToolsListResult(resultJson: String): Pair<List<McpToolDefinition>, String?> {
@@ -241,12 +346,14 @@ object McpJsonRpcCodec {
                 ?: name
             val schemaObj = obj["inputSchema"]
             val schemaJson = if (schemaObj != null) toJson(schemaObj) else "{\"type\":\"object\",\"properties\":{}}"
+            val outputSchemaJson = obj["outputSchema"]?.let { toJson(it) }
             McpToolDefinition(
                 name = name,
                 title = title,
                 description = (obj["description"] as? String).orEmpty(),
                 inputSchemaJson = schemaJson,
                 annotations = annotations,
+                outputSchemaJson = outputSchemaJson,
             )
         }
         return tools to nextCursor

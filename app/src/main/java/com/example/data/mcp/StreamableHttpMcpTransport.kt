@@ -38,6 +38,7 @@ class StreamableHttpMcpTransport(
     private val clientVersion: String = "1.0.0",
     private val maxResponseBytes: Long = MCP_MAX_TEXT_RESPONSE_BYTES,
     baseClient: OkHttpClient? = null,
+    private val onRateLimitUpdated: ((McpRateLimitStatus) -> Unit)? = null,
 ) : McpTransport {
 
     private val requestIdCounter = AtomicLong(1L)
@@ -47,6 +48,10 @@ class StreamableHttpMcpTransport(
 
     @Volatile
     private var negotiatedProtocolVersion: String = MCP_PROTOCOL_VERSION
+
+    @Volatile
+    var lastRateLimitStatus: McpRateLimitStatus? = null
+        private set
 
     @Volatile
     private var closed: Boolean = false
@@ -226,6 +231,7 @@ class StreamableHttpMcpTransport(
             val response = call.awaitCancellable()
             response.use { resp ->
                 resp.header("Mcp-Session-Id")?.takeIf { it.isNotBlank() }?.let { sessionId = it }
+                captureRateLimitHeaders(resp)
 
                 if (resp.code == 401) {
                     throw buildAuthRequiredException(resp)
@@ -301,6 +307,23 @@ class StreamableHttpMcpTransport(
             rpcCode = null,
             message = "SSE stream closed before returning a JSON-RPC response for request $expectedId.",
         )
+    }
+
+    private fun captureRateLimitHeaders(response: Response) {
+        val limit = (response.header("X-WS-RateLimit-Limit") ?: response.header("X-RateLimit-Limit"))
+            ?.trim()
+            ?.toIntOrNull()
+        val remaining = (response.header("X-WS-RateLimit-Remaining") ?: response.header("X-RateLimit-Remaining"))
+            ?.trim()
+            ?.toIntOrNull()
+        val resetRaw = (response.header("X-WS-RateLimit-Reset") ?: response.header("X-RateLimit-Reset"))
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        if (limit != null || remaining != null || resetRaw != null) {
+            val status = McpRateLimitStatus(limit = limit, remaining = remaining, resetRaw = resetRaw)
+            lastRateLimitStatus = status
+            onRateLimitUpdated?.invoke(status)
+        }
     }
 
     private fun buildAuthRequiredException(response: Response): McpTransportException.AuthRequired {

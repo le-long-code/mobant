@@ -2,6 +2,7 @@ package com.example.mcp
 
 import com.example.data.mcp.AuthorizationServerMetadata
 import com.example.data.mcp.McpOAuthPkceHelper
+import com.example.data.mcp.McpRateLimitStatus
 import com.example.data.mcp.McpSseEvent
 import com.example.data.mcp.McpSseFrameParser
 import com.example.data.mcp.McpToolRisk
@@ -78,6 +79,8 @@ class McpHttpAndOAuthTest {
                     val resp = """{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"loopback-mcp","version":"1.0"}}}"""
                     exchange.responseHeaders.add("Content-Type", "application/json")
                     exchange.responseHeaders.add("Mcp-Session-Id", "sess-xyz-123")
+                    exchange.responseHeaders.add("X-WS-RateLimit-Limit", "1000")
+                    exchange.responseHeaders.add("X-WS-RateLimit-Remaining", "999")
                     val bytes = resp.toByteArray(StandardCharsets.UTF_8)
                     exchange.sendResponseHeaders(200, bytes.size.toLong())
                     exchange.responseBody.use { it.write(bytes) }
@@ -118,17 +121,22 @@ class McpHttpAndOAuthTest {
         server.start()
 
         try {
+            var seenRateLimit: McpRateLimitStatus? = null
             val transport = StreamableHttpMcpTransport(
                 endpointUrl = "http://127.0.0.1:$port/mcp",
                 allowCleartextHttp = true,
                 bearerTokenProvider = { "my-bearer-token" },
                 timeoutSeconds = 10,
+                onRateLimitUpdated = { seenRateLimit = it },
             )
             transport.use { client ->
                 val info = client.initialize()
                 assertEquals("loopback-mcp", info.name)
                 assertTrue(info.supportsTools)
                 assertEquals("Bearer my-bearer-token", seenAuthHeader)
+                assertEquals(1000, seenRateLimit?.limit)
+                assertEquals(999, seenRateLimit?.remaining)
+                assertEquals(999, client.lastRateLimitStatus?.remaining)
 
                 val tools = client.listTools()
                 assertEquals("sess-xyz-123", seenSessionIdOnToolsList)

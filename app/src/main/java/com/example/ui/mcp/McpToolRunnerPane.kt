@@ -21,8 +21,11 @@ import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Preview
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -63,6 +66,7 @@ import com.example.data.mcp.McpSchemaFieldType
 import com.example.data.mcp.McpSchemaFormModel
 import com.example.data.mcp.McpToolDefinition
 import com.example.data.mcp.McpToolRisk
+import com.example.data.mcp.McpToolRiskFilter
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.StatusError
 import com.example.ui.theme.StatusSuccess
@@ -98,11 +102,20 @@ fun McpRiskBadge(
 fun McpToolsTabPane(
     server: McpServerEntity,
     tools: List<McpToolDefinition>,
+    filteredTools: List<McpToolDefinition>,
+    searchQuery: String,
+    riskFilter: McpToolRiskFilter,
+    availablePrefixes: List<String>,
+    selectedPrefix: String?,
     selectedTool: McpToolDefinition?,
     canInvokeTool: (McpToolRisk) -> Boolean,
     isRunning: Boolean,
     activeRequestLabel: String,
     lastOutput: McpOutputPayload?,
+    onSearchQueryChange: (String) -> Unit,
+    onRiskFilterChange: (McpToolRiskFilter) -> Unit,
+    onPrefixFilterChange: (String?) -> Unit,
+    onClearFilters: () -> Unit,
     onSelectTool: (String) -> Unit,
     onRunTool: (McpToolDefinition, String) -> Unit,
     onCancelRequest: () -> Unit,
@@ -123,28 +136,49 @@ fun McpToolsTabPane(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Horizontal tool selector chips
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            tools.forEach { tool ->
-                val isSelected = selectedTool?.name == tool.name
-                FilterChip(
-                    selected = isSelected,
-                    onClick = { onSelectTool(tool.name) },
-                    label = {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(tool.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    },
-                    modifier = Modifier.testTag("mcp_tool_chip_${tool.name}"),
-                )
+        if (tools.size >= 5 || searchQuery.isNotBlank() || riskFilter != McpToolRiskFilter.ALL || selectedPrefix != null) {
+            McpToolFilterBar(
+                totalCount = tools.size,
+                filteredCount = filteredTools.size,
+                searchQuery = searchQuery,
+                riskFilter = riskFilter,
+                availablePrefixes = availablePrefixes,
+                selectedPrefix = selectedPrefix,
+                onSearchQueryChange = onSearchQueryChange,
+                onRiskFilterChange = onRiskFilterChange,
+                onPrefixFilterChange = onPrefixFilterChange,
+                onClearFilters = onClearFilters,
+            )
+        }
+
+        if (filteredTools.isEmpty()) {
+            McpEmptyTabHint(
+                title = stringResource(R.string.mcp_no_matching_tools),
+                description = "Try clearing the search query or selecting a different filter chip.",
+            )
+        } else if (tools.size >= 5) {
+            McpToolCatalogList(
+                tools = filteredTools,
+                selectedToolName = selectedTool?.name,
+                onSelectTool = onSelectTool,
+            )
+        } else {
+            // Compact horizontal chips for very small catalogs (< 5 tools)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                filteredTools.forEach { tool ->
+                    val isSelected = selectedTool?.name == tool.name
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { onSelectTool(tool.name) },
+                        label = { Text(tool.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        modifier = Modifier.testTag("mcp_tool_chip_${tool.name}"),
+                    )
+                }
             }
         }
 
@@ -191,6 +225,8 @@ private fun McpToolRunnerCard(
     var useRawJson by remember(tool.name) { mutableStateOf(fields.isEmpty()) }
     var rawJsonText by remember(tool.name) { mutableStateOf("{}") }
     var rawJsonError by remember(tool.name) { mutableStateOf<String?>(null) }
+    val shouldCollapseOptional = fields.size > 5 && fields.any { !it.required && it.name != "dry_run" }
+    var showOptionalFields by remember(tool.name) { mutableStateOf(!shouldCollapseOptional) }
 
     LaunchedEffect(useRawJson) {
         if (useRawJson && fields.isNotEmpty()) {
@@ -198,6 +234,26 @@ private fun McpToolRunnerCard(
             if (preview.argumentsJson != null) {
                 rawJsonText = McpJsonRpcCodec.prettyPrintJson(preview.argumentsJson)
             }
+        }
+    }
+
+    fun resolveValidatedArgs(overrideDryRun: Boolean? = null): String? {
+        if (useRawJson) {
+            val parsed = McpJsonRpcCodec.parseObjectMap(rawJsonText.ifBlank { "{}" })
+            if (parsed == null) {
+                rawJsonError = "Must be a valid JSON object (e.g., {\"key\":\"value\"})."
+                return null
+            }
+            val json = McpJsonRpcCodec.toJson(parsed)
+            return if (overrideDryRun != null) McpSchemaFormModel.injectDryRunFlag(json, overrideDryRun) else json
+        } else {
+            val validation = McpSchemaFormModel.buildAndValidate(fields, formValues.toMap())
+            if (!validation.isValid) {
+                fieldErrors = validation.errors
+                return null
+            }
+            val json = validation.argumentsJson.orEmpty()
+            return if (overrideDryRun != null) McpSchemaFormModel.injectDryRunFlag(json, overrideDryRun) else json
         }
     }
 
@@ -216,7 +272,7 @@ private fun McpToolRunnerCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = tool.title.ifBlank { tool.name },
                         style = MaterialTheme.typography.titleMedium,
@@ -227,6 +283,7 @@ private fun McpToolRunnerCard(
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    McpToolCapabilityMicroBadges(tool = tool)
                 }
                 McpRiskBadge(risk = tool.risk)
             }
@@ -278,7 +335,17 @@ private fun McpToolRunnerCard(
                     modifier = Modifier.fillMaxWidth().testTag("mcp_raw_json_input"),
                 )
             } else {
-                fields.forEach { field ->
+                val primaryFields = if (shouldCollapseOptional) {
+                    fields.filter { it.required || it.name == "dry_run" }
+                } else {
+                    fields
+                }
+                val optionalFields = if (shouldCollapseOptional) {
+                    fields.filter { !it.required && it.name != "dry_run" }
+                } else {
+                    emptyList()
+                }
+                primaryFields.forEach { field ->
                     McpSchemaFieldInput(
                         field = field,
                         value = formValues[field.name].orEmpty(),
@@ -288,6 +355,39 @@ private fun McpToolRunnerCard(
                             fieldErrors = fieldErrors - field.name
                         },
                     )
+                }
+                if (optionalFields.isNotEmpty()) {
+                    TextButton(
+                        onClick = { showOptionalFields = !showOptionalFields },
+                        modifier = Modifier.testTag("mcp_toggle_optional_params_button"),
+                    ) {
+                        Icon(
+                            imageVector = if (showOptionalFields) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (showOptionalFields) {
+                                stringResource(R.string.mcp_optional_params_hide, optionalFields.size)
+                            } else {
+                                stringResource(R.string.mcp_optional_params_show, optionalFields.size)
+                            },
+                        )
+                    }
+                    if (showOptionalFields) {
+                        optionalFields.forEach { field ->
+                            McpSchemaFieldInput(
+                                field = field,
+                                value = formValues[field.name].orEmpty(),
+                                error = fieldErrors[field.name],
+                                onValueChange = { updated ->
+                                    formValues[field.name] = updated
+                                    fieldErrors = fieldErrors - field.name
+                                },
+                            )
+                        }
+                    }
                 }
             }
 
@@ -338,24 +438,23 @@ private fun McpToolRunnerCard(
                     }
                 }
             } else {
+                if (tool.supportsDryRun) {
+                    OutlinedButton(
+                        enabled = allowed,
+                        onClick = {
+                            resolveValidatedArgs(overrideDryRun = true)?.let(onRun)
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("mcp_dry_run_tool_button"),
+                    ) {
+                        Icon(Icons.Filled.Preview, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.mcp_dry_run_preview))
+                    }
+                }
                 Button(
                     enabled = allowed,
                     onClick = {
-                        if (useRawJson) {
-                            val parsed = McpJsonRpcCodec.parseObjectMap(rawJsonText.ifBlank { "{}" })
-                            if (parsed == null) {
-                                rawJsonError = "Must be a valid JSON object (e.g., {\"key\":\"value\"})."
-                            } else {
-                                onRun(McpJsonRpcCodec.toJson(parsed))
-                            }
-                        } else {
-                            val validation = McpSchemaFormModel.buildAndValidate(fields, formValues.toMap())
-                            if (!validation.isValid) {
-                                fieldErrors = validation.errors
-                            } else {
-                                onRun(validation.argumentsJson.orEmpty())
-                            }
-                        }
+                        resolveValidatedArgs()?.let(onRun)
                     },
                     modifier = Modifier.fillMaxWidth().testTag("mcp_run_tool_button"),
                 ) {
@@ -431,20 +530,29 @@ private fun McpSchemaFieldInput(
                 McpSchemaFieldType.NUMBER -> KeyboardType.Decimal
                 else -> KeyboardType.Text
             }
+            val hintText = when {
+                error != null -> error
+                field.isUntypedJson -> {
+                    val base = stringResource(R.string.mcp_untyped_json_hint)
+                    if (field.description.isNotBlank()) "${field.description} · $base" else base
+                }
+                field.description.isNotBlank() -> field.description
+                else -> ""
+            }
             OutlinedTextField(
                 value = value,
                 onValueChange = onValueChange,
                 label = { Text(labelText) },
                 placeholder = if (field.description.isNotBlank()) {
                     { Text(field.description, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                } else if (field.isUntypedJson) {
+                    { Text("{\"key\": \"value\"} or \"text\"", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 } else {
                     null
                 },
                 isError = error != null,
-                supportingText = if (error != null) {
-                    { Text(error) }
-                } else if (field.description.isNotBlank()) {
-                    { Text(field.description) }
+                supportingText = if (hintText.isNotBlank()) {
+                    { Text(hintText) }
                 } else {
                     null
                 },
@@ -471,6 +579,14 @@ fun McpOutputCard(
     modifier: Modifier = Modifier,
 ) {
     val clipboard = LocalClipboardManager.current
+    val hasStructured = !output.structuredJson.isNullOrBlank()
+    var viewMode by remember(output.title, output.structuredJson) {
+        mutableStateOf(if (hasStructured) McpOutputViewMode.STRUCTURED_JSON else McpOutputViewMode.TEXT)
+    }
+    val displayedText = when (viewMode) {
+        McpOutputViewMode.STRUCTURED_JSON -> output.structuredJson ?: output.text
+        McpOutputViewMode.TEXT -> output.textOnly.ifBlank { output.text }
+    }
     val borderColor = if (output.isError) StatusError.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -502,13 +618,30 @@ fun McpOutputCard(
                 }
             }
 
+            if (hasStructured) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = viewMode == McpOutputViewMode.TEXT,
+                        onClick = { viewMode = McpOutputViewMode.TEXT },
+                        label = { Text(stringResource(R.string.mcp_output_view_text)) },
+                        modifier = Modifier.testTag("mcp_output_mode_text"),
+                    )
+                    FilterChip(
+                        selected = viewMode == McpOutputViewMode.STRUCTURED_JSON,
+                        onClick = { viewMode = McpOutputViewMode.STRUCTURED_JSON },
+                        label = { Text(stringResource(R.string.mcp_output_view_structured)) },
+                        modifier = Modifier.testTag("mcp_output_mode_structured"),
+                    )
+                }
+            }
+
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHighest,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    text = output.text,
+                    text = displayedText,
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
                     modifier = Modifier.padding(12.dp),
                 )
@@ -522,7 +655,7 @@ fun McpOutputCard(
             ) {
                 OutlinedButton(
                     onClick = {
-                        clipboard.setText(AnnotatedString(output.text))
+                        clipboard.setText(AnnotatedString(displayedText))
                         onCopiedNotice("Copied output to clipboard.")
                     },
                     modifier = Modifier.testTag("mcp_copy_output_button"),

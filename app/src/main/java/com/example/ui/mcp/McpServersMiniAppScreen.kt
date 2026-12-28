@@ -136,6 +136,10 @@ fun McpServersMiniAppScreen(
                             },
                             onDelete = { serverToDelete = server },
                             onSelectTab = { controller.selectTab(it) },
+                            onSearchQueryChange = { controller.updateSearchQuery(it) },
+                            onRiskFilterChange = { controller.updateToolRiskFilter(it) },
+                            onPrefixFilterChange = { controller.updateToolPrefixFilter(it) },
+                            onClearToolFilters = { controller.clearToolFilters() },
                             onSelectTool = { controller.selectTool(it) },
                             onRunTool = { tool, args -> controller.requestToolInvocation(server, tool, args) },
                             onCancelRequest = { controller.cancelActiveRequest() },
@@ -165,6 +169,10 @@ fun McpServersMiniAppScreen(
                     },
                     onDelete = { serverToDelete = server },
                     onSelectTab = { controller.selectTab(it) },
+                    onSearchQueryChange = { controller.updateSearchQuery(it) },
+                    onRiskFilterChange = { controller.updateToolRiskFilter(it) },
+                    onPrefixFilterChange = { controller.updateToolPrefixFilter(it) },
+                    onClearToolFilters = { controller.clearToolFilters() },
                     onSelectTool = { controller.selectTool(it) },
                     onRunTool = { tool, args -> controller.requestToolInvocation(server, tool, args) },
                     onCancelRequest = { controller.cancelActiveRequest() },
@@ -253,6 +261,11 @@ fun McpServersMiniAppScreen(
         McpSafeModeConfirmDialog(
             request = confirmReq,
             onConfirm = { controller.confirmSafeModeInvocation() },
+            onDryRun = if (confirmReq.tool.supportsDryRun) {
+                { controller.runDryRunFromSafeMode() }
+            } else {
+                null
+            },
             onCancel = { controller.dismissSafeModeConfirm() },
         )
     }
@@ -451,6 +464,10 @@ private fun McpServerDetailPane(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onSelectTab: (McpDetailTab) -> Unit,
+    onSearchQueryChange: (String) -> Unit,
+    onRiskFilterChange: (com.example.data.mcp.McpToolRiskFilter) -> Unit,
+    onPrefixFilterChange: (String?) -> Unit,
+    onClearToolFilters: () -> Unit,
     onSelectTool: (String) -> Unit,
     onRunTool: (com.example.data.mcp.McpToolDefinition, String) -> Unit,
     onCancelRequest: () -> Unit,
@@ -585,6 +602,11 @@ private fun McpServerDetailPane(
                     }
                 }
 
+                McpServerTelemetryStrip(
+                    serverInfo = state.selectedServerInfo,
+                    rateLimit = state.selectedServerRateLimit,
+                )
+
                 if (state.isConnecting || state.isRefreshing) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
@@ -642,11 +664,20 @@ private fun McpServerDetailPane(
                 McpDetailTab.TOOLS -> McpToolsTabPane(
                     server = server,
                     tools = state.tools,
+                    filteredTools = state.filteredTools,
+                    searchQuery = state.searchQuery,
+                    riskFilter = state.toolRiskFilter,
+                    availablePrefixes = state.availableToolPrefixes,
+                    selectedPrefix = state.toolPrefixFilter,
                     selectedTool = state.selectedTool,
                     canInvokeTool = canInvokeTool,
                     isRunning = state.isRunningRequest,
                     activeRequestLabel = state.activeRequestLabel,
                     lastOutput = state.lastOutput,
+                    onSearchQueryChange = onSearchQueryChange,
+                    onRiskFilterChange = onRiskFilterChange,
+                    onPrefixFilterChange = onPrefixFilterChange,
+                    onClearFilters = onClearToolFilters,
                     onSelectTool = onSelectTool,
                     onRunTool = onRunTool,
                     onCancelRequest = onCancelRequest,

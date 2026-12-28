@@ -19,6 +19,7 @@ data class McpSchemaField(
     val required: Boolean,
     val defaultValue: String = "",
     val enumOptions: List<String> = emptyList(),
+    val isUntypedJson: Boolean = false,
 )
 
 data class McpSchemaValidationResult(
@@ -48,6 +49,7 @@ object McpSchemaFormModel {
             val desc = (def["description"] as? String).orEmpty()
             val enumValues = (def["enum"] as? List<*>).orEmpty().mapNotNull { it?.toString() }
             val rawType = (def["type"] as? String)?.lowercase().orEmpty()
+            val isUntyped = enumValues.isEmpty() && rawType.isEmpty()
             val fieldType = when {
                 enumValues.isNotEmpty() -> McpSchemaFieldType.ENUM
                 rawType == "string" -> McpSchemaFieldType.STRING
@@ -57,7 +59,11 @@ object McpSchemaFormModel {
                 else -> McpSchemaFieldType.JSON_RAW
             }
             val defaultVal = when (val d = def["default"]) {
-                null -> if (fieldType == McpSchemaFieldType.BOOLEAN) "false" else ""
+                null -> when {
+                    fieldType == McpSchemaFieldType.BOOLEAN && name == "dry_run" -> "true"
+                    fieldType == McpSchemaFieldType.BOOLEAN -> "false"
+                    else -> ""
+                }
                 is Boolean -> d.toString()
                 is Number -> if (fieldType == McpSchemaFieldType.INTEGER) d.toLong().toString() else d.toString()
                 is String -> d
@@ -70,8 +76,52 @@ object McpSchemaFormModel {
                 required = name in requiredSet,
                 defaultValue = defaultVal,
                 enumOptions = enumValues,
+                isUntypedJson = isUntyped,
             )
         }
+    }
+
+    /**
+     * Returns true when a tool schema exposes a boolean `dry_run` parameter.
+     */
+    fun hasDryRunParameter(inputSchemaJson: String): Boolean {
+        val root = McpJsonRpcCodec.parseObjectMap(inputSchemaJson) ?: return false
+        val properties = root["properties"] as? Map<*, *> ?: return false
+        val dryRunDef = properties["dry_run"] as? Map<*, *> ?: return false
+        val rawType = (dryRunDef["type"] as? String)?.lowercase().orEmpty()
+        return rawType == "boolean" || rawType.isEmpty()
+    }
+
+    /**
+     * Injects or overrides `"dry_run": <enabled>` in a JSON arguments object string.
+     */
+    fun injectDryRunFlag(argumentsJson: String, enabled: Boolean): String {
+        val parsed = McpJsonRpcCodec.parseObjectMap(argumentsJson)?.toMutableMap() ?: linkedMapOf()
+        parsed["dry_run"] = enabled
+        return McpJsonRpcCodec.toJson(parsed)
+    }
+
+    /**
+     * Extracts readable namespace prefix chips for large catalogs (>= 8 tools),
+     * preferring 2-segment prefixes like `papihost_workspace` when >= 2 tools match.
+     */
+    fun extractToolPrefixes(toolNames: List<String>, minCatalogSize: Int = 8, maxPrefixes: Int = 8): List<String> {
+        if (toolNames.size < minCatalogSize) return emptyList()
+        val counts = linkedMapOf<String, Int>()
+        for (name in toolNames) {
+            val parts = name.split('_', ':', '.', '/').filter { it.isNotBlank() }
+            if (parts.size >= 3) {
+                val twoSeg = "${parts[0]}_${parts[1]}"
+                counts[twoSeg] = (counts[twoSeg] ?: 0) + 1
+            } else if (parts.size == 2) {
+                counts[parts[0]] = (counts[parts[0]] ?: 0) + 1
+            }
+        }
+        return counts.entries
+            .filter { it.value >= 2 }
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+            .take(maxPrefixes)
+            .map { it.key }
     }
 
     fun initialValuesFor(fields: List<McpSchemaField>): Map<String, String> =

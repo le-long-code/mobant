@@ -108,6 +108,44 @@ data class JsonRpcResponse(
         get() = error == null && resultJson != null
 }
 
+enum class McpTokenExpiryLevel {
+    ACTIVE,
+    EXPIRING_SOON,
+    EXPIRED,
+}
+
+@Immutable
+data class McpTokenExpiryStatus(
+    val isoTimestamp: String,
+    val level: McpTokenExpiryLevel,
+    val label: String,
+)
+
+@Immutable
+data class McpRateLimitStatus(
+    val limit: Int? = null,
+    val remaining: Int? = null,
+    val resetRaw: String? = null,
+) {
+    val isLowQuota: Boolean
+        get() = remaining != null && limit != null && limit > 0 && remaining <= maxOf(10, limit / 10)
+
+    fun formatLabel(): String = when {
+        limit != null && remaining != null -> "Quota $remaining/$limit"
+        remaining != null -> "Quota $remaining left"
+        limit != null -> "Limit $limit"
+        else -> ""
+    }
+}
+
+enum class McpToolRiskFilter(val label: String) {
+    ALL("All"),
+    READ_ONLY("Read-Only"),
+    MUTATING("Mutating"),
+    DESTRUCTIVE("Destructive"),
+    DRY_RUN("Dry-Run"),
+}
+
 @Immutable
 data class McpServerInfo(
     val name: String,
@@ -116,6 +154,8 @@ data class McpServerInfo(
     val supportsTools: Boolean = false,
     val supportsResources: Boolean = false,
     val supportsPrompts: Boolean = false,
+    val instructions: String = "",
+    val tokenExpiresAtIso: String? = null,
 )
 
 @Immutable
@@ -134,9 +174,19 @@ data class McpToolDefinition(
     val description: String,
     val inputSchemaJson: String,
     val annotations: McpToolAnnotations = McpToolAnnotations(),
+    val outputSchemaJson: String? = null,
 ) {
     val risk: McpToolRisk
         get() = McpUrlAndSecurityValidator.classifyToolRisk(annotations)
+
+    val supportsDryRun: Boolean
+        get() = McpSchemaFormModel.hasDryRunParameter(inputSchemaJson)
+
+    val isIdempotent: Boolean
+        get() = annotations.idempotentHint == true
+
+    val isOpenWorld: Boolean
+        get() = annotations.openWorldHint == true
 }
 
 @Immutable

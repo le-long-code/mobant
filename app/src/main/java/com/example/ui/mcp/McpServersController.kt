@@ -13,7 +13,10 @@ import com.example.data.mcp.McpJsonRpcCodec
 import com.example.data.mcp.McpOAuthPkceHelper
 import com.example.data.mcp.McpServerConfigDraft
 import com.example.data.mcp.McpServerStatus
+import com.example.data.mcp.McpSchemaFormModel
+import com.example.data.mcp.McpTokenExpiryLevel
 import com.example.data.mcp.McpToolDefinition
+import com.example.data.mcp.McpToolRiskFilter
 import com.example.data.mcp.McpTransport
 import com.example.data.mcp.McpTransportException
 import com.example.data.mcp.McpTransportType
@@ -138,6 +141,9 @@ class McpServersController(
                 selectedToolName = null,
                 selectedResourceUri = null,
                 selectedPromptName = null,
+                searchQuery = "",
+                toolRiskFilter = McpToolRiskFilter.ALL,
+                toolPrefixFilter = null,
             )
         }
     }
@@ -160,6 +166,27 @@ class McpServersController(
 
     fun updateSearchQuery(query: String) {
         _state.update { it.copy(searchQuery = query) }
+    }
+
+    fun updateToolRiskFilter(filter: McpToolRiskFilter) {
+        _state.update { it.copy(toolRiskFilter = filter) }
+    }
+
+    fun updateToolPrefixFilter(prefix: String?) {
+        _state.update { current ->
+            val toggled = if (current.toolPrefixFilter == prefix) null else prefix
+            current.copy(toolPrefixFilter = toggled)
+        }
+    }
+
+    fun clearToolFilters() {
+        _state.update {
+            it.copy(
+                searchQuery = "",
+                toolRiskFilter = McpToolRiskFilter.ALL,
+                toolPrefixFilter = null,
+            )
+        }
     }
 
     fun hasStoredToken(server: McpServerEntity): Boolean = repository.hasStoredToken(server)
@@ -254,7 +281,13 @@ class McpServersController(
                         selectedToolName = it.selectedToolName ?: tools.firstOrNull()?.name,
                     )
                 }
-                onNotify("Connected to ${server.name} (${latencyMs} ms)")
+                val expiry = McpJsonRpcCodec.evaluateTokenExpiry(info.tokenExpiresAtIso)
+                val notice = when (expiry?.level) {
+                    McpTokenExpiryLevel.EXPIRED -> "Connected to ${server.name}, but token appears expired."
+                    McpTokenExpiryLevel.EXPIRING_SOON -> "Connected to ${server.name} (${expiry.label})"
+                    else -> "Connected to ${server.name} (${latencyMs} ms)"
+                }
+                onNotify(notice)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (ex: Exception) {
@@ -337,6 +370,13 @@ class McpServersController(
         val req = _state.value.pendingSafeModeConfirm ?: return
         _state.update { it.copy(pendingSafeModeConfirm = null) }
         executeToolInvocation(req.server, req.tool, req.rawArgumentsJson)
+    }
+
+    fun runDryRunFromSafeMode() {
+        val req = _state.value.pendingSafeModeConfirm ?: return
+        _state.update { it.copy(pendingSafeModeConfirm = null) }
+        val previewArgs = McpSchemaFormModel.injectDryRunFlag(req.rawArgumentsJson, enabled = true)
+        executeToolInvocation(req.server, req.tool, previewArgs)
     }
 
     fun dismissSafeModeConfirm() {
@@ -703,6 +743,13 @@ class McpServersController(
                     customHeaders = McpJsonRpcCodec.parseCustomHeaders(server.customHeadersJson),
                     bearerTokenProvider = { repository.getBearerToken(server) },
                     timeoutSeconds = server.timeoutSeconds,
+                    onRateLimitUpdated = { status ->
+                        _state.update { current ->
+                            current.copy(
+                                rateLimitsByServerId = current.rateLimitsByServerId + (server.id to status),
+                            )
+                        }
+                    },
                 )
             }
             McpTransportType.SSH_STDIO -> {

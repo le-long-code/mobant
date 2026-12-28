@@ -208,4 +208,16 @@
     <string name="mcp_back_cd">Back to MCP server list</string>
     <string name="mcp_add_server_cd">Add MCP server</string>
     <string name="mcp_http_warning">Cleartext http:// sends credentials and tool data unencrypted. Use only on a trusted LAN.</string>
+    <string name="mcp_tool_search_placeholder">Search tools by name or description…</string>
+    <string name="mcp_clear_filters">Clear Filters</string>
+    <string name="mcp_dry_run_preview">Preview (Dry Run)</string>
+    <string name="mcp_safe_mode_dry_run">Dry Run</string>
+    <string name="mcp_server_instructions_title">Server instructions</string>
+    <string name="mcp_optional_params_show">Show optional parameters (%1$d)</string>
+    <string name="mcp_optional_params_hide">Hide optional parameters (%1$d)</string>
+    <string name="mcp_output_view_text">Text</string>
+    <string name="mcp_output_view_structured">Structured JSON</string>
+    <string name="mcp_untyped_json_hint">Any JSON value (string, number, object, array, boolean, or null)</string>
+    <string name="mcp_no_matching_tools">No tools match the current search or filters.</string>
+    <string name="mcp_clear_search_cd">Clear tool search</string>
 </resources>
