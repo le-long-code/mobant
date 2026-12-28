@@ -242,4 +242,25 @@
     <string name="mcp_send_no_tools">No cached tools discovered for this server yet. Connect &amp; refresh it in MCP Servers.</string>
     <string name="mcp_send_suggested_badge">Suggested</string>
     <string name="mcp_send_safety_note">Payloads are never executed automatically. Mutating tools still require Safe Mode confirmation.</string>
+    <string name="mcp_compose_email">Compose Email</string>
+    <string name="mcp_email_dialog_title">Send Email via MCP</string>
+    <string name="mcp_email_to_label">To</string>
+    <string name="mcp_email_cc_label">CC (optional)</string>
+    <string name="mcp_email_subject_label">Subject</string>
+    <string name="mcp_email_body_label">Message body</string>
+    <string name="mcp_email_sandbox_label">Sandbox / dry-run preview</string>
+    <string name="mcp_email_sandbox_badge">SANDBOX</string>
+    <string name="mcp_email_live_badge">LIVE</string>
+    <string name="mcp_email_idempotency_label">Idempotency key</string>
+    <string name="mcp_email_regenerate_key_cd">Regenerate idempotency key</string>
+    <string name="mcp_email_save_template">Save Template</string>
+    <string name="mcp_email_send_preview">Send Preview</string>
+    <string name="mcp_email_send_live">Send Email</string>
+    <string name="mcp_email_no_servers">No MCP servers configured in this workspace yet. Add a server with an outbound email tool first.</string>
+    <string name="mcp_email_no_tools">No email-sending tool detected on this server yet. Connect &amp; refresh a server with an allow_email token scope.</string>
+    <string name="mcp_email_via_mcp">Email via MCP</string>
+    <string name="mcp_output_email_action">Email</string>
+    <string name="mcp_email_safety_note">Sandbox preview is on by default when supported. Live sends always require Safe Mode confirmation.</string>
+    <string name="mcp_email_html_label">Treat body as HTML</string>
+    <string name="mcp_email_open_app">Open MCP</string>
 </resources>

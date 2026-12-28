@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FolderZip
@@ -103,6 +104,7 @@ fun WorkspaceArtifactInspector(
     onOpenInTextEditor: (() -> Unit)? = null,
     onSendToServer: (() -> Unit)? = null,
     onSendToMcp: (() -> Unit)? = null,
+    onEmailViaMcp: (() -> Unit)? = null,
     onCopyOrMoveWorkspace: (() -> Unit)? = null,
     canWrite: Boolean = true,
     canDelete: Boolean = true,
@@ -308,6 +310,14 @@ fun WorkspaceArtifactInspector(
                         leadingIcon = { Icon(Icons.Filled.Extension, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         label = { Text("Send to MCP") },
                         modifier = Modifier.testTag("inspector_send_mcp_button"),
+                    )
+                }
+                if (onEmailViaMcp != null) {
+                    AssistChip(
+                        onClick = onEmailViaMcp,
+                        leadingIcon = { Icon(Icons.Filled.Email, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Email (MCP)") },
+                        modifier = Modifier.testTag("inspector_email_mcp_button"),
                     )
                 }
                 AssistChip(

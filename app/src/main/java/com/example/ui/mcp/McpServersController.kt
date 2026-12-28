@@ -10,6 +10,8 @@ import com.example.data.mcp.McpActivityKind
 import com.example.data.mcp.McpActivityStatus
 import com.example.data.mcp.McpAuthMode
 import com.example.data.mcp.McpCapabilityKind
+import com.example.data.mcp.McpEmailDraft
+import com.example.data.mcp.McpEmailHelper
 import com.example.data.mcp.McpJsonRpcCodec
 import com.example.data.mcp.McpOAuthPkceHelper
 import com.example.data.mcp.McpPresetStore
@@ -412,6 +414,87 @@ class McpServersController(
     fun runSendToMcpNow(server: McpServerEntity, tool: McpToolDefinition, prefilledArgsJson: String) {
         openSendToMcpInRunner(server, tool, prefilledArgsJson)
         requestToolInvocation(server, tool, prefilledArgsJson)
+    }
+
+    // --- Schema-Driven "Send Email via MCP" Composer (Sprint 8D) ---
+
+    fun openEmailComposer(draft: McpEmailDraft = McpEmailDraft()) {
+        val targetId = _state.value.selectedServerId ?: _state.value.servers.firstOrNull()?.id
+        _state.update {
+            it.copy(
+                pendingEmailDraft = draft,
+                emailTargetServerId = targetId,
+                emailToolsForServer = emptyList(),
+            )
+        }
+        if (targetId != null) {
+            loadEmailTools(targetId)
+        }
+    }
+
+    fun selectEmailServer(serverId: Long) {
+        _state.update { it.copy(emailTargetServerId = serverId, emailToolsForServer = emptyList()) }
+        loadEmailTools(serverId)
+    }
+
+    private fun loadEmailTools(serverId: Long) {
+        scope.launch {
+            val caps = repository.observeCapabilities(serverId).first()
+            val tools = caps
+                .filter { it.kind == McpCapabilityKind.TOOL.name }
+                .map(McpRepository::entityToTool)
+            val emailTools = McpEmailHelper.findEmailTools(tools)
+            _state.update { current ->
+                if (current.emailTargetServerId == serverId) {
+                    current.copy(emailToolsForServer = emailTools)
+                } else {
+                    current
+                }
+            }
+        }
+    }
+
+    fun dismissEmailComposer() {
+        _state.update {
+            it.copy(
+                pendingEmailDraft = null,
+                emailTargetServerId = null,
+                emailToolsForServer = emptyList(),
+            )
+        }
+    }
+
+    fun sendEmailFromComposer(
+        server: McpServerEntity,
+        tool: McpToolDefinition,
+        argsJson: String,
+    ) {
+        _state.update {
+            it.copy(
+                pendingEmailDraft = null,
+                emailTargetServerId = null,
+                emailToolsForServer = emptyList(),
+                selectedServerId = server.id,
+                activeTab = McpDetailTab.TOOLS,
+                selectedToolName = tool.name,
+                pendingToolPrefill = tool.name to argsJson,
+                lastOutput = null,
+                connectionError = null,
+            )
+        }
+        onNavigateToMcp()
+        // Always delegate to requestToolInvocation so VIEWER RBAC and Safe Mode cannot be bypassed.
+        requestToolInvocation(server, tool, argsJson)
+    }
+
+    fun saveEmailTemplatePreset(
+        server: McpServerEntity,
+        tool: McpToolDefinition,
+        title: String,
+        argsJson: String,
+        pinToHub: Boolean,
+    ) {
+        saveToolPreset(server, tool, title, argsJson, pinToHub)
     }
 
     fun connectAndDiscover(server: McpServerEntity) {

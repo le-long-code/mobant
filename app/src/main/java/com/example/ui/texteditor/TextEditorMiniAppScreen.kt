@@ -66,6 +66,7 @@ fun TextEditorMiniAppScreen(
 ) {
     val controller = viewModel.textEditorController
     val state by controller.stateFlow.collectAsStateWithLifecycle()
+    val mcpState by viewModel.mcpServersController.state.collectAsStateWithLifecycle()
     val paperColors = remember(isDarkTheme) { editorialPaperColorsFor(isDarkTheme) }
     val context = LocalContext.current
 
@@ -161,6 +162,17 @@ fun TextEditorMiniAppScreen(
                     mimeType = doc.format.mimeType,
                     fromMiniApp = "Text Studio",
                 )
+            },
+            onEmailViaMcp = if (mcpState.servers.isNotEmpty()) {
+                {
+                    viewModel.handoffComposeMcpEmail(
+                        subject = doc.displayName,
+                        body = state.editorValue.text,
+                        fromMiniApp = "Text Studio",
+                    )
+                }
+            } else {
+                null
             },
         )
     }

@@ -298,6 +298,51 @@ internal class MobantHandoffCoordinator(
         )
     }
 
+    fun handoffComposeMcpEmail(
+        subject: String,
+        body: String,
+        fromMiniApp: String,
+    ) {
+        mcpServersController.openEmailComposer(
+            com.example.data.mcp.McpEmailDraft(
+                sourceMiniApp = fromMiniApp,
+                subject = subject,
+                body = body.take(MAX_MCP_HANDOFF_CHARS),
+            ),
+        )
+        handoffRouter.dispatch(
+            source = MiniAppId.HUB,
+            overrideSourceLabel = fromMiniApp,
+            action = HandoffAction.SendToMcpTool(
+                label = "Email: ${subject.take(40)}",
+                fromMiniApp = fromMiniApp,
+            ),
+        )
+    }
+
+    fun handoffEmailArtifactViaMcp(
+        artifact: WorkspaceArtifactEntity,
+        fromMiniApp: String = "File Manager",
+    ) {
+        scope.launch {
+            val body = if (isTextReadable(artifact.mimeType, artifact.name)) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val file = repository.storageEngine.resolveFile(artifact.relativePath)
+                        if (file.exists()) file.readText().take(MAX_MCP_HANDOFF_CHARS) else artifact.relativePath
+                    }.getOrDefault(artifact.relativePath)
+                }
+            } else {
+                "Artifact: ${artifact.name}\nFolder: /${artifact.folderName}\nPath: ${artifact.relativePath}\nSize: ${artifact.sizeBytes} bytes"
+            }
+            handoffComposeMcpEmail(
+                subject = artifact.name,
+                body = body,
+                fromMiniApp = fromMiniApp,
+            )
+        }
+    }
+
     fun handoffOpenDownloadedRemoteArtifact(
         artifactId: Long,
         folderName: String,

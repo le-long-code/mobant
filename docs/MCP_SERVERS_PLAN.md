@@ -142,10 +142,28 @@ Builds daily-workflow leverage across *any* MCP server (and pairs cleanly with `
 | **Cross-App "Send to MCP" Handoff Bus** | `MiniAppContracts`, `HandoffRouter`, `MobantHandoffCoordinator`, `McpPresetsAndSendSheet` | Adds `HandoffAction.SendToMcpTool` across **Files** (artifact inspector), **Text Studio** (active document text), and **Camera** (decoded QR payload). Opens a non-auto-executing target picker sheet that suggests matching tools (e.g., `forms_validate` for `form.json`, `plugins_validate` for `plugin.json`/`plugin.php`, URL/JSON/text heuristics for generic servers), prefills the best parameter, and routes execution through **Open in Runner** or **Run Now** (with Safe Mode). |
 | **Scoped Token Hygiene** | Docs & UI guidance | Reminds operators never to hardcode or reuse chat-shared `admin` tokens; store least-privilege, short-lived Bearer tokens exclusively inside `RemoteSecretVault`. |
 
-### Future Sprint 8D Roadmap (Optional)
-- Companion `applh.com` workspace sync/validate shortcuts (e.g., diffing local vs. remote `vfs` etag/sidecar metadata or one-tap `mcp://health` / `mcp://quotas` refresh scheduling), still strictly opt-in and non-destructive.
-
 ### Sprint 8C Verification Additions
 - Pure-JVM tests (`McpPresetsAndHandoffTest.kt`) covering preset JSON round-trip, workspace scoping, secret redaction before persistence, `suggestMatchingTools` (`form.json` → `forms_validate`, `plugin.json`/`plugin.php` → `plugins_validate`, URL/text fallbacks), and `prefillArgumentsJson` parameter selection.
+
+---
+
+## 8. Sprint 8D — Schema-Driven "Send Email via MCP" Composer (`Room v17`, No Migration)
+
+Adds safe, reusable outbound email workflows on top of any MCP server that exposes email-sending tools (including `applh.com/mcp` with `allow_email` token scope and `email_idempotency_sandbox` protections), with **zero Room schema migrations** (`v17` unchanged) and **zero hardcoded credentials or tool names**:
+
+| Feature | Layer | Key Design |
+| :--- | :--- | :--- |
+| **Dynamic Email Tool Discovery & Schema Mapping** | `data/mcp/McpEmailComposer.kt` | Pure-JVM `McpEmailHelper.findEmailTools(tools)` discovers outbound email tools from any server's `tools/list` schema (matching email/mail/smtp send verbs or `to`/`recipient` + `subject` parameters while ignoring read/list/delete tools). Maps `to`/`cc` (string or array), `subject`, `body`/`text`/`html`, `idempotency_key`, and `sandbox`/`dry_run` automatically. |
+| **Anti-Duplicate & Sandbox-First Safety** | `McpEmailComposer.kt`, `McpEmailComposerDialog.kt` | Generates a per-draft UUID **`idempotency_key`** (with one-tap regenerate) so tablet retries never double-send, defaults **`sandbox` / `dry_run` ON** when supported by the tool schema, warns (non-blocking) if the body appears to contain a token/API key/password, and always routes execution through `McpServersController.requestToolInvocation(...)` (**Safe Mode** confirmation + `VIEWER` RBAC block). |
+| **Email Templates via `McpPresetStore`** | `McpEmailComposerDialog.kt`, `McpServersController.kt` | Reuses Sprint 8C's `McpPresetStore` (`mobant_mcp_presets`) so users can save redacted email templates (optionally pinned to the Hub) without adding any Room tables. |
+| **Cross-App Email Entry Points** | `McpServersMiniAppScreen`, `McpToolRunnerPane`, `ArtifactInspectorPane`, `TextEditorMiniAppScreen`, `MobantApp` | Launches the global `McpEmailComposerDialog` from the MCP server header (**Compose Email** when email tools exist), **MCP Output Card** (**Email**), **File Manager** (`Email (MCP)` when an MCP server is configured), and **Text Studio** (overflow menu → `Email via MCP`). |
+| **Token Scope Hygiene** | Docs & UI guidance | Recommends a dedicated, short-lived Bearer token scoped with `allow_email` only (stored exclusively inside `RemoteSecretVault`) rather than a broad `admin` token. |
+
+### Future Sprint 8E / 9 Roadmap (Optional)
+- Read-only inbox triage (if a connected server exposes inbox/list tools), companion `applh.com` `vfs` diff/sync shortcuts, and optional Sprint 9A **Firebase AI Logic (Gemini)** drafting/tool-calling with Safe Mode gates intact.
+
+### Sprint 8D Verification Additions
+- Pure-JVM tests (`McpEmailComposerTest.kt`) covering dynamic email tool discovery (including rejecting read-only inbox/delete tools), schema mapping (array vs. string recipients, `sandbox`/`dry_run`, `idempotency_key`), recipient parsing/validation, draft validation, payload JSON generation, and secret-in-body detection warnings.
+
 
 

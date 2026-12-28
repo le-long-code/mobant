@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
@@ -131,6 +132,7 @@ fun McpToolsTabPane(
     onLoadPreset: (McpToolPreset) -> Unit = {},
     onTogglePresetPin: (String) -> Unit = {},
     onDeletePreset: (String) -> Unit = {},
+    onEmailOutput: ((McpOutputPayload) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     if (tools.isEmpty()) {
@@ -220,6 +222,7 @@ fun McpToolsTabPane(
                 output = output,
                 onSaveToWorkspace = { onSaveOutput(output, false) },
                 onOpenInTextStudio = { onSaveOutput(output, true) },
+                onEmailOutput = onEmailOutput?.let { cb -> { cb(output) } },
                 onCopiedNotice = onCopiedNotice,
             )
         }
@@ -653,6 +656,7 @@ fun McpOutputCard(
     onSaveToWorkspace: () -> Unit,
     onOpenInTextStudio: () -> Unit,
     onCopiedNotice: (String) -> Unit,
+    onEmailOutput: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val clipboard = LocalClipboardManager.current
@@ -756,6 +760,16 @@ fun McpOutputCard(
                     Icon(Icons.Filled.EditNote, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
                     Text(stringResource(R.string.mcp_open_in_text_studio))
+                }
+                if (onEmailOutput != null) {
+                    TextButton(
+                        onClick = onEmailOutput,
+                        modifier = Modifier.testTag("mcp_email_output_button"),
+                    ) {
+                        Icon(Icons.Filled.Email, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.mcp_output_email_action))
+                    }
                 }
             }
         }

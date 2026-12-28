@@ -60,7 +60,9 @@ import com.example.ui.hub.MiniAppDrawerSheetContent
 import com.example.ui.profile.MiniAppStarterTopBar
 import androidx.compose.runtime.CompositionLocalProvider
 import com.example.core.session.LocalUserSummary
+import com.example.ui.mcp.McpEmailComposerDialog
 import com.example.ui.mcp.McpSafeModeConfirmDialog
+import com.example.ui.mcp.McpSavePresetDialog
 import com.example.ui.mcp.McpSendToToolDialog
 import com.example.ui.remote.SendToServerDialog
 import com.example.ui.remote.TofuHostKeyDialog
@@ -527,6 +529,48 @@ fun MobantApp(
                     onCancel = { mcpController.dismissSafeModeConfirm() },
                 )
             }
+        }
+
+        var emailTemplateDraft by remember {
+            mutableStateOf<Triple<com.example.data.local.McpServerEntity, com.example.data.mcp.McpToolDefinition, Pair<String, String>>?>(null)
+        }
+
+        uiState.mcpServers.pendingEmailDraft?.let { emailDraft ->
+            val mcpController = viewModel.mcpServersController
+            McpEmailComposerDialog(
+                initialDraft = emailDraft,
+                servers = uiState.mcpServers.servers,
+                selectedServerId = uiState.mcpServers.emailTargetServerId,
+                emailToolsForServer = uiState.mcpServers.emailToolsForServer,
+                canInvokeTool = { risk -> mcpController.repository.canInvokeTool(risk) },
+                onSelectServer = { mcpController.selectEmailServer(it) },
+                onSend = { srv, tool, argsJson ->
+                    mcpController.sendEmailFromComposer(srv, tool, argsJson)
+                },
+                onRequestSaveTemplate = { srv, tool, suggestedTitle, argsJson ->
+                    emailTemplateDraft = Triple(srv, tool, suggestedTitle to argsJson)
+                },
+                onOpenMcpApp = {
+                    mcpController.dismissEmailComposer()
+                    viewModel.navigateTo(MiniAppId.MCP_SERVERS)
+                },
+                onDismiss = { mcpController.dismissEmailComposer() },
+            )
+        }
+
+        emailTemplateDraft?.let { (srv, tool, titleAndArgs) ->
+            val (suggestedTitle, argsJson) = titleAndArgs
+            McpSavePresetDialog(
+                serverName = srv.name,
+                toolName = tool.name,
+                initialTitle = suggestedTitle,
+                rawArgsJson = argsJson,
+                onSave = { title, pinToHub ->
+                    viewModel.mcpServersController.saveEmailTemplatePreset(srv, tool, title, argsJson, pinToHub)
+                    emailTemplateDraft = null
+                },
+                onDismiss = { emailTemplateDraft = null },
+            )
         }
 
         AnimatedVisibility(

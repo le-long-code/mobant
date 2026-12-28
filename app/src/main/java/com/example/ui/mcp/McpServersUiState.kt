@@ -6,6 +6,8 @@ import com.example.data.local.McpCachedCapabilityEntity
 import com.example.data.local.McpServerEntity
 import com.example.data.local.RemoteServerEntity
 import com.example.data.mcp.McpCapabilityKind
+import com.example.data.mcp.McpEmailDraft
+import com.example.data.mcp.McpEmailHelper
 import com.example.data.mcp.McpJsonRpcCodec
 import com.example.data.mcp.McpPromptDefinition
 import com.example.data.mcp.McpPromptResult
@@ -97,6 +99,9 @@ data class McpServersUiState(
     val sendToMcpTargetServerId: Long? = null,
     val sendToMcpTools: List<McpToolDefinition> = emptyList(),
     val pendingToolPrefill: Pair<String, String>? = null,
+    val pendingEmailDraft: McpEmailDraft? = null,
+    val emailTargetServerId: Long? = null,
+    val emailToolsForServer: List<McpToolDefinition> = emptyList(),
 ) {
     val selectedServer: McpServerEntity?
         get() = servers.firstOrNull { it.id == selectedServerId } ?: servers.firstOrNull()
@@ -120,6 +125,9 @@ data class McpServersUiState(
         get() = capabilities
             .filter { it.kind == McpCapabilityKind.TOOL.name }
             .map(McpRepository::entityToTool)
+
+    val selectedServerEmailTools: List<McpToolDefinition>
+        get() = McpEmailHelper.findEmailTools(tools)
 
     val availableToolPrefixes: List<String>
         get() = McpSchemaFormModel.extractToolPrefixes(tools.map { it.name })

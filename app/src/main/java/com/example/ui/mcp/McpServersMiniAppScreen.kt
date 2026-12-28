@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Http
 import androidx.compose.material.icons.filled.LinkOff
@@ -68,6 +69,7 @@ import com.example.core.designsystem.MobantMiniAppAccents
 import com.example.core.designsystem.MobantPillShape
 import com.example.core.designsystem.MobantSpacing
 import com.example.data.local.McpServerEntity
+import com.example.data.mcp.McpEmailDraft
 import com.example.data.mcp.McpServerStatus
 import com.example.data.mcp.McpTransportType
 import com.example.ui.remote.TofuHostKeyDialog
@@ -155,6 +157,18 @@ fun McpServersMiniAppScreen(
                             onLoadPreset = { preset -> controller.loadPresetIntoRunner(preset) },
                             onTogglePresetPin = { id -> controller.togglePresetPinToHub(id) },
                             onDeletePreset = { id -> controller.deleteToolPreset(id) },
+                            onComposeEmail = {
+                                controller.openEmailComposer(McpEmailDraft(sourceMiniApp = "MCP Servers"))
+                            },
+                            onEmailOutput = { out ->
+                                controller.openEmailComposer(
+                                    McpEmailDraft(
+                                        sourceMiniApp = "MCP Servers",
+                                        subject = out.title,
+                                        body = out.textOnly.ifBlank { out.text },
+                                    ),
+                                )
+                            },
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -194,6 +208,18 @@ fun McpServersMiniAppScreen(
                     onLoadPreset = { preset -> controller.loadPresetIntoRunner(preset) },
                     onTogglePresetPin = { id -> controller.togglePresetPinToHub(id) },
                     onDeletePreset = { id -> controller.deleteToolPreset(id) },
+                    onComposeEmail = {
+                        controller.openEmailComposer(McpEmailDraft(sourceMiniApp = "MCP Servers"))
+                    },
+                    onEmailOutput = { out ->
+                        controller.openEmailComposer(
+                            McpEmailDraft(
+                                sourceMiniApp = "MCP Servers",
+                                subject = out.title,
+                                body = out.textOnly.ifBlank { out.text },
+                            ),
+                        )
+                    },
                     modifier = Modifier.fillMaxSize().padding(MobantSpacing.md),
                 )
             } else {
@@ -509,6 +535,8 @@ private fun McpServerDetailPane(
     onLoadPreset: (com.example.data.mcp.McpToolPreset) -> Unit = {},
     onTogglePresetPin: (String) -> Unit = {},
     onDeletePreset: (String) -> Unit = {},
+    onComposeEmail: () -> Unit = {},
+    onEmailOutput: ((McpOutputPayload) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val status = state.statusFor(server)
@@ -633,6 +661,16 @@ private fun McpServerDetailPane(
                             Text(stringResource(R.string.mcp_disconnect))
                         }
                     }
+                    if (state.selectedServerEmailTools.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = onComposeEmail,
+                            modifier = Modifier.testTag("mcp_compose_email_button"),
+                        ) {
+                            Icon(Icons.Filled.Email, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.mcp_compose_email))
+                        }
+                    }
                 }
 
                 McpServerTelemetryStrip(
@@ -724,6 +762,7 @@ private fun McpServerDetailPane(
                     onLoadPreset = onLoadPreset,
                     onTogglePresetPin = onTogglePresetPin,
                     onDeletePreset = onDeletePreset,
+                    onEmailOutput = onEmailOutput,
                 )
                 McpDetailTab.RESOURCES -> McpResourcesTabPane(
                     server = server,

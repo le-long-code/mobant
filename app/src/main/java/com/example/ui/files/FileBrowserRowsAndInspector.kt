@@ -323,6 +323,11 @@ internal fun InspectorOrEmptyPane(
             onSendToMcp = {
                 viewModel.handoffSendArtifactToMcp(artifact, fromMiniApp = "File Manager")
             },
+            onEmailViaMcp = if (uiState.mcpServers.servers.isNotEmpty()) {
+                { viewModel.handoffEmailArtifactViaMcp(artifact, fromMiniApp = "File Manager") }
+            } else {
+                null
+            },
             onCopyOrMoveWorkspace = if (hasOtherWorkspace) {
                 { showCopyMoveDialog = true }
             } else {
