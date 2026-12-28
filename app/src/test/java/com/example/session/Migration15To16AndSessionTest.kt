@@ -83,9 +83,9 @@ class Migration15To16AndSessionTest {
         rawHelper.writableDatabase.close()
         rawHelper.close()
 
-        // Re-open through Room at v16 running MIGRATION_15_16 and schema validation
+        // Re-open through Room at current version (v17) running MIGRATION_15_16 -> MIGRATION_16_17 and schema validation
         val roomDb = Room.databaseBuilder(context, MobantDatabase::class.java, dbName)
-            .addMigrations(MobantDatabase.MIGRATION_15_16)
+            .addMigrations(MobantDatabase.MIGRATION_15_16, MobantDatabase.MIGRATION_16_17)
             .allowMainThreadQueries()
             .build()
         openDb = roomDb

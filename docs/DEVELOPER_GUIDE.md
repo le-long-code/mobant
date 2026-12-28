@@ -74,7 +74,7 @@ MainActivity (enableEdgeToEdge + MobantTheme + Intent deep-link routing)
                     ▲
       ┌─────────────┼──────────────────────┬─────────────────────────────────┐
 MobantRepository  TutorialRepository   BrowserRepository      Capture, Triage & OCR Pipeline
-  ├── MobantDatabase (Room v15 + KSP)  ├── BrowserDownloadEng.├── TutorialCaptureService
+  ├── MobantDatabase (Room v17 + KSP)  ├── BrowserDownloadEng.├── TutorialCaptureService
   │   ├── workspace_artifacts          │   (OkHttp -> /imports├── TutorialCaptureTileService
   │   ├── pinned_folders               │    /downloads)       ├── TutorialCaptureController
   │   ├── handoff_events               └── browser_bookmarks  ├── PerceptualFrameHasher (dHash + mask)
@@ -93,7 +93,7 @@ MobantRepository  TutorialRepository   BrowserRepository      Capture, Triage & 
 
 ---
 
-## 4. Database Schema & Migrations (`MobantDatabase`, v15)
+## 4. Database Schema & Migrations (`MobantDatabase`, v17)
 
 - **v1 → v2 (`MIGRATION_1_2`):** Added `tutorial_projects` and `tutorial_steps` (with `FOREIGN KEY ... ON DELETE CASCADE` and index on `tutorialId`).
 - **v2 → v3 (`MIGRATION_2_3`):** Added `captureIntervalMs` (`INTEGER NOT NULL DEFAULT 10000`, clamped to `100L..60_000L`) to `tutorial_projects`.
@@ -109,8 +109,8 @@ MobantRepository  TutorialRepository   BrowserRepository      Capture, Triage & 
 - **v12 → v13 (`MIGRATION_12_13`):** Added `outlineLevel` (`INTEGER NOT NULL DEFAULT 0`, clamped `0..6`) and `isDivider` (`INTEGER NOT NULL DEFAULT 0`) to `tutorial_steps` for implicit slide tree hierarchy and chapter cover dividers.
 - **v13 → v14 (`MIGRATION_13_14`):** Added `subjectCutoutsJson` and `subjectCutoutStatus` to `tutorial_steps` for extracted subject cutout silhouettes.
 - **v14 → v15 (`MIGRATION_14_15`):** Added `browser_bookmarks` (unique index on `url`) and `browser_downloads` to support the built-in **Browser** mini-app (`BrowserRepository` + `BrowserDownloadEngine`).
-- **Planned v15 → v16 (`MIGRATION_15_16` — [MULTI_USER_WORKSPACE_PLAN.md](MULTI_USER_WORKSPACE_PLAN.md)):** Adds `local_users`, `workspaces`, and `workspace_memberships`; adds indexed `workspaceId` (default `1`) across scoped tables backfilled to `"Default Operator"` / `"Personal"`; upgrades `browser_bookmarks` uniqueness to composite `(workspaceId, url)`.
-- **Planned v16 → v17 (`MIGRATION_16_17` — [MCP_SERVERS_PLAN.md](MCP_SERVERS_PLAN.md)):** Adds `mcp_servers`, `mcp_cached_capabilities`, and `mcp_activity_logs` (zero plaintext secrets in Room).
+- **v15 → v16 (`MIGRATION_15_16` — [MULTI_USER_WORKSPACE_PLAN.md](MULTI_USER_WORKSPACE_PLAN.md)):** Adds `local_users`, `workspaces`, and `workspace_memberships`; adds indexed `workspaceId` (default `1`) across scoped tables backfilled to `"Default Operator"` / `"Personal"`; upgrades `browser_bookmarks` uniqueness to composite `(workspaceId, url)`.
+- **v16 → v17 (`MIGRATION_16_17` — [MCP_SERVERS_PLAN.md](MCP_SERVERS_PLAN.md)):** Adds `mcp_servers`, `mcp_cached_capabilities`, and `mcp_activity_logs` (zero plaintext secrets in Room).
 - **Key DAO / Repository Additions:**
   - `BrowserBookmarkDao` / `BrowserDownloadDao` & `BrowserRepository` (wired via `AppContainer.browserRepository`): reactive bookmark & download history, safe URL normalization (`BrowserUrlAndMediaUtils`), one-shot DOM media scan parser, and OkHttp streaming to `/imports/downloads` with canonical path-traversal checks and 250 MB safety cap.
   - `TutorialDao`: `deleteStepsByIds(stepIds)`, `updateStepsIncluded(stepIds, isIncluded)`, `updateStepOcr(stepId, ocrText, ocrStatus)`, `updateStepSafeZoneAndLevel(...)`, `updateStepLevel(...)`, `updateStepOutline(...)`
@@ -311,9 +311,9 @@ Two **opt-in Gradle properties** in `app/build.gradle.kts` keep AI Studio emulat
 
 ---
 
-## 9. Planned Extensions: Multi-User Workspaces & MCP Servers
+## 9. Multi-User Workspaces & MCP Servers (Implemented)
 
-Detailed specs live in [`MULTI_USER_WORKSPACE_PLAN.md`](MULTI_USER_WORKSPACE_PLAN.md) and [`MCP_SERVERS_PLAN.md`](MCP_SERVERS_PLAN.md). Key engineering best practices enforced during Sprints 1–8:
+Detailed specs live in [`MULTI_USER_WORKSPACE_PLAN.md`](MULTI_USER_WORKSPACE_PLAN.md) and [`MCP_SERVERS_PLAN.md`](MCP_SERVERS_PLAN.md). Key engineering best practices enforced across Sprints 1–8:
 
 ### Multi-User & Multi-Workspace Best Practices (Sprints 1–3, Room `v16`)
 - **Local-Only Realism:** Local operator switching provides workflow hygiene and accidental-leak protection—document Android OS **Multiple Users / Managed Profiles** (or optional Sprint 9B Firebase cloud sync) for strict multi-tenant security boundaries.

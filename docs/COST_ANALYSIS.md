@@ -15,9 +15,9 @@ This document evaluates the annual operating cost of adding optional cloud **Gem
 | **Smart Slide Triage** (`RollingSignatureWindow`, burst detection, diff Auto-Spotlight) | 100% On-Device | **$0 / year** |
 | **Bundled ML Kit Offline OCR & PII Redaction** (`text-recognition:16.0.1`, regex classifier, Blur Mosaic / Solid Bar) | 100% On-Device | **$0 / year** |
 | Video Frame Extractor, Title Cards & PDF / Markdown / ZIP Export | 100% On-Device | **$0 / year** |
-| Scoped Workspace + SAF File Manager + Safe ZIP/7Z Extractor (`zip4j`) + Room Index (`v15`, planned `v16`/`v17`) | 100% On-Device | **$0 / year** |
-| **Planned Local Multi-User & Multi-Workspace** (Room `v16`, PBKDF2 PIN / Biometric, subfolder isolation) | 100% On-Device | **$0 / year** |
-| **Planned Standalone MCP Servers Client** (Streamable HTTP + SSH `stdio`, Inspector & Tool Runner) | Direct Client / User Server | **$0 / year** *(no LLM tokens)* |
+| Scoped Workspace + SAF File Manager + Safe ZIP/7Z Extractor (`zip4j`) + Room Index (`v17`) | 100% On-Device | **$0 / year** |
+| **Local Multi-User & Multi-Workspace** (Room `v16`, PBKDF2 PIN / Biometric, subfolder isolation) | 100% On-Device | **$0 / year** |
+| **Standalone MCP Servers Client** (Streamable HTTP + SSH `stdio`, Inspector & Tool Runner) | Direct Client / User Server | **$0 / year** *(no LLM tokens)* |
 | GitHub Releases Updater (direct API check & APK download) | Public GitHub API | **$0 / year** |
 | **Planned Cloud AI Features** (SOP Rewriting, Semantic Step Captioning, Doc/QR Summary, Video Audit, Optional Sprint 9A Gemini+MCP loop) | Cloud via `Firebase.ai` | **See scenarios below** |
 

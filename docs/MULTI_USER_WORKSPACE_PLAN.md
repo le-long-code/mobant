@@ -1,6 +1,6 @@
 # Multi-User & Multi-Workspace Implementation Plan (`docs/MULTI_USER_WORKSPACE_PLAN.md`)
 
-Status: **Planned (Sprint 1–3 — Room v16)**  
+Status: **Implemented (Sprints 1–3, verified Sprint 8 — Room v16)**  
 Scope: **Local-only on-device users & isolated workspaces** (zero cloud auth required in v1; optional Firebase Firestore + Google Sign-In cloud sync deferred to Sprint 9+).
 
 ---

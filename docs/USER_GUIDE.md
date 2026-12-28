@@ -218,7 +218,7 @@ Organize large tutorial decks into collapsible sections using HTML-style implici
 
 ---
 
-## 9. Multi-User & Multi-Workspace *(Planned — Sprints 1–3)*
+## 9. Multi-User & Multi-Workspace
 
 Full design spec: [`docs/MULTI_USER_WORKSPACE_PLAN.md`](MULTI_USER_WORKSPACE_PLAN.md).
 
@@ -229,7 +229,7 @@ Full design spec: [`docs/MULTI_USER_WORKSPACE_PLAN.md`](MULTI_USER_WORKSPACE_PLA
 
 ---
 
-## 10. MCP Servers Client *(Planned — Sprints 4–7)*
+## 10. MCP Servers Client
 
 Full design spec: [`docs/MCP_SERVERS_PLAN.md`](MCP_SERVERS_PLAN.md).
 
@@ -238,4 +238,4 @@ Full design spec: [`docs/MCP_SERVERS_PLAN.md`](MCP_SERVERS_PLAN.md).
   - **SSH-Tunneled `stdio`** servers linked to an existing **Remote Servers** host with strict host-key verification.
 - **Scope Per Workspace or Personal:** Keep project MCP tools isolated to one workspace or mark personal dev tools visible across all workspaces owned by your local profile.
 - **Browse Tools, Resources & Prompts:** Inspect server capabilities in a tablet split-pane view (`Tools`, `Resources`, `Prompts`, and redacted `Activity Log`).
-- **Safe Tool Runner:** Tapping any tool generates an input form directly from its JSON schema (with a Raw JSON toggle). Mutating/destructive tools trigger a **Safe Mode confirmation prompt** showing the target workspace, server, tool name, and formatted arguments (`VIEWER` roles stay read-only). Save outputs directly to `/notes` or `/imports/mcp` in one tap.
+- **Safe Tool Runner:** Tapping any tool generates an input form directly from its JSON schema (with a Raw JSON toggle). Mutating/destructive tools trigger a **Safe Mode confirmation prompt** showing the active workspace, user, server, tool name, risk badge, and formatted redacted arguments (`VIEWER` roles stay read-only). Copy outputs, save directly to `/mcp` in your active workspace, or open in **Text Studio** in one tap.

@@ -1,6 +1,6 @@
 # MCP Servers Client Implementation Plan (`docs/MCP_SERVERS_PLAN.md`)
 
-Status: **Planned (Sprint 4–7 — Room v17)**  
+Status: **Implemented (Sprints 4–7, verified Sprint 8 — Room v17)**  
 Mini-App ID: `MiniAppId.MCP_SERVERS` (`route = "mcp_servers"`)  
 Scope: **Standalone MCP Client (Inspector, Resource Browser & Safe Tool Runner)** — zero cloud LLM tokens required in v1. Optional **Firebase AI Logic (Gemini)** agentic tool-calling is planned for Sprint 9A.
 
