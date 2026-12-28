@@ -6,6 +6,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -221,6 +223,7 @@ internal fun QrResultBanner(
     onCopy: () -> Unit,
     onSaveAndOpen: () -> Unit,
     onOpenInBrowser: (() -> Unit)? = null,
+    onSendToMcp: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     Card(
@@ -261,7 +264,12 @@ internal fun QrResultBanner(
                 overflow = TextOverflow.Ellipsis,
             )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 OutlinedButton(
                     onClick = onCopy,
                     modifier = Modifier.testTag("qr_copy_button"),
@@ -276,6 +284,14 @@ internal fun QrResultBanner(
                         modifier = Modifier.testTag("qr_open_browser_button"),
                     ) {
                         Text("Browser")
+                    }
+                }
+                if (onSendToMcp != null) {
+                    OutlinedButton(
+                        onClick = onSendToMcp,
+                        modifier = Modifier.testTag("qr_send_mcp_button"),
+                    ) {
+                        Text("MCP")
                     }
                 }
                 Button(

@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
@@ -65,6 +66,7 @@ import com.example.data.mcp.McpSchemaField
 import com.example.data.mcp.McpSchemaFieldType
 import com.example.data.mcp.McpSchemaFormModel
 import com.example.data.mcp.McpToolDefinition
+import com.example.data.mcp.McpToolPreset
 import com.example.data.mcp.McpToolRisk
 import com.example.data.mcp.McpToolRiskFilter
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -108,6 +110,8 @@ fun McpToolsTabPane(
     availablePrefixes: List<String>,
     selectedPrefix: String?,
     selectedTool: McpToolDefinition?,
+    presets: List<McpToolPreset> = emptyList(),
+    pendingToolPrefill: Pair<String, String>? = null,
     canInvokeTool: (McpToolRisk) -> Boolean,
     isRunning: Boolean,
     activeRequestLabel: String,
@@ -121,6 +125,12 @@ fun McpToolsTabPane(
     onCancelRequest: () -> Unit,
     onSaveOutput: (McpOutputPayload, openInTextStudio: Boolean) -> Unit,
     onCopiedNotice: (String) -> Unit,
+    onConsumePrefill: () -> Unit = {},
+    onRequestSavePreset: (McpToolDefinition, String) -> Unit = { _, _ -> },
+    onRunPreset: (McpToolPreset) -> Unit = {},
+    onLoadPreset: (McpToolPreset) -> Unit = {},
+    onTogglePresetPin: (String) -> Unit = {},
+    onDeletePreset: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     if (tools.isEmpty()) {
@@ -136,6 +146,15 @@ fun McpToolsTabPane(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (presets.isNotEmpty()) {
+            McpPresetsStrip(
+                presets = presets,
+                onRunPreset = onRunPreset,
+                onLoadPreset = onLoadPreset,
+                onTogglePin = onTogglePresetPin,
+                onDeletePreset = onDeletePreset,
+            )
+        }
         if (tools.size >= 5 || searchQuery.isNotBlank() || riskFilter != McpToolRiskFilter.ALL || selectedPrefix != null) {
             McpToolFilterBar(
                 totalCount = tools.size,
@@ -185,10 +204,13 @@ fun McpToolsTabPane(
         selectedTool?.let { tool ->
             McpToolRunnerCard(
                 tool = tool,
+                pendingPrefillJson = pendingToolPrefill?.takeIf { it.first == tool.name }?.second,
+                onConsumePrefill = onConsumePrefill,
                 allowed = canInvokeTool(tool.risk),
                 isRunning = isRunning,
                 activeRequestLabel = activeRequestLabel,
                 onRun = { argsJson -> onRunTool(tool, argsJson) },
+                onSavePreset = { argsJson -> onRequestSavePreset(tool, argsJson) },
                 onCancel = onCancelRequest,
             )
         }
@@ -207,10 +229,13 @@ fun McpToolsTabPane(
 @Composable
 private fun McpToolRunnerCard(
     tool: McpToolDefinition,
+    pendingPrefillJson: String? = null,
+    onConsumePrefill: () -> Unit = {},
     allowed: Boolean,
     isRunning: Boolean,
     activeRequestLabel: String,
     onRun: (String) -> Unit,
+    onSavePreset: (String) -> Unit = {},
     onCancel: () -> Unit,
 ) {
     val fields = remember(tool.name, tool.inputSchemaJson) {
@@ -228,8 +253,39 @@ private fun McpToolRunnerCard(
     val shouldCollapseOptional = fields.size > 5 && fields.any { !it.required && it.name != "dry_run" }
     var showOptionalFields by remember(tool.name) { mutableStateOf(!shouldCollapseOptional) }
 
+    LaunchedEffect(tool.name, pendingPrefillJson) {
+        val prefill = pendingPrefillJson ?: return@LaunchedEffect
+        val parsed = McpJsonRpcCodec.parseObjectMap(prefill)
+        if (parsed != null) {
+            rawJsonText = McpJsonRpcCodec.prettyPrintJson(McpJsonRpcCodec.toJson(parsed))
+            rawJsonError = null
+            if (fields.isNotEmpty()) {
+                var matchedAll = true
+                parsed.forEach { (k, v) ->
+                    val field = fields.firstOrNull { it.name == k }
+                    if (field != null) {
+                        formValues[k] = when (v) {
+                            null -> ""
+                            is String -> v
+                            is Map<*, *>, is List<*> -> McpJsonRpcCodec.toJson(v)
+                            else -> v.toString()
+                        }
+                    } else {
+                        matchedAll = false
+                    }
+                }
+                if (!matchedAll) {
+                    useRawJson = true
+                }
+            } else {
+                useRawJson = true
+            }
+        }
+        onConsumePrefill()
+    }
+
     LaunchedEffect(useRawJson) {
-        if (useRawJson && fields.isNotEmpty()) {
+        if (useRawJson && fields.isNotEmpty() && pendingPrefillJson == null) {
             val preview = McpSchemaFormModel.buildAndValidate(fields, formValues.toMap())
             if (preview.argumentsJson != null) {
                 rawJsonText = McpJsonRpcCodec.prettyPrintJson(preview.argumentsJson)
@@ -451,16 +507,37 @@ private fun McpToolRunnerCard(
                         Text(stringResource(R.string.mcp_dry_run_preview))
                     }
                 }
-                Button(
-                    enabled = allowed,
-                    onClick = {
-                        resolveValidatedArgs()?.let(onRun)
-                    },
-                    modifier = Modifier.fillMaxWidth().testTag("mcp_run_tool_button"),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Run ${tool.name}")
+                    OutlinedButton(
+                        onClick = {
+                            val currentArgs = if (useRawJson) {
+                                rawJsonText.ifBlank { "{}" }
+                            } else {
+                                McpSchemaFormModel.buildAndValidate(fields, formValues.toMap()).argumentsJson ?: "{}"
+                            }
+                            onSavePreset(currentArgs)
+                        },
+                        modifier = Modifier.testTag("mcp_save_preset_button"),
+                    ) {
+                        Icon(Icons.Filled.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.mcp_save_preset))
+                    }
+                    Button(
+                        enabled = allowed,
+                        onClick = {
+                            resolveValidatedArgs()?.let(onRun)
+                        },
+                        modifier = Modifier.weight(1f).testTag("mcp_run_tool_button"),
+                    ) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Run ${tool.name}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }

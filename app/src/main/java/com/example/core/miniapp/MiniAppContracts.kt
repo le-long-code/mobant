@@ -138,6 +138,16 @@ sealed interface HandoffAction {
         override val shouldLog: Boolean = false
     }
 
+    data class SendToMcpTool(
+        val label: String,
+        val fromMiniApp: String,
+    ) : HandoffAction {
+        override val targetMiniApp: MiniAppId = MiniAppId.MCP_SERVERS
+        override val actionLabel: String = "Send to MCP"
+        override val artifactName: String = label.take(64)
+        override val shouldNavigate: Boolean = false
+    }
+
     data class OpenUrlInBrowser(
         val url: String,
         val fromMiniApp: String,

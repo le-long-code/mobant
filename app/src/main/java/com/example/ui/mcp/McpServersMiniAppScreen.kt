@@ -94,6 +94,7 @@ fun McpServersMiniAppScreen(
     var showServerEditor by remember { mutableStateOf(false) }
     var serverToEdit by remember { mutableStateOf<McpServerEntity?>(null) }
     var serverToDelete by remember { mutableStateOf<McpServerEntity?>(null) }
+    var presetDraft by remember { mutableStateOf<Triple<McpServerEntity, com.example.data.mcp.McpToolDefinition, String>?>(null) }
     var compactShowingDetail by remember { mutableStateOf(false) }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -148,6 +149,12 @@ fun McpServersMiniAppScreen(
                             onSaveOutput = { out, openEditor -> controller.saveOutputToWorkspace(out, openEditor) },
                             onClearLogs = { controller.clearActivityLogs() },
                             onCopiedNotice = { viewModel.showNotice(it) },
+                            onConsumePrefill = { controller.consumePendingToolPrefill() },
+                            onRequestSavePreset = { tool, argsJson -> presetDraft = Triple(server, tool, argsJson) },
+                            onRunPreset = { preset -> controller.runToolPreset(preset, navigateToMcp = false) },
+                            onLoadPreset = { preset -> controller.loadPresetIntoRunner(preset) },
+                            onTogglePresetPin = { id -> controller.togglePresetPinToHub(id) },
+                            onDeletePreset = { id -> controller.deleteToolPreset(id) },
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -181,6 +188,12 @@ fun McpServersMiniAppScreen(
                     onSaveOutput = { out, openEditor -> controller.saveOutputToWorkspace(out, openEditor) },
                     onClearLogs = { controller.clearActivityLogs() },
                     onCopiedNotice = { viewModel.showNotice(it) },
+                    onConsumePrefill = { controller.consumePendingToolPrefill() },
+                    onRequestSavePreset = { tool, argsJson -> presetDraft = Triple(server, tool, argsJson) },
+                    onRunPreset = { preset -> controller.runToolPreset(preset, navigateToMcp = false) },
+                    onLoadPreset = { preset -> controller.loadPresetIntoRunner(preset) },
+                    onTogglePresetPin = { id -> controller.togglePresetPinToHub(id) },
+                    onDeletePreset = { id -> controller.deleteToolPreset(id) },
                     modifier = Modifier.fillMaxSize().padding(MobantSpacing.md),
                 )
             } else {
@@ -283,6 +296,20 @@ fun McpServersMiniAppScreen(
             prompt = tofuPrompt,
             onTrustAndPin = { controller.acceptTofuPromptAndRetry() },
             onCancel = { controller.dismissTofuPrompt() },
+        )
+    }
+
+    presetDraft?.let { (srv, tool, rawArgsJson) ->
+        McpSavePresetDialog(
+            serverName = srv.name,
+            toolName = tool.name,
+            initialTitle = tool.title.ifBlank { tool.name },
+            rawArgsJson = rawArgsJson,
+            onSave = { title, pinToHub ->
+                controller.saveToolPreset(srv, tool, title, rawArgsJson, pinToHub)
+                presetDraft = null
+            },
+            onDismiss = { presetDraft = null },
         )
     }
 }
@@ -476,6 +503,12 @@ private fun McpServerDetailPane(
     onSaveOutput: (McpOutputPayload, Boolean) -> Unit,
     onClearLogs: () -> Unit,
     onCopiedNotice: (String) -> Unit,
+    onConsumePrefill: () -> Unit = {},
+    onRequestSavePreset: (com.example.data.mcp.McpToolDefinition, String) -> Unit = { _, _ -> },
+    onRunPreset: (com.example.data.mcp.McpToolPreset) -> Unit = {},
+    onLoadPreset: (com.example.data.mcp.McpToolPreset) -> Unit = {},
+    onTogglePresetPin: (String) -> Unit = {},
+    onDeletePreset: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val status = state.statusFor(server)
@@ -670,6 +703,8 @@ private fun McpServerDetailPane(
                     availablePrefixes = state.availableToolPrefixes,
                     selectedPrefix = state.toolPrefixFilter,
                     selectedTool = state.selectedTool,
+                    presets = state.selectedServerPresets,
+                    pendingToolPrefill = state.pendingToolPrefill,
                     canInvokeTool = canInvokeTool,
                     isRunning = state.isRunningRequest,
                     activeRequestLabel = state.activeRequestLabel,
@@ -683,6 +718,12 @@ private fun McpServerDetailPane(
                     onCancelRequest = onCancelRequest,
                     onSaveOutput = onSaveOutput,
                     onCopiedNotice = onCopiedNotice,
+                    onConsumePrefill = onConsumePrefill,
+                    onRequestSavePreset = onRequestSavePreset,
+                    onRunPreset = onRunPreset,
+                    onLoadPreset = onLoadPreset,
+                    onTogglePresetPin = onTogglePresetPin,
+                    onDeletePreset = onDeletePreset,
                 )
                 McpDetailTab.RESOURCES -> McpResourcesTabPane(
                     server = server,

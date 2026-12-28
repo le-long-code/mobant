@@ -320,6 +320,9 @@ internal fun InspectorOrEmptyPane(
             onSendToServer = {
                 viewModel.handoffSendArtifactToServer(artifact, fromMiniApp = "File Manager")
             },
+            onSendToMcp = {
+                viewModel.handoffSendArtifactToMcp(artifact, fromMiniApp = "File Manager")
+            },
             onCopyOrMoveWorkspace = if (hasOtherWorkspace) {
                 { showCopyMoveDialog = true }
             } else {

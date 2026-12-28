@@ -450,6 +450,12 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         handoffCoordinator.handoffEditSafText(uri, fromMiniApp)
     fun handoffSendArtifactToServer(artifact: WorkspaceArtifactEntity, fromMiniApp: String) =
         handoffCoordinator.handoffSendArtifactToServer(artifact, fromMiniApp)
+    fun handoffSendArtifactToMcp(artifact: WorkspaceArtifactEntity, fromMiniApp: String = "File Manager") =
+        handoffCoordinator.handoffSendArtifactToMcp(artifact, fromMiniApp)
+    fun handoffSendTextToMcp(displayName: String, content: String, mimeType: String? = null, fromMiniApp: String = "Text Studio") =
+        handoffCoordinator.handoffSendTextToMcp(displayName, content, mimeType, fromMiniApp)
+    fun handoffSendQrToMcp(rawValue: String, fromMiniApp: String = "Camera QR") =
+        handoffCoordinator.handoffSendQrToMcp(rawValue, fromMiniApp)
     fun handoffOpenDownloadedRemoteArtifact(artifactId: Long, folderName: String, mimeType: String?) =
         handoffCoordinator.handoffOpenDownloadedRemoteArtifact(artifactId, folderName, mimeType)
     fun handoffOpenUrlInBrowser(url: String, fromMiniApp: String = "MOBANT") =

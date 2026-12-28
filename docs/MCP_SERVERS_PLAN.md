@@ -129,3 +129,23 @@ When connected to a shared-host workspace MCP server (e.g., `papihost-php-mcp` o
 ### Sprint 8B Verification Additions
 - Pure-JVM tests covering `initialize.instructions` + ISO-8601 UTC expiry classification (`ACTIVE` / `EXPIRING_SOON` / `EXPIRED`), `serverInfoJson` round-trip & legacy row compatibility, `outputSchema` parsing, `dry_run` detection/defaulting/injection, untyped JSON schema fields, tool filtering & prefix extraction, and loopback `X-WS-RateLimit-*` / `X-RateLimit-*` header capture.
 
+---
+
+## 7. Sprint 8C — Saved Tool Presets, Hub Quick-Actions Card & Cross-App "Send to MCP" (`Room v17`, No Migration)
+
+Builds daily-workflow leverage across *any* MCP server (and pairs cleanly with `applh.com/mcp` `papihost_forms_validate`, `papihost_plugins_validate`, and status/quota checks) with **zero Room schema migrations** (`v17` unchanged) and **zero hardcoded credentials**:
+
+| Feature | Layer | Key Design |
+| :--- | :--- | :--- |
+| **Saved Tool Presets (`McpPresetStore`)** | `data/mcp/McpPresetsAndHandoff.kt`, `McpServersUiState`, `McpServersController` | Stores workspace-scoped tool presets (name, serverId/name, toolName, redacted default args JSON, `pinToHub`, `lastRunEpochMs`, `isReadOnly`) in a lightweight `SharedPreferences` JSON store (`mobant_mcp_presets`). Secret-like keys are redacted via `McpUrlAndSecurityValidator.redactJsonForLog` before saving. |
+| **Hub MCP Quick-Actions Card** | `ui/hub/HubMcpQuickActionsCard.kt`, `ui/hub/HubMiniAppScreen.kt` | Compact read-safe Hub status card rendered when the active workspace has configured MCP servers or pinned presets: displays connected/configured count, active server quota/expiry indicators, one-tap **pinned preset** chips (enforcing `VIEWER` RBAC & Safe Mode confirmation modals), and an **Open MCP** shortcut. |
+| **Cross-App "Send to MCP" Handoff Bus** | `MiniAppContracts`, `HandoffRouter`, `MobantHandoffCoordinator`, `McpPresetsAndSendSheet` | Adds `HandoffAction.SendToMcpTool` across **Files** (artifact inspector), **Text Studio** (active document text), and **Camera** (decoded QR payload). Opens a non-auto-executing target picker sheet that suggests matching tools (e.g., `forms_validate` for `form.json`, `plugins_validate` for `plugin.json`/`plugin.php`, URL/JSON/text heuristics for generic servers), prefills the best parameter, and routes execution through **Open in Runner** or **Run Now** (with Safe Mode). |
+| **Scoped Token Hygiene** | Docs & UI guidance | Reminds operators never to hardcode or reuse chat-shared `admin` tokens; store least-privilege, short-lived Bearer tokens exclusively inside `RemoteSecretVault`. |
+
+### Future Sprint 8D Roadmap (Optional)
+- Companion `applh.com` workspace sync/validate shortcuts (e.g., diffing local vs. remote `vfs` etag/sidecar metadata or one-tap `mcp://health` / `mcp://quotas` refresh scheduling), still strictly opt-in and non-destructive.
+
+### Sprint 8C Verification Additions
+- Pure-JVM tests (`McpPresetsAndHandoffTest.kt`) covering preset JSON round-trip, workspace scoping, secret redaction before persistence, `suggestMatchingTools` (`form.json` → `forms_validate`, `plugin.json`/`plugin.php` → `plugins_validate`, URL/text fallbacks), and `prefillArgumentsJson` parameter selection.
+
+

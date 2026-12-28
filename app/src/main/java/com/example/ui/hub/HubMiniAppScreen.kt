@@ -102,6 +102,14 @@ fun HubMiniAppScreen(
             HubMetricsStrip(uiState = uiState)
         }
 
+        HubMcpQuickActionsCard(
+            mcpState = uiState.mcpServers,
+            isDarkTheme = isDarkTheme,
+            canInvokeTool = { risk -> viewModel.mcpServersController.repository.canInvokeTool(risk) },
+            onRunPreset = { preset -> viewModel.mcpServersController.runToolPreset(preset, navigateToMcp = true) },
+            onOpenMcp = { viewModel.navigateTo(MiniAppId.MCP_SERVERS) },
+        )
+
         if (isCompactGrid) {
             Row(
                 modifier = Modifier.fillMaxWidth(),

@@ -154,6 +154,14 @@ fun TextEditorMiniAppScreen(
                     context.startActivity(Intent.createChooser(intent, "Share ${doc.displayName}"))
                 }
             },
+            onSendToMcp = {
+                viewModel.handoffSendTextToMcp(
+                    displayName = doc.displayName,
+                    content = state.editorValue.text,
+                    mimeType = doc.format.mimeType,
+                    fromMiniApp = "Text Studio",
+                )
+            },
         )
     }
 

@@ -137,6 +137,7 @@ internal class MobantViewModelGraph(
         onOpenArtifactInTextStudio = { artifact ->
             handoffCoordinator.handoffEditWorkspaceText(artifact, fromMiniApp = "MCP Servers")
         },
+        onNavigateToMcp = { navigateTo(MiniAppId.MCP_SERVERS) },
     )
 
     val safFilesController: SafFilesController = SafFilesController(
@@ -211,6 +212,7 @@ internal class MobantViewModelGraph(
         textEditorController = textEditorController,
         tutorialsController = tutorialsController,
         remoteServersController = remoteServersController,
+        mcpServersController = mcpServersController,
         browserController = browserController,
         artifactsProvider = artifactsProvider,
         isTextReadable = isTextReadable,

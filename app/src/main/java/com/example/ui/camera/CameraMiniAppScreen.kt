@@ -336,6 +336,7 @@ fun CameraMiniAppScreen(
                     onCopyQr = { raw -> clipboard.setText(AnnotatedString(raw)) },
                     onSaveQr = { open -> viewModel.saveLatestQrToWorkspace(openAfterSave = open) },
                     onOpenQrInBrowser = { url -> viewModel.handoffOpenUrlInBrowser(url, "Camera QR") },
+                    onSendQrToMcp = { raw -> viewModel.handoffSendQrToMcp(raw, "Camera QR") },
                     onDismissQr = { viewModel.clearQrDetection() },
                     modifier = Modifier
                         .weight(0.85f)
@@ -391,6 +392,7 @@ fun CameraMiniAppScreen(
                 onCopyQr = { raw -> clipboard.setText(AnnotatedString(raw)) },
                 onSaveQrAndOpen = { viewModel.saveLatestQrToWorkspace(openAfterSave = true) },
                 onOpenQrInBrowser = { url -> viewModel.handoffOpenUrlInBrowser(url, "Camera QR") },
+                onSendQrToMcp = { raw -> viewModel.handoffSendQrToMcp(raw, "Camera QR") },
                 onDismissQr = { viewModel.clearQrDetection() },
             )
         }

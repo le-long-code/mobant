@@ -60,6 +60,8 @@ import com.example.ui.hub.MiniAppDrawerSheetContent
 import com.example.ui.profile.MiniAppStarterTopBar
 import androidx.compose.runtime.CompositionLocalProvider
 import com.example.core.session.LocalUserSummary
+import com.example.ui.mcp.McpSafeModeConfirmDialog
+import com.example.ui.mcp.McpSendToToolDialog
 import com.example.ui.remote.SendToServerDialog
 import com.example.ui.remote.TofuHostKeyDialog
 import com.example.ui.session.LocalSessionUiHost
@@ -479,6 +481,51 @@ fun MobantApp(
                         onCancel = { viewModel.remoteServersController.dismissTofuPrompt() },
                     )
                 }
+            }
+        }
+
+        uiState.mcpServers.pendingSendToMcp?.let { sendMcpRequest ->
+            val mcpController = viewModel.mcpServersController
+            McpSendToToolDialog(
+                request = sendMcpRequest,
+                servers = uiState.mcpServers.servers,
+                selectedServerId = uiState.mcpServers.sendToMcpTargetServerId,
+                toolsForServer = uiState.mcpServers.sendToMcpTools,
+                canInvokeTool = { risk -> mcpController.repository.canInvokeTool(risk) },
+                onSelectServer = { mcpController.selectSendToMcpServer(it) },
+                onOpenInRunner = { srv, tool, argsJson ->
+                    mcpController.openSendToMcpInRunner(srv, tool, argsJson)
+                },
+                onRunNow = { srv, tool, argsJson ->
+                    mcpController.runSendToMcpNow(srv, tool, argsJson)
+                },
+                onOpenMcpApp = {
+                    mcpController.dismissSendToMcp()
+                    viewModel.navigateTo(MiniAppId.MCP_SERVERS)
+                },
+                onDismiss = { mcpController.dismissSendToMcp() },
+            )
+        }
+
+        if (uiState.currentMiniApp != MiniAppId.MCP_SERVERS) {
+            uiState.mcpServers.pendingSafeModeConfirm?.let { confirmReq ->
+                val mcpController = viewModel.mcpServersController
+                McpSafeModeConfirmDialog(
+                    request = confirmReq,
+                    onConfirm = {
+                        viewModel.navigateTo(MiniAppId.MCP_SERVERS)
+                        mcpController.confirmSafeModeInvocation()
+                    },
+                    onDryRun = if (confirmReq.tool.supportsDryRun) {
+                        {
+                            viewModel.navigateTo(MiniAppId.MCP_SERVERS)
+                            mcpController.runDryRunFromSafeMode()
+                        }
+                    } else {
+                        null
+                    },
+                    onCancel = { mcpController.dismissSafeModeConfirm() },
+                )
             }
         }
 

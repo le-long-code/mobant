@@ -75,6 +75,7 @@ internal fun CameraCompactPortraitLayout(
     onCopyQr: (String) -> Unit,
     onSaveQrAndOpen: () -> Unit,
     onOpenQrInBrowser: (String) -> Unit = {},
+    onSendQrToMcp: (String) -> Unit = {},
     onDismissQr: () -> Unit,
 ) {
     Column(
@@ -186,6 +187,7 @@ internal fun CameraCompactPortraitLayout(
                 onCopy = { onCopyQr(qr.rawValue) },
                 onSaveAndOpen = onSaveQrAndOpen,
                 onOpenInBrowser = { onOpenQrInBrowser(qr.rawValue) },
+                onSendToMcp = { onSendQrToMcp(qr.rawValue) },
                 onDismiss = onDismissQr,
             )
         }

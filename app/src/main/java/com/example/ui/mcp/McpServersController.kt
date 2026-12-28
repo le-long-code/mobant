@@ -9,19 +9,24 @@ import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.mcp.McpActivityKind
 import com.example.data.mcp.McpActivityStatus
 import com.example.data.mcp.McpAuthMode
+import com.example.data.mcp.McpCapabilityKind
 import com.example.data.mcp.McpJsonRpcCodec
 import com.example.data.mcp.McpOAuthPkceHelper
+import com.example.data.mcp.McpPresetStore
+import com.example.data.mcp.McpPresetsCodec
 import com.example.data.mcp.McpServerConfigDraft
 import com.example.data.mcp.McpServerStatus
 import com.example.data.mcp.McpSchemaFormModel
 import com.example.data.mcp.McpTokenExpiryLevel
 import com.example.data.mcp.McpToolDefinition
+import com.example.data.mcp.McpToolPreset
 import com.example.data.mcp.McpToolRiskFilter
 import com.example.data.mcp.McpTransport
 import com.example.data.mcp.McpTransportException
 import com.example.data.mcp.McpTransportType
 import com.example.data.mcp.McpUrlAndSecurityValidator
 import com.example.data.mcp.PkcePair
+import com.example.data.mcp.SendToMcpRequest
 import com.example.data.mcp.SshStdioMcpTransport
 import com.example.data.mcp.StreamableHttpMcpTransport
 import com.example.data.remote.RemoteRepository
@@ -38,6 +43,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -61,6 +67,8 @@ class McpServersController(
     private val onNotify: (String) -> Unit,
     private val onHandoffLogged: suspend (from: String, to: String, action: String, artifactName: String) -> Unit,
     private val onOpenArtifactInTextStudio: (WorkspaceArtifactEntity) -> Unit,
+    private val onNavigateToMcp: () -> Unit = {},
+    private val presetStore: McpPresetStore = McpPresetStore(context),
 ) : MiniAppController<McpServersUiState> {
 
     private val _state = MutableStateFlow(McpServersUiState())
@@ -121,13 +129,15 @@ class McpServersController(
                     _state.update { it.copy(activityLogs = logs) }
                 }
         }
-        // Tear down active transports whenever the active user or workspace switches.
+        // Tear down active transports and reload workspace-scoped presets on user/workspace switch.
         scope.launch {
             sessionManager.activeSession
                 .map { (it.activeWorkspace?.id ?: 0L) to it.activeUserId }
                 .distinctUntilChanged()
-                .collect {
+                .collect { (workspaceId, _) ->
                     disconnectAll()
+                    val wsId = workspaceId.takeIf { it > 0L }
+                    _state.update { it.copy(presets = presetStore.loadForWorkspace(wsId)) }
                 }
         }
     }
@@ -217,6 +227,8 @@ class McpServersController(
             closeTransport(server.id)
             when (val result = repository.deleteServer(server)) {
                 is McpRepoResult.Success -> {
+                    presetStore.deleteForServer(server.id)
+                    refreshPresetsState()
                     _state.update { it.copy(lastOutput = null, connectionError = null) }
                     onNotify("Deleted ${server.name} and wiped its stored tokens.")
                 }
@@ -224,6 +236,182 @@ class McpServersController(
                 is McpRepoResult.Error -> onNotify(result.message)
             }
         }
+    }
+
+    // --- Saved Tool Presets (Sprint 8C) ---
+
+    private fun currentWorkspaceIdOrNull(): Long? =
+        sessionManager.activeSession.value.activeWorkspace?.id?.takeIf { it > 0L }
+
+    private fun refreshPresetsState() {
+        _state.update { it.copy(presets = presetStore.loadForWorkspace(currentWorkspaceIdOrNull())) }
+    }
+
+    fun saveToolPreset(
+        server: McpServerEntity,
+        tool: McpToolDefinition,
+        title: String,
+        rawArgsJson: String,
+        pinToHub: Boolean,
+    ) {
+        val cleanTitle = title.trim().ifBlank { tool.title.ifBlank { tool.name } }
+        val sanitizedArgs = McpPresetsCodec.sanitizePresetArgsJson(rawArgsJson)
+        val preset = McpToolPreset(
+            workspaceId = server.workspaceId ?: currentWorkspaceIdOrNull(),
+            serverId = server.id,
+            serverName = server.name,
+            toolName = tool.name,
+            title = cleanTitle,
+            defaultArgsJson = sanitizedArgs,
+            pinToHub = pinToHub,
+            isReadOnly = !tool.risk.isMutating,
+        )
+        presetStore.upsert(preset)
+        refreshPresetsState()
+        onNotify(if (pinToHub) "Saved & pinned \"$cleanTitle\" to Hub." else "Saved preset \"$cleanTitle\".")
+    }
+
+    fun deleteToolPreset(presetId: String) {
+        presetStore.delete(presetId)
+        refreshPresetsState()
+        onNotify("Removed MCP preset.")
+    }
+
+    fun togglePresetPinToHub(presetId: String) {
+        presetStore.togglePinToHub(presetId)
+        refreshPresetsState()
+    }
+
+    fun loadPresetIntoRunner(preset: McpToolPreset) {
+        val server = _state.value.servers.firstOrNull { it.id == preset.serverId }
+        if (server == null) {
+            onNotify("Server \"${preset.serverName}\" is no longer available in this workspace.")
+            return
+        }
+        _state.update {
+            it.copy(
+                selectedServerId = server.id,
+                activeTab = McpDetailTab.TOOLS,
+                selectedToolName = preset.toolName,
+                pendingToolPrefill = preset.toolName to preset.defaultArgsJson,
+                connectionError = null,
+            )
+        }
+        onNavigateToMcp()
+    }
+
+    fun runToolPreset(preset: McpToolPreset, navigateToMcp: Boolean = true) {
+        val server = _state.value.servers.firstOrNull { it.id == preset.serverId }
+        if (server == null) {
+            onNotify("Server \"${preset.serverName}\" is no longer available in this workspace.")
+            return
+        }
+        scope.launch {
+            val caps = repository.observeCapabilities(server.id).first()
+            val toolEntity = caps.firstOrNull {
+                it.kind == McpCapabilityKind.TOOL.name && it.name == preset.toolName
+            }
+            val tool = toolEntity?.let(McpRepository::entityToTool)
+            if (tool == null) {
+                _state.update {
+                    it.copy(
+                        selectedServerId = server.id,
+                        activeTab = McpDetailTab.TOOLS,
+                        selectedToolName = preset.toolName,
+                    )
+                }
+                if (navigateToMcp) onNavigateToMcp()
+                onNotify("Refresh ${server.name} to rediscover tool \"${preset.toolName}\".")
+                return@launch
+            }
+            presetStore.markLastRun(preset.id)
+            refreshPresetsState()
+            _state.update {
+                it.copy(
+                    selectedServerId = server.id,
+                    activeTab = McpDetailTab.TOOLS,
+                    selectedToolName = tool.name,
+                    pendingToolPrefill = tool.name to preset.defaultArgsJson,
+                    lastOutput = null,
+                    connectionError = null,
+                )
+            }
+            if (navigateToMcp) onNavigateToMcp()
+            requestToolInvocation(server, tool, preset.defaultArgsJson)
+        }
+    }
+
+    fun consumePendingToolPrefill() {
+        _state.update { it.copy(pendingToolPrefill = null) }
+    }
+
+    // --- Cross-App "Send to MCP" Handoff Picker (Sprint 8C) ---
+
+    fun openSendToMcp(request: SendToMcpRequest) {
+        val targetId = _state.value.selectedServerId ?: _state.value.servers.firstOrNull()?.id
+        _state.update {
+            it.copy(
+                pendingSendToMcp = request,
+                sendToMcpTargetServerId = targetId,
+                sendToMcpTools = emptyList(),
+            )
+        }
+        if (targetId != null) {
+            loadSendToMcpTools(targetId)
+        }
+    }
+
+    fun selectSendToMcpServer(serverId: Long) {
+        _state.update { it.copy(sendToMcpTargetServerId = serverId, sendToMcpTools = emptyList()) }
+        loadSendToMcpTools(serverId)
+    }
+
+    private fun loadSendToMcpTools(serverId: Long) {
+        scope.launch {
+            val caps = repository.observeCapabilities(serverId).first()
+            val tools = caps
+                .filter { it.kind == McpCapabilityKind.TOOL.name }
+                .map(McpRepository::entityToTool)
+            _state.update { current ->
+                if (current.sendToMcpTargetServerId == serverId) {
+                    current.copy(sendToMcpTools = tools)
+                } else {
+                    current
+                }
+            }
+        }
+    }
+
+    fun dismissSendToMcp() {
+        _state.update {
+            it.copy(
+                pendingSendToMcp = null,
+                sendToMcpTargetServerId = null,
+                sendToMcpTools = emptyList(),
+            )
+        }
+    }
+
+    fun openSendToMcpInRunner(server: McpServerEntity, tool: McpToolDefinition, prefilledArgsJson: String) {
+        _state.update {
+            it.copy(
+                pendingSendToMcp = null,
+                sendToMcpTargetServerId = null,
+                sendToMcpTools = emptyList(),
+                selectedServerId = server.id,
+                activeTab = McpDetailTab.TOOLS,
+                selectedToolName = tool.name,
+                pendingToolPrefill = tool.name to prefilledArgsJson,
+                lastOutput = null,
+                connectionError = null,
+            )
+        }
+        onNavigateToMcp()
+    }
+
+    fun runSendToMcpNow(server: McpServerEntity, tool: McpToolDefinition, prefilledArgsJson: String) {
+        openSendToMcpInRunner(server, tool, prefilledArgsJson)
+        requestToolInvocation(server, tool, prefilledArgsJson)
     }
 
     fun connectAndDiscover(server: McpServerEntity) {

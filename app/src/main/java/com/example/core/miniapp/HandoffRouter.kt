@@ -17,6 +17,7 @@ class HandoffRouter(
     private val onInspectPdf: (HandoffAction.InspectPdfInEditor) -> Unit = {},
     private val onEditText: (HandoffAction.EditTextInEditor) -> Unit = {},
     private val onSendToRemoteServer: (HandoffAction.SendToRemoteServer) -> Unit = {},
+    private val onSendToMcpTool: (HandoffAction.SendToMcpTool) -> Unit = {},
     private val onOpenUrlInBrowser: (HandoffAction.OpenUrlInBrowser) -> Unit = {},
 ) {
     /**
@@ -39,6 +40,7 @@ class HandoffRouter(
             is HandoffAction.InspectPdfInEditor -> onInspectPdf(action)
             is HandoffAction.EditTextInEditor -> onEditText(action)
             is HandoffAction.SendToRemoteServer -> onSendToRemoteServer(action)
+            is HandoffAction.SendToMcpTool -> onSendToMcpTool(action)
             is HandoffAction.OpenUrlInBrowser -> onOpenUrlInBrowser(action)
         }
 

@@ -8,11 +8,13 @@ import com.example.core.miniapp.MiniAppId
 import com.example.data.image.ImageEditorSource
 import com.example.data.local.TutorialStepEntity
 import com.example.data.local.WorkspaceArtifactEntity
+import com.example.data.mcp.SendToMcpRequest
 import com.example.data.repository.MobantRepository
 import com.example.data.repository.TutorialRepository
 import com.example.data.storage.SafEntry
 import com.example.ui.browser.BrowserController
 import com.example.ui.editor.ImageEditorController
+import com.example.ui.mcp.McpServersController
 import com.example.ui.pdfeditor.PdfEditorController
 import com.example.ui.pdfeditor.PdfWorkspaceMode
 import com.example.ui.remote.RemoteServersController
@@ -20,7 +22,9 @@ import com.example.ui.remote.SendToServerRequest
 import com.example.ui.texteditor.TextEditorController
 import com.example.ui.tutorials.TutorialsController
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Coordinates cross-mini-app handoff actions between Files, Camera, Tutorials, Image Editor,
@@ -37,6 +41,7 @@ internal class MobantHandoffCoordinator(
     private val textEditorController: TextEditorController,
     private val tutorialsController: TutorialsController,
     private val remoteServersController: RemoteServersController,
+    private val mcpServersController: McpServersController,
     private val browserController: BrowserController,
     private val artifactsProvider: () -> List<WorkspaceArtifactEntity>,
     private val isTextReadable: (mimeType: String, name: String) -> Boolean,
@@ -220,6 +225,79 @@ internal class MobantHandoffCoordinator(
         )
     }
 
+    fun handoffSendToMcp(request: SendToMcpRequest, source: MiniAppId) {
+        mcpServersController.openSendToMcp(request)
+        handoffRouter.dispatch(
+            source = source,
+            overrideSourceLabel = request.sourceMiniApp,
+            action = HandoffAction.SendToMcpTool(
+                label = request.label,
+                fromMiniApp = request.sourceMiniApp,
+            ),
+        )
+    }
+
+    fun handoffSendArtifactToMcp(
+        artifact: WorkspaceArtifactEntity,
+        fromMiniApp: String = "File Manager",
+    ) {
+        scope.launch {
+            val content = if (isTextReadable(artifact.mimeType, artifact.name)) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val file = repository.storageEngine.resolveFile(artifact.relativePath)
+                        if (file.exists()) file.readText().take(MAX_MCP_HANDOFF_CHARS) else artifact.relativePath
+                    }.getOrDefault(artifact.relativePath)
+                }
+            } else {
+                artifact.relativePath
+            }
+            handoffSendToMcp(
+                request = SendToMcpRequest(
+                    sourceMiniApp = fromMiniApp,
+                    label = artifact.name,
+                    contentText = content,
+                    fileName = artifact.name,
+                    mimeType = artifact.mimeType,
+                ),
+                source = MiniAppId.FILES,
+            )
+        }
+    }
+
+    fun handoffSendTextToMcp(
+        displayName: String,
+        content: String,
+        mimeType: String?,
+        fromMiniApp: String = "Text Studio",
+    ) {
+        handoffSendToMcp(
+            request = SendToMcpRequest(
+                sourceMiniApp = fromMiniApp,
+                label = displayName,
+                contentText = content.take(MAX_MCP_HANDOFF_CHARS),
+                fileName = displayName,
+                mimeType = mimeType,
+            ),
+            source = MiniAppId.TEXT_EDITOR,
+        )
+    }
+
+    fun handoffSendQrToMcp(
+        rawValue: String,
+        fromMiniApp: String = "Camera QR",
+    ) {
+        val label = rawValue.trim().take(48).ifBlank { "QR Payload" }
+        handoffSendToMcp(
+            request = SendToMcpRequest(
+                sourceMiniApp = fromMiniApp,
+                label = label,
+                contentText = rawValue.take(MAX_MCP_HANDOFF_CHARS),
+            ),
+            source = MiniAppId.CAMERA,
+        )
+    }
+
     fun handoffOpenDownloadedRemoteArtifact(
         artifactId: Long,
         folderName: String,
@@ -261,5 +339,9 @@ internal class MobantHandoffCoordinator(
                 handoffEditWorkspaceText(artifact, fromMiniApp = "Browser")
             else -> handoffOpenArtifactById(artifactId, folderName)
         }
+    }
+
+    private companion object {
+        const val MAX_MCP_HANDOFF_CHARS = 32_000
     }
 }

@@ -17,8 +17,10 @@ import com.example.data.mcp.McpServerInfo
 import com.example.data.mcp.McpServerStatus
 import com.example.data.mcp.McpToolCallResult
 import com.example.data.mcp.McpToolDefinition
+import com.example.data.mcp.McpToolPreset
 import com.example.data.mcp.McpToolRisk
 import com.example.data.mcp.McpToolRiskFilter
+import com.example.data.mcp.SendToMcpRequest
 import com.example.data.remote.TofuPromptState
 import com.example.data.repository.McpRepository
 
@@ -90,6 +92,11 @@ data class McpServersUiState(
     val toolRiskFilter: McpToolRiskFilter = McpToolRiskFilter.ALL,
     val toolPrefixFilter: String? = null,
     val rateLimitsByServerId: Map<Long, McpRateLimitStatus> = emptyMap(),
+    val presets: List<McpToolPreset> = emptyList(),
+    val pendingSendToMcp: SendToMcpRequest? = null,
+    val sendToMcpTargetServerId: Long? = null,
+    val sendToMcpTools: List<McpToolDefinition> = emptyList(),
+    val pendingToolPrefill: Pair<String, String>? = null,
 ) {
     val selectedServer: McpServerEntity?
         get() = servers.firstOrNull { it.id == selectedServerId } ?: servers.firstOrNull()
@@ -99,6 +106,12 @@ data class McpServersUiState(
 
     val selectedServerRateLimit: McpRateLimitStatus?
         get() = selectedServer?.id?.let { rateLimitsByServerId[it] }
+
+    val hubPinnedPresets: List<McpToolPreset>
+        get() = presets.filter { it.pinToHub }
+
+    val selectedServerPresets: List<McpToolPreset>
+        get() = selectedServer?.id?.let { sid -> presets.filter { it.serverId == sid } }.orEmpty()
 
     val isSelectedConnected: Boolean
         get() = selectedServer?.id?.let { it in connectedServerIds } == true

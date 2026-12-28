@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Image
@@ -101,6 +102,7 @@ fun WorkspaceArtifactInspector(
     onInspectPdfFormatLab: (() -> Unit)? = null,
     onOpenInTextEditor: (() -> Unit)? = null,
     onSendToServer: (() -> Unit)? = null,
+    onSendToMcp: (() -> Unit)? = null,
     onCopyOrMoveWorkspace: (() -> Unit)? = null,
     canWrite: Boolean = true,
     canDelete: Boolean = true,
@@ -298,6 +300,14 @@ fun WorkspaceArtifactInspector(
                         leadingIcon = { Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         label = { Text("Send to Server") },
                         modifier = Modifier.testTag("inspector_send_server_button"),
+                    )
+                }
+                if (onSendToMcp != null) {
+                    AssistChip(
+                        onClick = onSendToMcp,
+                        leadingIcon = { Icon(Icons.Filled.Extension, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Send to MCP") },
+                        modifier = Modifier.testTag("inspector_send_mcp_button"),
                     )
                 }
                 AssistChip(

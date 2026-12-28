@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
@@ -101,6 +102,7 @@ internal fun EditorWorkspacePane(
     onRevert: () -> Unit,
     onSaveCopySaf: () -> Unit,
     onShare: () -> Unit,
+    onSendToMcp: (() -> Unit)? = null,
 ) {
     val paper = LocalEditorialPaperColors.current
     val effectiveMode = if (!isTabletLayout && state.viewMode == EditorViewMode.SPLIT) {
@@ -309,6 +311,17 @@ internal fun EditorWorkspacePane(
                                 onShare()
                             },
                         )
+                        if (onSendToMcp != null) {
+                            DropdownMenuItem(
+                                text = { Text("Send to MCP") },
+                                leadingIcon = { Icon(Icons.Filled.Extension, contentDescription = null) },
+                                onClick = {
+                                    onSetOverflowMenu(false)
+                                    onSendToMcp()
+                                },
+                                modifier = Modifier.testTag("editor_send_mcp_menu_item"),
+                            )
+                        }
                     }
                 }
             }

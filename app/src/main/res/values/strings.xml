@@ -220,4 +220,26 @@
     <string name="mcp_untyped_json_hint">Any JSON value (string, number, object, array, boolean, or null)</string>
     <string name="mcp_no_matching_tools">No tools match the current search or filters.</string>
     <string name="mcp_clear_search_cd">Clear tool search</string>
+    <string name="mcp_presets_title">Saved Tool Presets</string>
+    <string name="mcp_save_preset">Save Preset</string>
+    <string name="mcp_save_preset_title">Save MCP Tool Preset</string>
+    <string name="mcp_save_preset_name_label">Preset name</string>
+    <string name="mcp_save_preset_pin_hub">Pin to Hub Quick Actions</string>
+    <string name="mcp_save_preset_security_note">Secret-like fields are automatically redacted before saving. Tokens stay in the Android Keystore.</string>
+    <string name="mcp_preset_pin_cd">Pin preset to Hub</string>
+    <string name="mcp_preset_unpin_cd">Unpin preset from Hub</string>
+    <string name="mcp_preset_delete_cd">Delete preset</string>
+    <string name="mcp_preset_run_cd">Run preset</string>
+    <string name="mcp_hub_card_title">MCP Servers</string>
+    <string name="mcp_hub_open_action">Open MCP</string>
+    <string name="mcp_hub_pinned_header">Pinned Quick Actions</string>
+    <string name="mcp_hub_no_pinned_hint">Save any tool as a preset and pin it here for one-tap checks.</string>
+    <string name="mcp_send_to_action">Send to MCP</string>
+    <string name="mcp_send_dialog_title">Send to MCP Tool</string>
+    <string name="mcp_send_open_runner">Open in Runner</string>
+    <string name="mcp_send_run_now">Run Now</string>
+    <string name="mcp_send_no_servers">No MCP servers configured in this workspace yet. Add one in MCP Servers to run tools.</string>
+    <string name="mcp_send_no_tools">No cached tools discovered for this server yet. Connect &amp; refresh it in MCP Servers.</string>
+    <string name="mcp_send_suggested_badge">Suggested</string>
+    <string name="mcp_send_safety_note">Payloads are never executed automatically. Mutating tools still require Safe Mode confirmation.</string>
 </resources>

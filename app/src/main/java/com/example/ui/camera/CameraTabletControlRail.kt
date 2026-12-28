@@ -83,6 +83,7 @@ internal fun CameraTabletControlRail(
     onCopyQr: (String) -> Unit,
     onSaveQr: (Boolean) -> Unit,
     onOpenQrInBrowser: (String) -> Unit = {},
+    onSendQrToMcp: (String) -> Unit = {},
     onDismissQr: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -235,6 +236,7 @@ internal fun CameraTabletControlRail(
                     onCopy = { onCopyQr(qr.rawValue) },
                     onSaveAndOpen = { onSaveQr(true) },
                     onOpenInBrowser = { onOpenQrInBrowser(qr.rawValue) },
+                    onSendToMcp = { onSendQrToMcp(qr.rawValue) },
                     onDismiss = onDismissQr,
                 )
             }
