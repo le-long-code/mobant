@@ -3,8 +3,10 @@ package com.example.ui.viewmodel
 import android.app.Application
 import com.example.core.miniapp.HandoffRouter
 import com.example.core.miniapp.MiniAppId
+import com.example.core.session.SessionManager
 import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.repository.BrowserRepository
+import com.example.data.repository.McpRepository
 import com.example.data.repository.MobantRepository
 import com.example.data.repository.TutorialRepository
 import com.example.data.storage.WorkspaceStorageEngine
@@ -13,6 +15,7 @@ import com.example.ui.editor.BatchImageOperationsController
 import com.example.ui.editor.ImageEditorController
 import com.example.ui.files.ArchiveOperationsController
 import com.example.ui.files.SafFilesController
+import com.example.ui.mcp.McpServersController
 import com.example.ui.pdfeditor.PdfEditorController
 import com.example.ui.remote.RemoteServersController
 import com.example.ui.texteditor.TextEditorController
@@ -31,6 +34,8 @@ internal class MobantViewModelGraph(
     repository: MobantRepository,
     tutorialRepository: TutorialRepository,
     browserRepository: BrowserRepository,
+    mcpRepository: McpRepository,
+    sessionManager: SessionManager,
     navigateTo: (MiniAppId) -> Unit,
     emitMessage: (UiMessage) -> Unit,
     activeTargetFolderProvider: () -> String,
@@ -111,6 +116,26 @@ internal class MobantViewModelGraph(
                 actionLabel = action,
                 artifactName = artifactName,
             )
+        },
+    )
+
+    val mcpServersController: McpServersController = McpServersController(
+        context = application.applicationContext,
+        scope = scope,
+        repository = mcpRepository,
+        remoteRepository = remoteServersController.repository,
+        sessionManager = sessionManager,
+        onNotify = { msg -> emitMessage(UiMessage.Snackbar(msg)) },
+        onHandoffLogged = { from, to, action, artifactName ->
+            repository.recordHandoff(
+                fromMiniApp = from,
+                toMiniApp = to,
+                actionLabel = action,
+                artifactName = artifactName,
+            )
+        },
+        onOpenArtifactInTextStudio = { artifact ->
+            handoffCoordinator.handoffEditWorkspaceText(artifact, fromMiniApp = "MCP Servers")
         },
     )
 

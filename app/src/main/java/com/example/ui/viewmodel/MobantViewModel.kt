@@ -40,6 +40,7 @@ import com.example.data.local.TutorialProjectEntity
 import com.example.data.local.TutorialStepEntity
 import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.repository.BrowserRepository
+import com.example.data.repository.McpRepository
 import com.example.data.repository.MobantRepository
 import com.example.data.repository.TutorialRepository
 import com.example.data.storage.SafEntry
@@ -48,6 +49,7 @@ import com.example.ui.editor.BatchImageOperationsController
 import com.example.ui.editor.ImageEditorController
 import com.example.ui.files.ArchiveOperationsController
 import com.example.ui.files.SafFilesController
+import com.example.ui.mcp.McpServersController
 import com.example.ui.pdfeditor.PdfEditorController
 import com.example.ui.remote.RemoteServersController
 import com.example.ui.texteditor.TextEditorController
@@ -77,6 +79,7 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
     val repository: MobantRepository = appContainer.mobantRepository
     val tutorialRepository: TutorialRepository = appContainer.tutorialRepository
     val browserRepository: BrowserRepository = appContainer.browserRepository
+    val mcpRepository: McpRepository = appContainer.mcpRepository
 
     private val _currentMiniApp = MutableStateFlow(MiniAppId.HUB)
     private val _focusedSettingsGroup = MutableStateFlow<ProfileFeatureGroup?>(null)
@@ -90,6 +93,8 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         repository = repository,
         tutorialRepository = tutorialRepository,
         browserRepository = browserRepository,
+        mcpRepository = mcpRepository,
+        sessionManager = sessionManager,
         navigateTo = { target -> _currentMiniApp.value = target },
         emitMessage = { _messages.tryEmit(it) },
         activeTargetFolderProvider = { uiState.value.activeTargetFolder },
@@ -106,6 +111,7 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
     val textEditorController: TextEditorController get() = graph.textEditorController
     val handoffRouter: HandoffRouter get() = graph.handoffRouter
     val remoteServersController: RemoteServersController get() = graph.remoteServersController
+    val mcpServersController: McpServersController get() = graph.mcpServersController
     val browserController: BrowserController get() = graph.browserController
     val safFilesController: SafFilesController get() = graph.safFilesController
     val tutorialsController: TutorialsController get() = graph.tutorialsController
@@ -185,11 +191,13 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         tutorialsController.uiState,
         updaterController.stateFlow,
         remoteServersController.state,
-    ) { tutorials, updater, remote ->
+        mcpServersController.state,
+    ) { tutorials, updater, remote, mcp ->
         FeatureStatesSnapshot(
             tutorials = tutorials,
             updater = updater,
             remoteServers = remote,
+            mcpServers = mcp,
         )
     }
 
@@ -599,7 +607,10 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         tutorialsController.shiftTutorialSubtreeOutlineLevel(tutorialId, rootStepId, delta)
     fun handoffOpenTutorialStepInFiles(step: TutorialStepEntity) = tutorialsController.handoffOpenTutorialStepInFiles(step)
     fun handoffCapturePhotosForTutorials() = tutorialsController.handoffCapturePhotosForTutorials()
-    fun handleIncomingIntent(intent: Intent?) = tutorialsController.handleIncomingIntent(intent)
+    fun handleIncomingIntent(intent: Intent?) {
+        if (mcpServersController.handleOAuthRedirect(intent)) return
+        tutorialsController.handleIncomingIntent(intent)
+    }
     fun setCaptureConsentMode(mode: CaptureConsentMode) = tutorialsController.setCaptureConsentMode(mode)
     fun setSmartCaptureConfig(config: SmartCaptureConfig) = tutorialsController.setSmartCaptureConfig(config)
     fun setTutorialSearchQuery(query: String) = tutorialsController.setTutorialSearchQuery(query)

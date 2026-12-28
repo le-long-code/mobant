@@ -8,6 +8,7 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.PictureAsPdf
@@ -42,6 +44,7 @@ import com.example.ui.editor.ImageEditorMiniAppScreen
 import com.example.ui.files.FileManagerMiniAppScreen
 import com.example.ui.hub.GuideDocsMiniAppScreen
 import com.example.ui.hub.HubMiniAppScreen
+import com.example.ui.mcp.McpServersMiniAppScreen
 import com.example.ui.pdfeditor.PdfEditorMiniAppScreen
 import com.example.ui.profile.ProfileSettingsScreen
 import com.example.ui.remote.RemoteServersMiniAppScreen
@@ -314,6 +317,38 @@ object RemoteServersMiniAppModule : MiniAppModule {
         RemoteServersMiniAppScreen(
             uiState = hostContext.uiState,
             viewModel = hostContext.viewModel,
+            modifier = modifier,
+        )
+    }
+}
+
+object McpServersMiniAppModule : MiniAppModule {
+    override val id = MiniAppId.MCP_SERVERS
+    override val navLabelRes = R.string.nav_mcp_servers
+    override val selectedIcon = Icons.Filled.Extension
+    override val unselectedIcon = Icons.Outlined.Extension
+    override val featureGroup = ProfileFeatureGroup.FILES
+    override val category = MiniAppCategory.WORKSPACE
+    override val accentPalette = MobantMiniAppAccents.McpServers
+    override val descriptor = MiniAppDescriptor(
+        id = MiniAppId.MCP_SERVERS,
+        title = "MCP Servers",
+        shortDescription = "Model Context Protocol client for Streamable HTTP and SSH-tunneled stdio servers with Safe Mode, OAuth 2.1 PKCE, and TOFU pinning.",
+        capabilities = listOf("Tool Inspector", "Resources & Prompts", "Safe Mode Guard", "HTTP & SSH stdio"),
+    )
+
+    override fun hasBadge(uiState: MobantUiState): Boolean =
+        uiState.mcpServers.servers.any {
+            it.status == com.example.data.mcp.McpServerStatus.AUTH_REQUIRED.name ||
+                it.status == com.example.data.mcp.McpServerStatus.FAILED.name
+        }
+
+    @Composable
+    override fun Content(hostContext: MiniAppHostContext, modifier: Modifier) {
+        McpServersMiniAppScreen(
+            uiState = hostContext.uiState,
+            viewModel = hostContext.viewModel,
+            isDarkTheme = hostContext.isDarkTheme,
             modifier = modifier,
         )
     }

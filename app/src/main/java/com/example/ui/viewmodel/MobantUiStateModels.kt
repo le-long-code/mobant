@@ -13,6 +13,7 @@ import com.example.data.storage.WorkspaceStorageEngine
 import com.example.ui.editor.BatchOperationsUiState
 import com.example.ui.files.ArchiveUiState
 import com.example.ui.files.SafFilesUiState
+import com.example.ui.mcp.McpServersUiState
 import com.example.ui.remote.RemoteServersUiState
 import com.example.ui.updater.UpdaterUiState
 
@@ -70,6 +71,7 @@ data class MobantUiState(
     val batchProgress: BatchEditProgress? = null,
     val profile: UserProfileState = UserProfileState(),
     val remoteServers: RemoteServersUiState = RemoteServersUiState(),
+    val mcpServers: McpServersUiState = McpServersUiState(),
 )
 
 sealed interface ArchivePasswordTarget {
@@ -137,6 +139,7 @@ internal data class FeatureStatesSnapshot(
     val tutorials: TutorialUiState,
     val updater: UpdaterUiState,
     val remoteServers: RemoteServersUiState,
+    val mcpServers: McpServersUiState,
 )
 
 internal fun composeMobantUiState(
@@ -204,5 +207,6 @@ internal fun composeMobantUiState(
         batchProgress = ops.batch.progress,
         profile = shell.profile,
         remoteServers = features.remoteServers,
+        mcpServers = features.mcpServers,
     )
 }

@@ -260,6 +260,23 @@ object MobantMiniAppAccents {
         ),
     )
 
+    val McpServers = MiniAppAccentPalette(
+        light = MiniAppAccentTokens(
+            containerStart = Color(0xFF7C3AED),
+            containerEnd = Color(0xFF06B6D4),
+            iconTint = Color.White,
+            softChipBg = Color(0xFFF3E8FF),
+            shortLabel = "MCP",
+        ),
+        dark = MiniAppAccentTokens(
+            containerStart = Color(0xFF6D28D9),
+            containerEnd = Color(0xFF0891B2),
+            iconTint = Color.White,
+            softChipBg = Color(0xFF3B0764).copy(alpha = 0.55f),
+            shortLabel = "MCP",
+        ),
+    )
+
     val Browser = MiniAppAccentPalette(
         light = MiniAppAccentTokens(
             containerStart = Color(0xFF2563EB),
