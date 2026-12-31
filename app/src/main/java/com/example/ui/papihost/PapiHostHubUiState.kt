@@ -1,0 +1,86 @@
+package com.example.ui.papihost
+
+import androidx.compose.runtime.Immutable
+import com.example.data.local.McpServerEntity
+import com.example.data.mcp.McpRateLimitStatus
+import com.example.data.papihost.PapiHostAdoptionSummary
+import com.example.data.papihost.PapiHostFeatureItem
+import com.example.data.papihost.PapiHostHubDigest
+import com.example.data.papihost.PapiHostHubTab
+import com.example.data.papihost.PapiHostKbStandard
+import com.example.data.papihost.PapiHostWhoAmI
+import com.example.data.sync.PapiHostSyncEntry
+import com.example.data.sync.PapiHostSyncPolicy
+import com.example.data.sync.SyncPlanItem
+
+@Immutable
+data class PapiHostShareLinkState(
+    val fileName: String,
+    val remotePath: String,
+    val url: String,
+    val ttlSeconds: Int,
+    val expiresAt: String?,
+)
+
+@Immutable
+data class PapiHostHubUiState(
+    val compatibleServers: List<McpServerEntity> = emptyList(),
+    val selectedServerId: Long? = null,
+    val activeTab: PapiHostHubTab = PapiHostHubTab.OVERVIEW,
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null,
+    val whoAmI: PapiHostWhoAmI? = null,
+    val digest: PapiHostHubDigest? = null,
+    val adoption: PapiHostAdoptionSummary? = null,
+    val rateLimit: McpRateLimitStatus? = null,
+    val standards: List<PapiHostKbStandard> = emptyList(),
+    val standardsQuery: String = "",
+    val standardsTrustFilter: String = "all", // all | verified | community
+    val selectedStandard: PapiHostKbStandard? = null,
+    val features: List<PapiHostFeatureItem> = emptyList(),
+    val featuresQuery: String = "",
+    val featuresStatusFilter: String = "all", // all | open | shipped
+    val selectedFeature: PapiHostFeatureItem? = null,
+    val syncPolicy: PapiHostSyncPolicy = PapiHostSyncPolicy(),
+    val syncEntries: List<PapiHostSyncEntry> = emptyList(),
+    val syncPlan: List<SyncPlanItem> = emptyList(),
+    val isSyncingItem: Boolean = false,
+    val activeSyncLabel: String = "",
+    val pendingShareLink: PapiHostShareLinkState? = null,
+    val pendingOffloadConfirm: SyncPlanItem? = null,
+    val lastExportPreview: String? = null,
+) {
+    val selectedServer: McpServerEntity?
+        get() = compatibleServers.firstOrNull { it.id == selectedServerId } ?: compatibleServers.firstOrNull()
+
+    val filteredStandards: List<PapiHostKbStandard>
+        get() {
+            val q = standardsQuery.trim().lowercase()
+            return standards.filter { s ->
+                val matchesTrust = standardsTrustFilter == "all" || s.trustLevel.equals(standardsTrustFilter, ignoreCase = true)
+                val matchesQuery = q.isEmpty() ||
+                    s.title.lowercase().contains(q) ||
+                    s.slug.lowercase().contains(q) ||
+                    s.summary.lowercase().contains(q) ||
+                    s.tags.any { it.lowercase().contains(q) }
+                matchesTrust && matchesQuery
+            }
+        }
+
+    val filteredFeatures: List<PapiHostFeatureItem>
+        get() {
+            val q = featuresQuery.trim().lowercase()
+            return features.filter { f ->
+                val matchesStatus = when (featuresStatusFilter) {
+                    "open" -> f.status != "shipped" && f.status != "closed" && f.status != "rejected"
+                    "shipped" -> f.status == "shipped"
+                    else -> true
+                }
+                val matchesQuery = q.isEmpty() ||
+                    f.title.lowercase().contains(q) ||
+                    f.id.lowercase().contains(q) ||
+                    f.targetArea.lowercase().contains(q)
+                matchesStatus && matchesQuery
+            }
+        }
+}

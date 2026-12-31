@@ -654,6 +654,70 @@ class McpServersController(
         _state.update { it.copy(pendingSafeModeConfirm = null) }
     }
 
+    /**
+     * Reusable direct tool invocation for companion mini-apps (e.g., PapiHost Hub).
+     * Reuses the active transport pool, enforces VIEWER RBAC, and records redacted logs.
+     */
+    suspend fun invokeToolDirect(
+        server: McpServerEntity,
+        toolName: String,
+        argumentsJson: String,
+        isMutating: Boolean = false,
+    ): McpRepoResult<com.example.data.mcp.McpToolCallResult> {
+        val risk = if (isMutating) {
+            com.example.data.mcp.McpToolRisk.MUTATING
+        } else {
+            com.example.data.mcp.McpToolRisk.READ_ONLY
+        }
+        val denial = repository.toolInvocationDenialReason(risk)
+        if (denial != null) {
+            repository.recordActivity(
+                server = server,
+                kind = McpActivityKind.TOOL_CALL,
+                targetName = toolName,
+                status = McpActivityStatus.DENIED,
+                durationMs = 0L,
+                payloadSizeBytes = argumentsJson.length.toLong(),
+                summaryOrJson = denial,
+            )
+            return McpRepoResult.Denied(denial)
+        }
+        val startMs = System.currentTimeMillis()
+        return try {
+            val transport = getOrCreateConnectedTransport(server)
+            val result = transport.callTool(toolName, argumentsJson)
+            val durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+            repository.recordActivity(
+                server = server,
+                kind = McpActivityKind.TOOL_CALL,
+                targetName = toolName,
+                status = if (result.isError) McpActivityStatus.FAILED else McpActivityStatus.SUCCESS,
+                durationMs = durationMs,
+                payloadSizeBytes = result.rawJson.toByteArray(StandardCharsets.UTF_8).size.toLong(),
+                summaryOrJson = "Args: ${McpUrlAndSecurityValidator.redactJsonForLog(argumentsJson, 220)}",
+            )
+            if (result.isError) {
+                McpRepoResult.Error(result.combinedText().ifBlank { "$toolName returned an error." })
+            } else {
+                McpRepoResult.Success(result)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ex: Exception) {
+            val safeMsg = McpUrlAndSecurityValidator.redactSensitiveText(ex.message ?: "$toolName failed.")
+            repository.recordActivity(
+                server = server,
+                kind = McpActivityKind.TOOL_CALL,
+                targetName = toolName,
+                status = McpActivityStatus.FAILED,
+                durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L),
+                payloadSizeBytes = 0L,
+                summaryOrJson = safeMsg,
+            )
+            McpRepoResult.Error(safeMsg)
+        }
+    }
+
     private fun executeToolInvocation(server: McpServerEntity, tool: McpToolDefinition, argumentsJson: String) {
         activeRequestJob?.cancel()
         activeRequestJob = scope.launch {

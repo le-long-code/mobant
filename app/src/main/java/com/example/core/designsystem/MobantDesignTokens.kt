@@ -277,6 +277,23 @@ object MobantMiniAppAccents {
         ),
     )
 
+    val PapiHostHub = MiniAppAccentPalette(
+        light = MiniAppAccentTokens(
+            containerStart = Color(0xFF0E7490),
+            containerEnd = Color(0xFF4F46E5),
+            iconTint = Color.White,
+            softChipBg = Color(0xFFECFEFF),
+            shortLabel = "Agent Hub",
+        ),
+        dark = MiniAppAccentTokens(
+            containerStart = Color(0xFF0891B2),
+            containerEnd = Color(0xFF4338CA),
+            iconTint = Color.White,
+            softChipBg = Color(0xFF164E63).copy(alpha = 0.55f),
+            shortLabel = "Agent Hub",
+        ),
+    )
+
     val Browser = MiniAppAccentPalette(
         light = MiniAppAccentTokens(
             containerStart = Color(0xFF2563EB),

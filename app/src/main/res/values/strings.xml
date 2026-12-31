@@ -263,4 +263,27 @@
     <string name="mcp_email_safety_note">Sandbox preview is on by default when supported. Live sends always require Safe Mode confirmation.</string>
     <string name="mcp_email_html_label">Treat body as HTML</string>
     <string name="mcp_email_open_app">Open MCP</string>
+    <string name="nav_papihost_hub">Agent Hub</string>
+    <string name="papihost_title">PapiHost Hub</string>
+    <string name="papihost_subtitle">Agent Hub standards, roadmap &amp; workspace sync · Zero hardcoded tokens</string>
+    <string name="papihost_empty_title">No PapiHost MCP server detected</string>
+    <string name="papihost_empty_desc">Connect an applh.com/mcp or compatible papihost-php-mcp server in MCP Servers and refresh its tools to unlock Agent Hub, KB standards, roadmap, and cloud sync.</string>
+    <string name="papihost_open_mcp">Open MCP Servers</string>
+    <string name="papihost_refresh">Refresh</string>
+    <string name="papihost_export_agents_md">Export AGENTS.md</string>
+    <string name="papihost_sync_now">Refresh Sync Plan</string>
+    <string name="papihost_share_link">Share Link</string>
+    <string name="papihost_offload_cloud">Offload</string>
+    <string name="papihost_upload_file">Upload</string>
+    <string name="papihost_download_stub">Download</string>
+    <string name="papihost_endorse_helpful">Helpful</string>
+    <string name="papihost_endorse_adopted">Adopt</string>
+    <string name="papihost_upvote_feature">Upvote</string>
+    <string name="papihost_search_standards_hint">Search shared standards…</string>
+    <string name="papihost_search_features_hint">Search roadmap requests…</string>
+    <string name="papihost_close_detail_cd">Close detail view</string>
+    <string name="papihost_copy_share_link">Copy Link</string>
+    <string name="papihost_open_browser">Open in Browser</string>
+    <string name="papihost_send_email_share">Email via MCP</string>
+    <string name="papihost_community_notice">Community draft — verify before adopting in production.</string>
 </resources>

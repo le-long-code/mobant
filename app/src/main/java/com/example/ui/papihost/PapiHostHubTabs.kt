@@ -1,0 +1,430 @@
+package com.example.ui.papihost
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.ThumbUp
+import androidx.compose.material.icons.outlined.Verified
+import androidx.compose.material.icons.outlined.Warning
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.papihost.PapiHostFeatureItem
+import com.example.data.papihost.PapiHostKbStandard
+import com.example.data.sync.SyncPlanAction
+import com.example.data.sync.SyncPlanItem
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun PapiHostOverviewTab(
+    state: PapiHostHubUiState,
+    onRefresh: () -> Unit,
+    onExportAgentsMd: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            val digest = state.digest
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Agent Hub Snapshot",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (digest == null) {
+                        Text(
+                            text = "Tap Refresh to load live counts, MOBANT compliance, and open roadmap requests.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            MetricPill("Verified KB", digest.counts.standardsVerified.toString())
+                            MetricPill("Community", digest.counts.standardsCommunity.toString())
+                            MetricPill("Open Features", digest.counts.featuresOpen.toString())
+                            MetricPill("Shipped", digest.counts.featuresShipped.toString())
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = onRefresh,
+                            modifier = Modifier.testTag("papihost_overview_refresh_button"),
+                        ) {
+                            Text(stringResource(R.string.papihost_refresh))
+                        }
+                        OutlinedButton(
+                            onClick = onExportAgentsMd,
+                            modifier = Modifier.testTag("papihost_export_agents_button"),
+                        ) {
+                            Text(stringResource(R.string.papihost_export_agents_md))
+                        }
+                    }
+                }
+            }
+        }
+
+        state.adoption?.let { adoption ->
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                            Text("MOBANT Standards Compliance", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text("${adoption.compliancePct}%", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        }
+                        LinearProgressIndicator(
+                            progress = { (adoption.compliancePct / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            text = "${adoption.adoptedCurrentCount}/${adoption.totalApplicable} adopted · ${adoption.pendingMustCount} must pending · ${adoption.pendingShouldCount} should pending",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+
+        state.whoAmI?.let { who ->
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Active Token Scope", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = "Tier: ${who.tier.ifBlank { "unknown" }} · Tools: ${who.allowedTools.size} · Email: ${if (who.allowEmail) "Enabled" else "Off"}",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        who.tokenExpiresAtIso?.let { exp ->
+                            Text(
+                                text = "Expires: $exp",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun PapiHostStandardsTab(
+    state: PapiHostHubUiState,
+    onQueryChange: (String) -> Unit,
+    onTrustFilterChange: (String) -> Unit,
+    onRefresh: () -> Unit,
+    onSelectStandard: (PapiHostKbStandard) -> Unit,
+    onEndorse: (PapiHostKbStandard, String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = state.standardsQuery,
+            onValueChange = onQueryChange,
+            placeholder = { Text(stringResource(R.string.papihost_search_standards_hint)) },
+            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("papihost_standards_search_input"),
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(vertical = 8.dp),
+        ) {
+            listOf("all" to "All", "verified" to "Verified", "community" to "Community").forEach { (key, label) ->
+                FilterChip(
+                    selected = state.standardsTrustFilter == key,
+                    onClick = { onTrustFilterChange(key) },
+                    label = { Text(label) },
+                )
+            }
+            AssistChip(onClick = onRefresh, label = { Text(stringResource(R.string.papihost_refresh)) })
+        }
+        LazyColumn(
+            contentPadding = PaddingValues(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.weight(1f),
+        ) {
+            items(state.filteredStandards, key = { it.slug.ifBlank { it.id } }) { item ->
+                Card(
+                    modifier = Modifier.fillMaxWidth().clickable { onSelectStandard(item) }.testTag("papihost_standard_card_${item.slug}"),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(
+                                imageVector = if (item.trustLevel == "verified") Icons.Outlined.Verified else Icons.Outlined.Warning,
+                                contentDescription = item.trustLevel,
+                                tint = if (item.trustLevel == "verified") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = item.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (item.summary.isNotBlank()) {
+                            Text(
+                                text = item.summary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AssistChip(onClick = { onEndorse(item, "helpful") }, label = { Text(stringResource(R.string.papihost_endorse_helpful)) })
+                            AssistChip(onClick = { onEndorse(item, "adopted") }, label = { Text(stringResource(R.string.papihost_endorse_adopted)) })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun PapiHostRoadmapTab(
+    state: PapiHostHubUiState,
+    onQueryChange: (String) -> Unit,
+    onStatusFilterChange: (String) -> Unit,
+    onRefresh: () -> Unit,
+    onUpvote: (PapiHostFeatureItem) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = state.featuresQuery,
+            onValueChange = onQueryChange,
+            placeholder = { Text(stringResource(R.string.papihost_search_features_hint)) },
+            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("papihost_features_search_input"),
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(vertical = 8.dp),
+        ) {
+            listOf("all" to "All", "open" to "Open", "shipped" to "Shipped").forEach { (key, label) ->
+                FilterChip(
+                    selected = state.featuresStatusFilter == key,
+                    onClick = { onStatusFilterChange(key) },
+                    label = { Text(label) },
+                )
+            }
+            AssistChip(onClick = onRefresh, label = { Text(stringResource(R.string.papihost_refresh)) })
+        }
+        LazyColumn(
+            contentPadding = PaddingValues(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.weight(1f),
+        ) {
+            items(state.filteredFeatures, key = { it.id }) { item ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    modifier = Modifier.fillMaxWidth().testTag("papihost_feature_card_${item.id}"),
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = item.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "${item.status.uppercase()} · ${item.priority.uppercase()} · ${item.targetArea} · Votes: ${item.votesCount}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (item.status != "shipped") {
+                            OutlinedButton(onClick = { onUpvote(item) }) {
+                                Icon(Icons.Outlined.ThumbUp, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.papihost_upvote_feature))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun PapiHostSyncTab(
+    state: PapiHostHubUiState,
+    onRefreshPlan: () -> Unit,
+    onUpload: (SyncPlanItem) -> Unit,
+    onRequestOffload: (SyncPlanItem) -> Unit,
+    onDownload: (SyncPlanItem) -> Unit,
+    onShareLink: (SyncPlanItem) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Workspace Sync & Cloud Offload", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = "Smart cap: ${state.syncPolicy.maxFileBytes / (1024 * 1024)} MB · Raw videos stay local · SHA-256 verified before offload",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Button(
+                onClick = onRefreshPlan,
+                enabled = !state.isSyncingItem,
+                modifier = Modifier.testTag("papihost_sync_plan_button"),
+            ) {
+                Text(stringResource(R.string.papihost_sync_now))
+            }
+        }
+        if (state.isSyncingItem) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            if (state.activeSyncLabel.isNotBlank()) {
+                Text(state.activeSyncLabel, style = MaterialTheme.typography.labelSmall)
+            }
+        }
+        LazyColumn(
+            contentPadding = PaddingValues(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f),
+        ) {
+            if (state.syncPlan.isEmpty()) {
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+                        Text(
+                            text = "Tap Refresh Sync Plan to diff local workspace files against applh.com/mcp VFS.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    }
+                }
+            }
+            items(state.syncPlan, key = { it.remotePath }) { item ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(
+                                imageVector = when (item.action) {
+                                    SyncPlanAction.ALREADY_SYNCED -> Icons.Outlined.CloudDone
+                                    SyncPlanAction.UPLOAD -> Icons.Outlined.CloudUpload
+                                    SyncPlanAction.DOWNLOAD_STUB -> Icons.Outlined.Download
+                                    else -> Icons.Outlined.CloudOff
+                                },
+                                contentDescription = item.action.name,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = item.relativePath.substringAfterLast('/'),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Text(
+                            text = "${item.action.name} · ${item.reason}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            when (item.action) {
+                                SyncPlanAction.UPLOAD -> AssistChip(onClick = { onUpload(item) }, label = { Text(stringResource(R.string.papihost_upload_file)) })
+                                SyncPlanAction.ALREADY_SYNCED -> {
+                                    AssistChip(onClick = { onShareLink(item) }, label = { Text(stringResource(R.string.papihost_share_link)) }, leadingIcon = { Icon(Icons.Outlined.Link, null, Modifier.size(16.dp)) })
+                                    AssistChip(onClick = { onRequestOffload(item) }, label = { Text(stringResource(R.string.papihost_offload_cloud)) })
+                                }
+                                SyncPlanAction.DOWNLOAD_STUB -> {
+                                    AssistChip(onClick = { onDownload(item) }, label = { Text(stringResource(R.string.papihost_download_stub)) })
+                                    AssistChip(onClick = { onShareLink(item) }, label = { Text(stringResource(R.string.papihost_share_link)) })
+                                }
+                                else -> Unit
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetricPill(label: String, value: String) {
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}

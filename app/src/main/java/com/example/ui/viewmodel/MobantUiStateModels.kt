@@ -14,6 +14,7 @@ import com.example.ui.editor.BatchOperationsUiState
 import com.example.ui.files.ArchiveUiState
 import com.example.ui.files.SafFilesUiState
 import com.example.ui.mcp.McpServersUiState
+import com.example.ui.papihost.PapiHostHubUiState
 import com.example.ui.remote.RemoteServersUiState
 import com.example.ui.updater.UpdaterUiState
 
@@ -72,6 +73,7 @@ data class MobantUiState(
     val profile: UserProfileState = UserProfileState(),
     val remoteServers: RemoteServersUiState = RemoteServersUiState(),
     val mcpServers: McpServersUiState = McpServersUiState(),
+    val papiHostHub: PapiHostHubUiState = PapiHostHubUiState(),
 )
 
 sealed interface ArchivePasswordTarget {
@@ -140,6 +142,7 @@ internal data class FeatureStatesSnapshot(
     val updater: UpdaterUiState,
     val remoteServers: RemoteServersUiState,
     val mcpServers: McpServersUiState,
+    val papiHostHub: PapiHostHubUiState,
 )
 
 internal fun composeMobantUiState(
@@ -208,5 +211,6 @@ internal fun composeMobantUiState(
         profile = shell.profile,
         remoteServers = features.remoteServers,
         mcpServers = features.mcpServers,
+        papiHostHub = features.papiHostHub,
     )
 }

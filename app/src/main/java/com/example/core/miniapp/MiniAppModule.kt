@@ -10,6 +10,7 @@ import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Public
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Public
@@ -45,6 +47,7 @@ import com.example.ui.files.FileManagerMiniAppScreen
 import com.example.ui.hub.GuideDocsMiniAppScreen
 import com.example.ui.hub.HubMiniAppScreen
 import com.example.ui.mcp.McpServersMiniAppScreen
+import com.example.ui.papihost.PapiHostHubMiniAppScreen
 import com.example.ui.pdfeditor.PdfEditorMiniAppScreen
 import com.example.ui.profile.ProfileSettingsScreen
 import com.example.ui.remote.RemoteServersMiniAppScreen
@@ -349,6 +352,34 @@ object McpServersMiniAppModule : MiniAppModule {
             uiState = hostContext.uiState,
             viewModel = hostContext.viewModel,
             isDarkTheme = hostContext.isDarkTheme,
+            modifier = modifier,
+        )
+    }
+}
+
+object PapiHostHubMiniAppModule : MiniAppModule {
+    override val id = MiniAppId.PAPIHOST_HUB
+    override val navLabelRes = R.string.nav_papihost_hub
+    override val selectedIcon = Icons.Filled.Hub
+    override val unselectedIcon = Icons.Outlined.Hub
+    override val featureGroup = ProfileFeatureGroup.FILES
+    override val category = MiniAppCategory.WORKSPACE
+    override val accentPalette = MobantMiniAppAccents.PapiHostHub
+    override val descriptor = MiniAppDescriptor(
+        id = MiniAppId.PAPIHOST_HUB,
+        title = "PapiHost Hub",
+        shortDescription = "Dedicated Agent Hub companion for applh.com/mcp: standards KB, roadmap, AGENTS.md export, safe workspace sync, cloud stubs, and signed share links.",
+        capabilities = listOf("Standards KB", "Roadmap & Votes", "Cloud Sync & Offload", "Signed Share Links"),
+    )
+
+    override fun hasBadge(uiState: MobantUiState): Boolean =
+        (uiState.papiHostHub.digest?.pendingReviewCount ?: 0) > 0
+
+    @Composable
+    override fun Content(hostContext: MiniAppHostContext, modifier: Modifier) {
+        PapiHostHubMiniAppScreen(
+            uiState = hostContext.uiState,
+            viewModel = hostContext.viewModel,
             modifier = modifier,
         )
     }

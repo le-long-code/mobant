@@ -16,6 +16,7 @@ import com.example.ui.editor.ImageEditorController
 import com.example.ui.files.ArchiveOperationsController
 import com.example.ui.files.SafFilesController
 import com.example.ui.mcp.McpServersController
+import com.example.ui.papihost.PapiHostHubController
 import com.example.ui.pdfeditor.PdfEditorController
 import com.example.ui.remote.RemoteServersController
 import com.example.ui.texteditor.TextEditorController
@@ -136,6 +137,29 @@ internal class MobantViewModelGraph(
         },
         onOpenArtifactInTextStudio = { artifact ->
             handoffCoordinator.handoffEditWorkspaceText(artifact, fromMiniApp = "MCP Servers")
+        },
+        onNavigateToMcp = { navigateTo(MiniAppId.MCP_SERVERS) },
+    )
+
+    val papiHostHubController: PapiHostHubController = PapiHostHubController(
+        scope = scope,
+        mcpServersController = mcpServersController,
+        mcpRepository = mcpRepository,
+        sessionManager = sessionManager,
+        artifactsProvider = artifactsProvider,
+        onNotify = { msg -> emitMessage(UiMessage.Snackbar(msg)) },
+        onOpenArtifactInTextStudio = { artifact ->
+            handoffCoordinator.handoffEditWorkspaceText(artifact, fromMiniApp = "PapiHost Hub")
+        },
+        onOpenUrlInBrowser = { url ->
+            handoffCoordinator.handoffOpenUrlInBrowser(url, fromMiniApp = "PapiHost Hub")
+        },
+        onShareLinkViaEmail = { fileName, url, ttlSeconds ->
+            handoffCoordinator.handoffComposeMcpEmail(
+                subject = "Shared file: $fileName",
+                body = "Download link (valid for ${ttlSeconds / 60} min):\n$url\n\nShared via MOBANT PapiHost Hub.",
+                fromMiniApp = "PapiHost Hub",
+            )
         },
         onNavigateToMcp = { navigateTo(MiniAppId.MCP_SERVERS) },
     )

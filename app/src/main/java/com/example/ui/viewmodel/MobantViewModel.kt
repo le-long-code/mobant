@@ -112,6 +112,7 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
     val handoffRouter: HandoffRouter get() = graph.handoffRouter
     val remoteServersController: RemoteServersController get() = graph.remoteServersController
     val mcpServersController: McpServersController get() = graph.mcpServersController
+    val papiHostHubController: com.example.ui.papihost.PapiHostHubController get() = graph.papiHostHubController
     val browserController: BrowserController get() = graph.browserController
     val safFilesController: SafFilesController get() = graph.safFilesController
     val tutorialsController: TutorialsController get() = graph.tutorialsController
@@ -192,12 +193,14 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         updaterController.stateFlow,
         remoteServersController.state,
         mcpServersController.state,
-    ) { tutorials, updater, remote, mcp ->
+        papiHostHubController.state,
+    ) { tutorials, updater, remote, mcp, papiHost ->
         FeatureStatesSnapshot(
             tutorials = tutorials,
             updater = updater,
             remoteServers = remote,
             mcpServers = mcp,
+            papiHostHub = papiHost,
         )
     }
 
