@@ -1,0 +1,173 @@
+{
+  "schema_version": "1.0",
+  "project_name": "MOBANT",
+  "display_title": "MOBANT — Mobile Assistant for Agent Native Teams",
+  "summary": "Android 17+ (API 37) adaptive tablet-first Jetpack Compose workspace with modular mini-apps, offline ML Kit OCR/redaction, MCP client, PapiHost Agent Hub companion, and safe cloud sync.",
+  "repository_url": "https://github.com/le-long-code/mobant",
+  "visibility": "public_expected",
+  "project_kind": "android_app",
+  "primary_language": "kotlin",
+  "stack": [
+    "kotlin",
+    "jetpack-compose",
+    "material-3",
+    "room-sqlite",
+    "okhttp",
+    "moshi",
+    "camerax",
+    "mlkit-offline",
+    "zxing",
+    "mcp-2025-03-26"
+  ],
+  "runtime": {
+    "platform": "android",
+    "compile_sdk": 37,
+    "target_sdk": 37,
+    "min_sdk": 24,
+    "agp": "9.1.1",
+    "kotlin": "2.4.21",
+    "ksp": "2.3.14",
+    "room_schema_version": 18,
+    "gradle_ci": "9.9.4",
+    "gradle_wrapper_local": "9.3.1"
+  },
+  "agent_hub": {
+    "compatible": true,
+    "role": "client_reference",
+    "min_hub_version": "1.7.0",
+    "protocol_version": "2025-03-26",
+    "embedded_mcp_server": false,
+    "sync_contract_slug": "cross-app-vfs-sync-and-revocable-share-contract",
+    "fetch_safety_slug": "allowlisted-readonly-repo-fetch-vs-open-url-proxy",
+    "adopted_features": [
+      "papihost_hub_digest",
+      "papihost_kb_adoption_status",
+      "papihost_workspace_vfs_changes",
+      "papihost_workspace_vfs_stat_batch",
+      "papihost_workspace_vfs_copy",
+      "papihost_workspace_share_create",
+      "papihost_workspace_share_list",
+      "papihost_workspace_share_revoke",
+      "tools_schema_hash"
+    ]
+  },
+  "entrypoints": {
+    "readme": "README.md",
+    "agent_spec": "docs/AGENTS.md",
+    "compatibility_guide": "docs/AGENT_HUB_COMPATIBILITY.md",
+    "developer_guide": "docs/DEVELOPER_GUIDE.md",
+    "user_guide": "docs/USER_GUIDE.md",
+    "ci_workflows": [
+      ".github/workflows/build-apk.yml"
+    ]
+  },
+  "docs_index": [
+    {
+      "path": "README.md",
+      "doc_type": "overview",
+      "title": "Project Overview & Feature Summary"
+    },
+    {
+      "path": "docs/AGENTS.md",
+      "doc_type": "agent_contract",
+      "title": "Authoritative AI Agent Specification & Invariants"
+    },
+    {
+      "path": "docs/AGENT_HUB_COMPATIBILITY.md",
+      "doc_type": "agent_hub_guide",
+      "title": "Agent Hub Repository Compatibility Guide"
+    },
+    {
+      "path": "docs/DEVELOPER_GUIDE.md",
+      "doc_type": "architecture",
+      "title": "Developer Guide, Build & APK Optimization"
+    },
+    {
+      "path": "docs/USER_GUIDE.md",
+      "doc_type": "user_guide",
+      "title": "User Guide & Tablet APK Install"
+    },
+    {
+      "path": "docs/PAPIHOST_HUB_MINI_APP_PLAN.md",
+      "doc_type": "integration_plan",
+      "title": "PapiHost Hub Mini-App Plan & Integration Guide"
+    },
+    {
+      "path": "docs/PAPIHOST_SYNC_AND_SHARING_PLAN.md",
+      "doc_type": "sync_contract",
+      "title": "Cloud Sync, Safe Offload & Sharing Plan"
+    },
+    {
+      "path": "docs/MCP_SERVERS_PLAN.md",
+      "doc_type": "architecture",
+      "title": "MCP Servers Client Architecture & Security"
+    },
+    {
+      "path": "docs/MULTI_USER_WORKSPACE_PLAN.md",
+      "doc_type": "architecture",
+      "title": "Local Multi-User & Multi-Workspace Architecture"
+    },
+    {
+      "path": "docs/BROWSER_MINI_APP_PLAN.md",
+      "doc_type": "architecture",
+      "title": "Browser Mini-App Architecture & Security"
+    },
+    {
+      "path": "docs/BROWSER_AUTOMATION_PLAN.md",
+      "doc_type": "architecture",
+      "title": "Browser Automation Architecture"
+    },
+    {
+      "path": "docs/FRAME_PIPELINE_PLAN.md",
+      "doc_type": "architecture",
+      "title": "Smart Capture Frame Pipeline Plan"
+    },
+    {
+      "path": "docs/SLIDE_HIERARCHY_PLAN.md",
+      "doc_type": "architecture",
+      "title": "Slide Outline Hierarchy Plan"
+    },
+    {
+      "path": "docs/SUBJECT_CUTOUTS_PLAN.md",
+      "doc_type": "architecture",
+      "title": "Subject Cutouts Pipeline Plan"
+    },
+    {
+      "path": "docs/COST_ANALYSIS.md",
+      "doc_type": "operations",
+      "title": "AI Cost Analysis & Token Guardrails"
+    },
+    {
+      "path": "docs/PATCH_STRATEGY.md",
+      "doc_type": "operations",
+      "title": "Patch Strategy"
+    }
+  ],
+  "security_invariants": [
+    "no_hardcoded_secrets_or_tokens",
+    "zero_broad_storage_permissions",
+    "android_keystore_vault_with_backup_exclusions",
+    "https_only_presigned_transfers_no_auth_passthrough",
+    "block_loopback_private_metadata_redirect_targets",
+    "strict_local_input_schema_validation",
+    "safe_mode_confirmation_and_secret_scan_before_upload",
+    "sha256_etag_match_and_lock_check_before_offload"
+  ],
+  "verification_commands": {
+    "targeted_unit_tests": "./gradlew :app:testDebugUnitTest --tests \"com.example.papihost.PapiHostAndSyncTest\" --tests \"com.example.mcp.*\"",
+    "ci_build": ".github/workflows/build-apk.yml"
+  },
+  "data_schemas": {
+    "room_database": "MobantDatabase (version 18)",
+    "sync_index_sidecar": "mobant_sync_index.json",
+    "sync_meta_sidecar": "mobant_sync_meta.json",
+    "qr_artifact": "mobant.qr.v1",
+    "cropped_zones_archive": "mobant.cropped_zones/v1",
+    "subject_cutouts_archive": "mobant.subject_cutouts/v1"
+  },
+  "limitations": [
+    "No embedded public inbound MCP server inside the Android APK; uses GitHub + Agent Hub hub-and-spoke discovery.",
+    "Local multi-user profiles provide workspace isolation rather than OS-level multi-tenant security."
+  ],
+  "updated_at": "2027-01-01"
+}

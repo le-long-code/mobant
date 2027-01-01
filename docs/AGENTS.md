@@ -14,6 +14,7 @@ This document is the authoritative contract for AI coding agents (including Goog
 - **Local Wrapper Note:** Keep `gradle/wrapper/gradle-wrapper.properties` at `9.3.1` inside AI Studio so builds use the pre-cached container distribution; CI pins `gradle-version: "9.9.4"` in `.github/workflows/build-apk.yml`.
 - **UI Framework:** Jetpack Compose + Material 3 + `MobantTheme` (Studio Command Deck palette; bundled local fonts `Space Grotesk`, `Plus Jakarta Sans`, `JetBrains Mono` in `res/font/`)
 - **Registered Mini-Apps (`MiniAppId`):** `HUB`, `CAMERA`, `FILES`, `IMAGE_EDITOR`, `PDF_EDITOR`, `TEXT_EDITOR`, `REMOTE_SERVERS`, `MCP_SERVERS`, `PAPIHOST_HUB`, `TUTORIALS`, `BROWSER`, `UPDATES`, `DOCS`, `PROFILE_SETTINGS`
+- **Agent Hub Repo Manifest:** Keep root `project-manifest.json` (`schema_version: "1.0"`) and `docs/AGENT_HUB_COMPATIBILITY.md` in sync whenever Room schema, toolchain, CI workflows, or `docs/*.md` entrypoints change.
 
 ---
 
