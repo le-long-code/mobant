@@ -2,6 +2,8 @@ package com.example.data.sync
 
 import com.example.data.mcp.McpUrlAndSecurityValidator
 import com.example.data.mcp.McpValidationResult
+import com.example.data.papihost.PapiHostActiveShare
+import com.example.data.papihost.PapiHostVfsChangeEvent
 import com.example.data.papihost.PapiHostVfsEntry
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
@@ -25,6 +27,8 @@ import okhttp3.RequestBody.Companion.asRequestBody
 object PapiHostSyncEngine {
 
     const val INDEX_FILE_NAME = "mobant_sync_index.json"
+    const val META_FILE_NAME = "mobant_sync_meta.json"
+    const val SHARED_PREFIX = "mobant/shared/"
     const val TEXT_BATCH_THRESHOLD_BYTES = 256L * 1024L
 
     private val EXCLUDED_NAME_FRAGMENTS = listOf(
@@ -40,6 +44,8 @@ object PapiHostSyncEngine {
     private val moshi = Moshi.Builder().build()
     private val entryListType = Types.newParameterizedType(List::class.java, Map::class.java)
     private val entryListAdapter = moshi.adapter<List<Map<String, Any?>>>(entryListType)
+    private val mapType = Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
+    private val mapAdapter = moshi.adapter<Map<String, Any?>>(mapType)
 
     // Presigned client never forwards Authorization headers and disables redirects for safety.
     private val presignClient: OkHttpClient by lazy {
@@ -62,7 +68,40 @@ object PapiHostSyncEngine {
         val safeId = shareId.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "").ifBlank { "share" }
         val safeName = sanitizeRelativePath(fileName).substringAfterLast('/')
             .ifBlank { "artifact.bin" }
-        return "mobant/shared/$safeId/$safeName"
+        return "$SHARED_PREFIX$safeId/$safeName"
+    }
+
+    /**
+     * Strict guard ensuring early share revocation only ever deletes files under `mobant/shared/`,
+     * never original workspace files.
+     */
+    fun isRevocableSharePath(remotePath: String): Boolean {
+        val normalized = remotePath.replace('\\', '/').trim()
+        if (!normalized.startsWith(SHARED_PREFIX)) return false
+        val segments = normalized.split('/')
+        return segments.size >= 4 && segments.none { it.isEmpty() || it == "." || it == ".." }
+    }
+
+    fun applyDeltaChanges(
+        currentRemote: List<PapiHostVfsEntry>,
+        changes: List<PapiHostVfsChangeEvent>,
+    ): List<PapiHostVfsEntry> {
+        val merged = linkedMapOf<String, PapiHostVfsEntry>()
+        currentRemote.forEach { merged[it.path] = it }
+        changes.forEach { evt ->
+            if (evt.isDelete) {
+                merged.remove(evt.path)
+            } else {
+                merged[evt.path] = PapiHostVfsEntry(
+                    path = evt.path,
+                    sizeBytes = evt.sizeBytes,
+                    sha256 = evt.sha256.lowercase(),
+                    mimeType = evt.mimeType,
+                    mtime = evt.mtime,
+                )
+            }
+        }
+        return merged.values.toList()
     }
 
     fun sanitizeRelativePath(raw: String): String =
@@ -314,6 +353,86 @@ object PapiHostSyncEngine {
         }
         return out
     }
+
+    fun encodeMetaJson(meta: PapiHostSyncMetadata): String {
+        val remoteRows = meta.cachedRemoteEntries.map { e ->
+            mapOf(
+                "path" to e.path,
+                "sizeBytes" to e.sizeBytes,
+                "sha256" to e.sha256,
+                "mimeType" to e.mimeType,
+                "mtime" to e.mtime,
+                "expiresAt" to e.expiresAt,
+            )
+        }
+        val shareRows = meta.activeShares.map { s ->
+            mapOf(
+                "shareId" to s.shareId,
+                "fileName" to s.fileName,
+                "remotePath" to s.remotePath,
+                "originalRemotePath" to s.originalRemotePath,
+                "url" to s.url,
+                "ttlSeconds" to s.ttlSeconds,
+                "expiresAt" to s.expiresAt,
+                "createdAtEpochMs" to s.createdAtEpochMs,
+                "isRevocableCopy" to s.isRevocableCopy,
+            )
+        }
+        val payload = linkedMapOf<String, Any?>(
+            "lastVfsCursor" to meta.lastVfsCursor,
+            "cachedRemoteEntries" to remoteRows,
+            "activeShares" to shareRows,
+            "schemaHashesByServerKey" to meta.schemaHashesByServerKey,
+        )
+        return mapAdapter.toJson(payload)
+    }
+
+    fun parseMetaJson(rawJson: String?): PapiHostSyncMetadata {
+        if (rawJson.isNullOrBlank()) return PapiHostSyncMetadata()
+        val map = runCatching { mapAdapter.fromJson(rawJson) }.getOrNull() ?: return PapiHostSyncMetadata()
+        val cursor = (map["lastVfsCursor"] as? String)?.takeIf(String::isNotBlank)
+        val remoteEntries = (map["cachedRemoteEntries"] as? List<*>).orEmpty().mapNotNull { item ->
+            val row = item as? Map<*, *> ?: return@mapNotNull null
+            val path = (row["path"] as? String)?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+            PapiHostVfsEntry(
+                path = path,
+                sizeBytes = (row["sizeBytes"] as? Number)?.toLong() ?: 0L,
+                sha256 = (row["sha256"] as? String).orEmpty(),
+                mimeType = (row["mimeType"] as? String).orEmpty(),
+                mtime = (row["mtime"] as? String).orEmpty(),
+                expiresAt = (row["expiresAt"] as? String)?.takeIf(String::isNotBlank),
+            )
+        }
+        val shares = (map["activeShares"] as? List<*>).orEmpty().mapNotNull { item ->
+            val row = item as? Map<*, *> ?: return@mapNotNull null
+            val remotePath = (row["remotePath"] as? String)?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+            val shareId = (row["shareId"] as? String)?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+            PapiHostActiveShare(
+                shareId = shareId,
+                fileName = (row["fileName"] as? String).orEmpty(),
+                remotePath = remotePath,
+                originalRemotePath = (row["originalRemotePath"] as? String).orEmpty(),
+                url = (row["url"] as? String).orEmpty(),
+                ttlSeconds = (row["ttlSeconds"] as? Number)?.toInt() ?: 3600,
+                expiresAt = (row["expiresAt"] as? String)?.takeIf(String::isNotBlank),
+                createdAtEpochMs = (row["createdAtEpochMs"] as? Number)?.toLong() ?: 0L,
+                isRevocableCopy = row["isRevocableCopy"] as? Boolean ?: false,
+            )
+        }
+        val hashes = (map["schemaHashesByServerKey"] as? Map<*, *>).orEmpty()
+            .mapNotNull { (k, v) ->
+                val key = k?.toString()?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+                val hash = (v as? String)?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+                key to hash
+            }
+            .toMap()
+        return PapiHostSyncMetadata(
+            lastVfsCursor = cursor,
+            cachedRemoteEntries = remoteEntries,
+            activeShares = shares,
+            schemaHashesByServerKey = hashes,
+        )
+    }
 }
 
 /**
@@ -346,4 +465,44 @@ class PapiHostSyncIndexStore(
             tmp.delete()
         }
     }
+}
+
+/**
+ * Atomic sidecar JSON store for delta sync cursor, cached remote VFS snapshot,
+ * active revocable shares, and server `tools_schema_hash` baselines.
+ */
+class PapiHostSyncMetaStore(
+    private val workspaceRootProvider: () -> File,
+) {
+    private val lock = Any()
+
+    fun load(): PapiHostSyncMetadata = synchronized(lock) {
+        val file = File(workspaceRootProvider(), PapiHostSyncEngine.META_FILE_NAME)
+        if (!file.exists()) return PapiHostSyncMetadata()
+        runCatching { PapiHostSyncEngine.parseMetaJson(file.readText(Charsets.UTF_8)) }
+            .getOrDefault(PapiHostSyncMetadata())
+    }
+
+    fun save(meta: PapiHostSyncMetadata) = synchronized(lock) {
+        val root = workspaceRootProvider()
+        if (!root.exists()) root.mkdirs()
+        val target = File(root, PapiHostSyncEngine.META_FILE_NAME)
+        val tmp = File(root, "${PapiHostSyncEngine.META_FILE_NAME}.tmp")
+        val bytes = PapiHostSyncEngine.encodeMetaJson(meta).toByteArray(Charsets.UTF_8)
+        tmp.outputStream().use { out ->
+            out.write(bytes)
+            out.fd.sync()
+        }
+        if (!tmp.renameTo(target)) {
+            tmp.copyTo(target, overwrite = true)
+            tmp.delete()
+        }
+    }
+
+    fun update(transform: (PapiHostSyncMetadata) -> PapiHostSyncMetadata): PapiHostSyncMetadata =
+        synchronized(lock) {
+            val next = transform(load())
+            save(next)
+            next
+        }
 }

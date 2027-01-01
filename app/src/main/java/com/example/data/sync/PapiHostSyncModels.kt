@@ -82,3 +82,11 @@ sealed interface OffloadEligibility {
     data object Eligible : OffloadEligibility
     data class Denied(val reason: String) : OffloadEligibility
 }
+
+@Immutable
+data class PapiHostSyncMetadata(
+    val lastVfsCursor: String? = null,
+    val cachedRemoteEntries: List<com.example.data.papihost.PapiHostVfsEntry> = emptyList(),
+    val activeShares: List<com.example.data.papihost.PapiHostActiveShare> = emptyList(),
+    val schemaHashesByServerKey: Map<String, String> = emptyMap(),
+)

@@ -91,6 +91,7 @@ data class PapiHostHubDigest(
     val recentStandards: List<PapiHostKbStandard> = emptyList(),
     val pendingReviewCount: Int = 0,
     val generatedAt: String = "",
+    val toolsSchemaHash: String? = null,
 )
 
 @Immutable
@@ -127,4 +128,59 @@ data class PapiHostSchemaCheck(
                 add("Missing required: ${missingRequiredKeys.joinToString(", ")}")
             }
         }.joinToString(" · ")
+}
+
+@Immutable
+data class PapiHostVfsChangeEvent(
+    val path: String,
+    val action: String, // "upsert" | "delete"
+    val sizeBytes: Long = 0L,
+    val sha256: String = "",
+    val mimeType: String = "",
+    val mtime: String = "",
+    val cursor: String? = null,
+) {
+    val isDelete: Boolean
+        get() = action.equals("delete", ignoreCase = true) ||
+            action.equals("deleted", ignoreCase = true) ||
+            action.equals("remove", ignoreCase = true) ||
+            action.equals("removed", ignoreCase = true)
+}
+
+@Immutable
+data class PapiHostVfsChangesResult(
+    val changes: List<PapiHostVfsChangeEvent> = emptyList(),
+    val nextCursor: String? = null,
+    val hasMore: Boolean = false,
+)
+
+@Immutable
+data class PapiHostActiveShare(
+    val shareId: String,
+    val fileName: String,
+    val remotePath: String,
+    val originalRemotePath: String = "",
+    val url: String = "",
+    val ttlSeconds: Int = 3600,
+    val expiresAt: String? = null,
+    val createdAtEpochMs: Long = 0L,
+    val isRevocableCopy: Boolean = false,
+)
+
+@Immutable
+data class PapiHostSchemaDriftState(
+    val cachedHash: String = "",
+    val remoteHash: String = "",
+    val checkedAtEpochMs: Long = 0L,
+) {
+    val isDrifted: Boolean
+        get() = cachedHash.isNotBlank() &&
+            remoteHash.isNotBlank() &&
+            !cachedHash.equals(remoteHash, ignoreCase = true)
+
+    val shortRemoteHash: String
+        get() = remoteHash.take(8)
+
+    val shortCachedHash: String
+        get() = cachedHash.take(8)
 }

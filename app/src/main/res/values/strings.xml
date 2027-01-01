@@ -317,4 +317,11 @@
     <string name="papihost_open_browser">Open in Browser</string>
     <string name="papihost_send_email_share">Email via MCP</string>
     <string name="papihost_community_notice">Community draft — verify before adopting in production.</string>
+    <string name="papihost_schema_drift_title">Server tool schema updated</string>
+    <string name="papihost_sync_tools">Refresh Tools</string>
+    <string name="papihost_full_rescan">Full Rescan</string>
+    <string name="papihost_verify_etags">Verify ETags</string>
+    <string name="papihost_revoke_share">Revoke</string>
+    <string name="papihost_active_shares_title">Active Revocable Shares</string>
+    <string name="papihost_revoke_share_title">Revoke shared copy?</string>
 </resources>

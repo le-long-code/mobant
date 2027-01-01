@@ -22,12 +22,17 @@ object PapiHostParsers {
     const val TOOL_FEATURES_REQUEST = "papihost_features_request"
     const val TOOL_VFS_LIST = "papihost_workspace_vfs_list"
     const val TOOL_VFS_STAT = "papihost_workspace_vfs_stat"
+    const val TOOL_VFS_CHANGES = "papihost_workspace_vfs_changes"
+    const val TOOL_VFS_BATCH_STAT = "papihost_workspace_vfs_batch_stat"
+    const val TOOL_VFS_COPY = "papihost_workspace_vfs_copy"
     const val TOOL_VFS_WRITE_BATCH = "papihost_workspace_vfs_write_batch"
     const val TOOL_VFS_PRESIGN_UPLOAD = "papihost_workspace_vfs_presign_upload"
     const val TOOL_VFS_PRESIGN_DOWNLOAD = "papihost_workspace_vfs_presign_download"
     const val TOOL_VFS_DELETE = "papihost_workspace_vfs_delete"
     const val TOOL_FORMS_VALIDATE = "papihost_forms_validate"
     const val TOOL_PLUGINS_VALIDATE = "papihost_plugins_validate"
+    const val RESOURCE_HEALTH = "mcp://health"
+    const val RESOURCE_QUOTAS = "mcp://quotas"
 
     private val SIGNATURE_TOOLS = setOf(TOOL_WHOAMI, TOOL_HUB_DIGEST, TOOL_KB_SEARCH, TOOL_VFS_LIST)
 
@@ -118,6 +123,7 @@ object PapiHostParsers {
             recentStandards = recentStandards,
             pendingReviewCount = pendingCount,
             generatedAt = map.str("generated_at"),
+            toolsSchemaHash = parseToolsSchemaHash(rawJson),
         )
     }
 
@@ -164,6 +170,92 @@ object PapiHostParsers {
         if (map["exists"] == false) return null
         val target = (map["entry"] as? Map<*, *>) ?: (map["file"] as? Map<*, *>) ?: map
         return parseVfsEntryMap(target)
+    }
+
+    fun parseVfsBatchStat(rawJson: String): Map<String, PapiHostVfsEntry> {
+        val map = McpJsonRpcCodec.parseObjectMap(rawJson) ?: return emptyMap()
+        val out = linkedMapOf<String, PapiHostVfsEntry>()
+        val rawList = (map["entries"] ?: map["items"] ?: map["stats"] ?: map["results"])
+        when (rawList) {
+            is List<*> -> rawList.forEach { item ->
+                val obj = item as? Map<*, *> ?: return@forEach
+                if (obj["exists"] == false) return@forEach
+                val entry = parseVfsEntryMap(obj) ?: return@forEach
+                out[entry.path] = entry
+            }
+            is Map<*, *> -> rawList.forEach { (k, v) ->
+                val pathKey = k?.toString()?.takeIf(String::isNotBlank) ?: return@forEach
+                val obj = v as? Map<*, *> ?: return@forEach
+                if (obj["exists"] == false) return@forEach
+                val merged = parseVfsEntryMap(obj)
+                if (merged != null) {
+                    out[merged.path] = merged
+                } else {
+                    out[pathKey] = PapiHostVfsEntry(
+                        path = pathKey,
+                        sizeBytes = (obj["size"] as? Number)?.toLong() ?: (obj["size_bytes"] as? Number)?.toLong() ?: 0L,
+                        sha256 = obj.str("sha256").ifBlank { obj.str("etag") }.trim('"').lowercase(),
+                        mimeType = obj.str("mime_type"),
+                        mtime = obj.str("mtime").ifBlank { obj.str("updated_at") },
+                        expiresAt = (obj["expires_at"] as? String)?.takeIf(String::isNotBlank),
+                    )
+                }
+            }
+        }
+        return out
+    }
+
+    fun parseVfsChanges(rawJson: String): PapiHostVfsChangesResult? {
+        val map = McpJsonRpcCodec.parseObjectMap(rawJson) ?: return null
+        val rawEvents = (map["changes"] ?: map["events"] ?: map["items"] ?: map["entries"]) as? List<*>
+            ?: return null
+        val events = rawEvents.mapNotNull { item ->
+            val obj = item as? Map<*, *> ?: return@mapNotNull null
+            val path = obj.str("path").ifBlank { obj.str("name") }
+            if (path.isBlank()) return@mapNotNull null
+            val action = obj.str("action")
+                .ifBlank { obj.str("op") }
+                .ifBlank { obj.str("type") }
+                .ifBlank { if (obj["deleted"] == true || obj["exists"] == false) "delete" else "upsert" }
+            PapiHostVfsChangeEvent(
+                path = path,
+                action = action,
+                sizeBytes = (obj["size"] as? Number)?.toLong() ?: (obj["size_bytes"] as? Number)?.toLong() ?: 0L,
+                sha256 = obj.str("sha256").ifBlank { obj.str("etag") }.trim('"').lowercase(),
+                mimeType = obj.str("mime_type"),
+                mtime = obj.str("mtime").ifBlank { obj.str("updated_at") },
+                cursor = (obj["cursor"] as? String)?.takeIf(String::isNotBlank)
+                    ?: (obj["cursor"] as? Number)?.toString(),
+            )
+        }
+        val nextCursor = extractVfsCursor(rawJson) ?: events.lastOrNull()?.cursor
+        val hasMore = map["has_more"] as? Boolean ?: map["truncated"] as? Boolean ?: false
+        return PapiHostVfsChangesResult(
+            changes = events,
+            nextCursor = nextCursor,
+            hasMore = hasMore,
+        )
+    }
+
+    fun extractVfsCursor(rawJson: String): String? {
+        val map = McpJsonRpcCodec.parseObjectMap(rawJson) ?: return null
+        val raw = map["next_cursor"] ?: map["cursor"] ?: map["last_cursor"]
+        return when (raw) {
+            is String -> raw.trim().takeIf(String::isNotEmpty)
+            is Number -> raw.toLong().toString()
+            else -> null
+        }
+    }
+
+    fun parseToolsSchemaHash(rawJson: String): String? {
+        val map = McpJsonRpcCodec.parseObjectMap(rawJson) ?: return null
+        val direct = (map["tools_schema_hash"] as? String)?.trim()?.takeIf(String::isNotEmpty)
+        if (direct != null) return direct
+        val nestedHealth = map["health"] as? Map<*, *>
+        val fromHealth = (nestedHealth?.get("tools_schema_hash") as? String)?.trim()?.takeIf(String::isNotEmpty)
+        if (fromHealth != null) return fromHealth
+        val nestedSchema = map["schema"] as? Map<*, *>
+        return (nestedSchema?.get("tools_schema_hash") as? String)?.trim()?.takeIf(String::isNotEmpty)
     }
 
     fun parsePresignResult(rawJson: String, fallbackMethod: String = "PUT"): PapiHostPresignResult? {

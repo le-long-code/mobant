@@ -718,6 +718,51 @@ class McpServersController(
         }
     }
 
+    /**
+     * Reusable direct resource read for companion mini-apps (e.g., reading `mcp://health`
+     * to check `tools_schema_hash`). Reuses active transport, RBAC, and redacted logging.
+     */
+    suspend fun readResourceDirect(
+        server: McpServerEntity,
+        uri: String,
+    ): McpRepoResult<List<com.example.data.mcp.McpResourceContent>> {
+        val denial = repository.toolInvocationDenialReason(com.example.data.mcp.McpToolRisk.READ_ONLY)
+        if (denial != null) {
+            return McpRepoResult.Denied(denial)
+        }
+        val startMs = System.currentTimeMillis()
+        return try {
+            val transport = getOrCreateConnectedTransport(server)
+            val contents = transport.readResource(uri)
+            val durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+            val totalBytes = contents.sumOf { (it.text?.toByteArray(StandardCharsets.UTF_8)?.size ?: 0).toLong() }
+            repository.recordActivity(
+                server = server,
+                kind = McpActivityKind.RESOURCE_READ,
+                targetName = uri,
+                status = McpActivityStatus.SUCCESS,
+                durationMs = durationMs,
+                payloadSizeBytes = totalBytes,
+                summaryOrJson = "Read ${contents.size} item(s)",
+            )
+            McpRepoResult.Success(contents)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ex: Exception) {
+            val safeMsg = McpUrlAndSecurityValidator.redactSensitiveText(ex.message ?: "Failed to read $uri.")
+            repository.recordActivity(
+                server = server,
+                kind = McpActivityKind.RESOURCE_READ,
+                targetName = uri,
+                status = McpActivityStatus.FAILED,
+                durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L),
+                payloadSizeBytes = 0L,
+                summaryOrJson = safeMsg,
+            )
+            McpRepoResult.Error(safeMsg)
+        }
+    }
+
     private fun executeToolInvocation(server: McpServerEntity, tool: McpToolDefinition, argumentsJson: String) {
         activeRequestJob?.cancel()
         activeRequestJob = scope.launch {

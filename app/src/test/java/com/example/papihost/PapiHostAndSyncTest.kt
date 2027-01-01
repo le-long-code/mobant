@@ -258,4 +258,94 @@ class PapiHostAndSyncTest {
         }
         assertTrue(threw)
     }
+
+    @Test
+    fun v170DeltaSyncBatchStatSchemaHashAndRevocableShareWork() {
+        // tools_schema_hash extraction (flat digest & nested health)
+        assertEquals(
+            "4c7a96da1234",
+            PapiHostParsers.parseToolsSchemaHash("""{"counts":{},"tools_schema_hash":"4c7a96da1234"}"""),
+        )
+        assertEquals(
+            "deadbeef0001",
+            PapiHostParsers.parseToolsSchemaHash("""{"health":{"tools_schema_hash":"deadbeef0001"}}"""),
+        )
+        assertNull(PapiHostParsers.parseToolsSchemaHash("""{"counts":{}}"""))
+
+        val drift = com.example.data.papihost.PapiHostSchemaDriftState(
+            cachedHash = "aaaa1111bbbb",
+            remoteHash = "cccc2222dddd",
+        )
+        assertTrue(drift.isDrifted)
+        assertEquals("aaaa1111", drift.shortCachedHash)
+        assertEquals("cccc2222", drift.shortRemoteHash)
+
+        // parseVfsChanges + applyDeltaChanges
+        val changes = PapiHostParsers.parseVfsChanges(
+            """
+            {
+              "next_cursor": "cur_42",
+              "has_more": false,
+              "changes": [
+                {"path":"mobant/workspaces/w1/files/notes/a.md","action":"upsert","size_bytes":120,"sha256":"NEW_A"},
+                {"path":"mobant/workspaces/w1/files/notes/b.md","action":"delete"}
+              ]
+            }
+            """.trimIndent(),
+        )
+        assertNotNull(changes)
+        assertEquals("cur_42", changes?.nextCursor)
+        val merged = PapiHostSyncEngine.applyDeltaChanges(
+            currentRemote = listOf(
+                PapiHostVfsEntry("mobant/workspaces/w1/files/notes/a.md", 10L, "old_a"),
+                PapiHostVfsEntry("mobant/workspaces/w1/files/notes/b.md", 20L, "old_b"),
+                PapiHostVfsEntry("mobant/workspaces/w1/files/notes/c.md", 30L, "keep_c"),
+            ),
+            changes = changes!!.changes,
+        ).associateBy { it.path }
+        assertEquals(2, merged.size)
+        assertEquals("new_a", merged["mobant/workspaces/w1/files/notes/a.md"]?.sha256)
+        assertNull(merged["mobant/workspaces/w1/files/notes/b.md"])
+        assertEquals("keep_c", merged["mobant/workspaces/w1/files/notes/c.md"]?.sha256)
+
+        // parseVfsBatchStat (array and object map shapes)
+        val batchFromList = PapiHostParsers.parseVfsBatchStat(
+            """{"entries":[{"path":"p1","sha256":"h1","size_bytes":50},{"path":"p2","exists":false}]}""",
+        )
+        assertEquals(1, batchFromList.size)
+        assertEquals("h1", batchFromList["p1"]?.sha256)
+
+        val batchFromMap = PapiHostParsers.parseVfsBatchStat(
+            """{"results":{"p3":{"etag":"\"h3\"","size":99}}}""",
+        )
+        assertEquals("h3", batchFromMap["p3"]?.sha256)
+
+        // Revocable share path guard
+        assertTrue(PapiHostSyncEngine.isRevocableSharePath("mobant/shared/shr_123/report.pdf"))
+        assertFalse(PapiHostSyncEngine.isRevocableSharePath("mobant/workspaces/ws1/files/report.pdf"))
+        assertFalse(PapiHostSyncEngine.isRevocableSharePath("mobant/shared/shr_123/../secret.pdf"))
+
+        // Metadata JSON round-trip
+        val meta = com.example.data.sync.PapiHostSyncMetadata(
+            lastVfsCursor = "cur_99",
+            cachedRemoteEntries = listOf(PapiHostVfsEntry("mobant/workspaces/w1/files/a.md", 42L, "abc")),
+            activeShares = listOf(
+                com.example.data.papihost.PapiHostActiveShare(
+                    shareId = "shr_1",
+                    fileName = "a.md",
+                    remotePath = "mobant/shared/shr_1/a.md",
+                    originalRemotePath = "mobant/workspaces/w1/files/a.md",
+                    url = "https://applh.com/dl?sig=1",
+                    ttlSeconds = 3600,
+                    isRevocableCopy = true,
+                ),
+            ),
+            schemaHashesByServerKey = mapOf("1:https://applh.com/mcp" to "4c7a96da"),
+        )
+        val roundTripped = PapiHostSyncEngine.parseMetaJson(PapiHostSyncEngine.encodeMetaJson(meta))
+        assertEquals("cur_99", roundTripped.lastVfsCursor)
+        assertEquals(1, roundTripped.cachedRemoteEntries.size)
+        assertEquals("shr_1", roundTripped.activeShares.single().shareId)
+        assertEquals("4c7a96da", roundTripped.schemaHashesByServerKey["1:https://applh.com/mcp"])
+    }
 }

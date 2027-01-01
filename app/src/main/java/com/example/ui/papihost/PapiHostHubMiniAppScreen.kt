@@ -178,6 +178,7 @@ fun PapiHostHubMiniAppScreen(
                 state = hubState,
                 onRefresh = { controller.refreshOverview() },
                 onExportAgentsMd = { controller.exportAgentsMdBundle() },
+                onSyncToolsSchema = { controller.syncToolsAfterSchemaDrift() },
                 modifier = Modifier.weight(1f),
             )
             PapiHostHubTab.STANDARDS -> PapiHostStandardsTab(
@@ -200,10 +201,17 @@ fun PapiHostHubMiniAppScreen(
             PapiHostHubTab.SYNC -> PapiHostSyncTab(
                 state = hubState,
                 onRefreshPlan = controller::refreshSyncPlan,
+                onVerifyBatchStats = controller::verifySyncedBatchStats,
+                onSelectShareTtl = controller::updateShareTtlSeconds,
                 onUpload = controller::uploadPlanItem,
                 onRequestOffload = controller::requestOffload,
                 onDownload = controller::downloadStub,
                 onShareLink = controller::createShareLink,
+                onCopyShareUrl = { url ->
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Share Link", url))
+                },
+                onRequestRevokeShare = controller::requestRevokeShare,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -317,6 +325,32 @@ fun PapiHostHubMiniAppScreen(
         )
     }
 
+    // Revoke share confirmation dialog
+    hubState.pendingRevokeShare?.let { share ->
+        AlertDialog(
+            onDismissRequest = { controller.dismissRevokeShare() },
+            title = { Text(stringResource(R.string.papihost_revoke_share_title)) },
+            text = {
+                Text(
+                    "Delete the isolated shared copy ${share.remotePath}? The original workspace file stays intact.",
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { controller.confirmRevokeShare() },
+                    modifier = Modifier.testTag("papihost_confirm_revoke_share_button"),
+                ) {
+                    Text(stringResource(R.string.papihost_revoke_share))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { controller.dismissRevokeShare() }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
     // Signed share link dialog
     hubState.pendingShareLink?.let { share ->
         AlertDialog(
@@ -324,8 +358,9 @@ fun PapiHostHubMiniAppScreen(
             title = { Text("Signed Share Link Ready") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val modeLabel = if (share.isRevocableCopy) "Revocable shared copy" else "Direct link (expires automatically)"
                     Text(
-                        text = "${share.fileName} · Valid for ${share.ttlSeconds / 60} min (no MCP token exposed).",
+                        text = "${share.fileName} · Valid for ${share.ttlSeconds / 60} min · $modeLabel (no MCP token exposed).",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Surface(

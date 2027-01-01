@@ -278,12 +278,12 @@ class McpMigration16To17AndRepositoryTest {
         helper.writableDatabase.close()
 
         val upgraded = Room.databaseBuilder(context, MobantDatabase::class.java, dbName)
-            .addMigrations(MobantDatabase.MIGRATION_16_17)
+            .addMigrations(MobantDatabase.MIGRATION_16_17, MobantDatabase.MIGRATION_17_18)
             .allowMainThreadQueries()
             .build()
         db = upgraded
 
-        // Opening writableDatabase triggers Room schema validation against MIGRATION_16_17
+        // Opening writableDatabase triggers Room schema validation against MIGRATION_16_17 + MIGRATION_17_18
         val users = upgraded.localUserDao().getAllSync()
         assertEquals(1, users.size)
         assertEquals(SessionDefaults.DEFAULT_USER_NAME, users.first().displayName)

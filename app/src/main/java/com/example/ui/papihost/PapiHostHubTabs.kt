@@ -47,8 +47,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.papihost.PapiHostActiveShare
 import com.example.data.papihost.PapiHostFeatureItem
 import com.example.data.papihost.PapiHostKbStandard
+import com.example.data.sync.PapiHostSyncPolicy
 import com.example.data.sync.SyncPlanAction
 import com.example.data.sync.SyncPlanItem
 
@@ -58,6 +60,7 @@ fun PapiHostOverviewTab(
     state: PapiHostHubUiState,
     onRefresh: () -> Unit,
     onExportAgentsMd: () -> Unit,
+    onSyncToolsSchema: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(
@@ -152,6 +155,49 @@ fun PapiHostOverviewTab(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        state.schemaDrift?.let { drift ->
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (drift.isDrifted) {
+                            MaterialTheme.colorScheme.tertiaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = if (drift.isDrifted) {
+                                stringResource(R.string.papihost_schema_drift_title)
+                            } else {
+                                "Tool Schema In Sync"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = if (drift.isDrifted) {
+                                "Cached #${drift.shortCachedHash} → Remote #${drift.shortRemoteHash}. Refresh cached tools to avoid validation errors."
+                            } else {
+                                "Schema hash #${drift.shortRemoteHash} matches cached capabilities."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        if (drift.isDrifted) {
+                            Button(
+                                onClick = onSyncToolsSchema,
+                                modifier = Modifier.testTag("papihost_schema_refresh_button"),
+                            ) {
+                                Text(stringResource(R.string.papihost_sync_tools))
+                            }
                         }
                     }
                 }
@@ -312,11 +358,15 @@ fun PapiHostRoadmapTab(
 @Composable
 fun PapiHostSyncTab(
     state: PapiHostHubUiState,
-    onRefreshPlan: () -> Unit,
+    onRefreshPlan: (forceFull: Boolean) -> Unit,
+    onVerifyBatchStats: () -> Unit,
+    onSelectShareTtl: (Int) -> Unit,
     onUpload: (SyncPlanItem) -> Unit,
     onRequestOffload: (SyncPlanItem) -> Unit,
     onDownload: (SyncPlanItem) -> Unit,
     onShareLink: (SyncPlanItem) -> Unit,
+    onCopyShareUrl: (String) -> Unit,
+    onRequestRevokeShare: (PapiHostActiveShare) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -327,19 +377,46 @@ fun PapiHostSyncTab(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("Workspace Sync & Cloud Offload", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                val modeSuffix = if (state.lastSyncModeLabel.isNotBlank()) " · ${state.lastSyncModeLabel}" else ""
                 Text(
-                    text = "Smart cap: ${state.syncPolicy.maxFileBytes / (1024 * 1024)} MB · Raw videos stay local · SHA-256 verified before offload",
+                    text = "Cap: ${state.syncPolicy.maxFileBytes / (1024 * 1024)} MB · SHA-256 verified$modeSuffix",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Spacer(Modifier.width(8.dp))
             Button(
-                onClick = onRefreshPlan,
+                onClick = { onRefreshPlan(false) },
                 enabled = !state.isSyncingItem,
                 modifier = Modifier.testTag("papihost_sync_plan_button"),
             ) {
                 Text(stringResource(R.string.papihost_sync_now))
+            }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AssistChip(
+                onClick = { onRefreshPlan(true) },
+                enabled = !state.isSyncingItem,
+                label = { Text(stringResource(R.string.papihost_full_rescan)) },
+                modifier = Modifier.testTag("papihost_full_rescan_chip"),
+            )
+            AssistChip(
+                onClick = onVerifyBatchStats,
+                enabled = !state.isSyncingItem,
+                label = { Text(stringResource(R.string.papihost_verify_etags)) },
+                modifier = Modifier.testTag("papihost_verify_etags_chip"),
+            )
+            PapiHostSyncPolicy.SHARE_TTL_PRESETS_SECONDS.forEach { ttl ->
+                val label = when {
+                    ttl < 3600 -> "${ttl / 60}m"
+                    else -> "${ttl / 3600}h"
+                }
+                FilterChip(
+                    selected = state.selectedShareTtlSeconds == ttl,
+                    onClick = { onSelectShareTtl(ttl) },
+                    label = { Text("TTL $label") },
+                    modifier = Modifier.testTag("papihost_share_ttl_$ttl"),
+                )
             }
         }
         if (state.isSyncingItem) {
@@ -353,6 +430,46 @@ fun PapiHostSyncTab(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.weight(1f),
         ) {
+            if (state.activeShares.isNotEmpty()) {
+                item {
+                    Text(
+                        text = stringResource(R.string.papihost_active_shares_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                items(state.activeShares, key = { "share_${it.shareId}" }) { share ->
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                        modifier = Modifier.fillMaxWidth().testTag("papihost_active_share_${share.shareId}"),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(share.fileName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Text(
+                                    text = "TTL ${share.ttlSeconds / 60}m · ${share.expiresAt ?: "isolated shared copy"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (share.url.isNotBlank()) {
+                                    AssistChip(onClick = { onCopyShareUrl(share.url) }, label = { Text(stringResource(R.string.papihost_copy_share_link)) })
+                                }
+                                AssistChip(
+                                    onClick = { onRequestRevokeShare(share) },
+                                    label = { Text(stringResource(R.string.papihost_revoke_share)) },
+                                    modifier = Modifier.testTag("papihost_revoke_share_button"),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             if (state.syncPlan.isEmpty()) {
                 item {
                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {

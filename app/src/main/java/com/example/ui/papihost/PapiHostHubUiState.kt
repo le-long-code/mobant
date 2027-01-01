@@ -3,11 +3,13 @@ package com.example.ui.papihost
 import androidx.compose.runtime.Immutable
 import com.example.data.local.McpServerEntity
 import com.example.data.mcp.McpRateLimitStatus
+import com.example.data.papihost.PapiHostActiveShare
 import com.example.data.papihost.PapiHostAdoptionSummary
 import com.example.data.papihost.PapiHostFeatureItem
 import com.example.data.papihost.PapiHostHubDigest
 import com.example.data.papihost.PapiHostHubTab
 import com.example.data.papihost.PapiHostKbStandard
+import com.example.data.papihost.PapiHostSchemaDriftState
 import com.example.data.papihost.PapiHostWhoAmI
 import com.example.data.sync.PapiHostSyncEntry
 import com.example.data.sync.PapiHostSyncPolicy
@@ -20,6 +22,8 @@ data class PapiHostShareLinkState(
     val url: String,
     val ttlSeconds: Int,
     val expiresAt: String?,
+    val isRevocableCopy: Boolean = false,
+    val shareId: String? = null,
 )
 
 @Immutable
@@ -46,6 +50,12 @@ data class PapiHostHubUiState(
     val syncPlan: List<SyncPlanItem> = emptyList(),
     val isSyncingItem: Boolean = false,
     val activeSyncLabel: String = "",
+    val lastVfsCursor: String? = null,
+    val lastSyncModeLabel: String = "",
+    val schemaDrift: PapiHostSchemaDriftState? = null,
+    val selectedShareTtlSeconds: Int = PapiHostSyncPolicy.DEFAULT_SHARE_TTL_SECONDS,
+    val activeShares: List<PapiHostActiveShare> = emptyList(),
+    val pendingRevokeShare: PapiHostActiveShare? = null,
     val pendingShareLink: PapiHostShareLinkState? = null,
     val pendingUploadConfirm: SyncPlanItem? = null,
     val pendingUploadHasPotentialSecrets: Boolean = false,
