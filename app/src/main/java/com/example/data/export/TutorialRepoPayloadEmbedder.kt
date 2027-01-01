@@ -158,6 +158,9 @@ internal fun embedTutorialRepoPayload(
             level = step.level,
             outlineLevel = step.outlineLevel,
             isDivider = step.isDivider,
+            spatialDx = step.spatialDx,
+            spatialDy = step.spatialDy,
+            spatialDz = step.spatialDz,
         )
         TutorialRepoStepManifest(
             stepUid = step.stepUid,
@@ -187,6 +190,9 @@ internal fun embedTutorialRepoPayload(
             level = com.example.capture.SlideLevel.clamp(step.level),
             outlineLevel = com.example.capture.SlideOutline.clamp(step.outlineLevel),
             isDivider = step.isDivider,
+            spatialDx = com.example.capture.SlideSpatial.clamp(step.spatialDx),
+            spatialDy = com.example.capture.SlideSpatial.clamp(step.spatialDy),
+            spatialDz = com.example.capture.SlideSpatial.clamp(step.spatialDz),
         )
     }
 

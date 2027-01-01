@@ -403,6 +403,9 @@ class TutorialRepository(
         level: Int = step.level,
         outlineLevel: Int = step.outlineLevel,
         isDivider: Boolean = step.isDivider,
+        spatialDx: Int = step.spatialDx,
+        spatialDy: Int = step.spatialDy,
+        spatialDz: Int = step.spatialDz,
     ): TutorialStepEntity = withContext(Dispatchers.IO) {
         val updated = step.copy(
             stepTitle = stepTitle.trim().ifEmpty { "Step ${step.orderIndex + 1}" },
@@ -415,6 +418,9 @@ class TutorialRepository(
             level = com.example.capture.SlideLevel.clamp(level),
             outlineLevel = com.example.capture.SlideOutline.clamp(outlineLevel),
             isDivider = isDivider,
+            spatialDx = com.example.capture.SlideSpatial.clamp(spatialDx),
+            spatialDy = com.example.capture.SlideSpatial.clamp(spatialDy),
+            spatialDz = com.example.capture.SlideSpatial.clamp(spatialDz),
         )
         tutorialDao.updateStep(updated)
         tutorialDao.getProjectById(step.tutorialId)?.let { project ->
@@ -600,6 +606,26 @@ class TutorialRepository(
         isDivider = isDivider,
         touchParentProject = touchParentProject,
     )
+
+    suspend fun updateStepSpatialOffset(
+        tutorialId: Long,
+        stepId: Long,
+        dx: Int,
+        dy: Int,
+        dz: Int,
+        touchParentProject: Boolean = true,
+    ) = stepOpsDelegate.updateStepSpatialOffset(
+        tutorialId = tutorialId,
+        stepId = stepId,
+        dx = dx,
+        dy = dy,
+        dz = dz,
+        touchParentProject = touchParentProject,
+    )
+
+    suspend fun resetProjectSpatialOffsets(
+        tutorialId: Long,
+    ) = stepOpsDelegate.resetProjectSpatialOffsets(tutorialId)
 
     suspend fun moveStepSubtree(
         tutorialId: Long,

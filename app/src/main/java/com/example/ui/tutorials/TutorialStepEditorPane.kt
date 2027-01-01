@@ -58,6 +58,7 @@ import com.example.capture.SlideLevel
 import com.example.capture.SlideOutline
 import com.example.capture.SlideOutlineItem
 import com.example.capture.SlideOutlineTree
+import com.example.capture.SlideSpatial
 import com.example.capture.SubjectCutoutMath
 import com.example.data.local.TutorialStepEntity
 import com.example.ui.viewmodel.MobantViewModel
@@ -118,6 +119,9 @@ fun TutorialStepEditorPane(
     var levelDraft by remember(step.id, step.level) { mutableStateOf(SlideLevel.clamp(step.level)) }
     var outlineLevelDraft by remember(step.id, step.outlineLevel) { mutableIntStateOf(SlideOutline.clamp(step.outlineLevel)) }
     var isDividerDraft by remember(step.id, step.isDivider) { mutableStateOf(step.isDivider) }
+    var spatialDxDraft by remember(step.id, step.spatialDx) { mutableIntStateOf(SlideSpatial.clamp(step.spatialDx)) }
+    var spatialDyDraft by remember(step.id, step.spatialDy) { mutableIntStateOf(SlideSpatial.clamp(step.spatialDy)) }
+    var spatialDzDraft by remember(step.id, step.spatialDz) { mutableIntStateOf(SlideSpatial.clamp(step.spatialDz)) }
     var showDeleteBranchDialog by remember(step.id) { mutableStateOf(false) }
     val stepCutouts = remember(step.id, step.subjectCutoutsJson) {
         SubjectCutoutMath.decodeCutoutRecords(step.subjectCutoutsJson)
@@ -649,6 +653,27 @@ fun TutorialStepEditorPane(
                 } else {
                     null
                 },
+                spatialDxDraft = spatialDxDraft,
+                spatialDyDraft = spatialDyDraft,
+                spatialDzDraft = spatialDzDraft,
+                onSpatialPreviewChange = { nx, ny, nz ->
+                    spatialDxDraft = SlideSpatial.clamp(nx)
+                    spatialDyDraft = SlideSpatial.clamp(ny)
+                    spatialDzDraft = SlideSpatial.clamp(nz)
+                },
+                onSpatialCommit = { nx, ny, nz ->
+                    val cx = SlideSpatial.clamp(nx)
+                    val cy = SlideSpatial.clamp(ny)
+                    val cz = SlideSpatial.clamp(nz)
+                    spatialDxDraft = cx
+                    spatialDyDraft = cy
+                    spatialDzDraft = cz
+                    viewModel.updateTutorialStepSpatial(step, cx, cy, cz)
+                },
+                onOpenIn3D = {
+                    viewModel.selectTutorialStep(step.id)
+                    viewModel.openSlideshowIn3D()
+                },
                 onSaveStep = {
                     viewModel.saveTutorialStep(
                         step = step,
@@ -659,6 +684,9 @@ fun TutorialStepEditorPane(
                         level = levelDraft,
                         outlineLevel = outlineLevelDraft,
                         isDivider = isDividerDraft,
+                        spatialDx = spatialDxDraft,
+                        spatialDy = spatialDyDraft,
+                        spatialDz = spatialDzDraft,
                     )
                 },
                 freeZones = freeZonesDraft,

@@ -1,6 +1,7 @@
 package com.example.ui.tutorials
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -28,8 +29,10 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DocumentScanner
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -40,6 +43,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,6 +71,7 @@ import com.example.capture.SlideLevel
 import com.example.capture.SlideOutline
 import com.example.capture.SlideOutlineItem
 import com.example.capture.SlideOutlineTree
+import com.example.capture.SlideOverviewViewMode
 import com.example.data.local.TutorialStepEntity
 import java.io.File
 
@@ -86,9 +91,13 @@ fun SlideshowOverviewGridSheet(
     resolveImageFile: (String) -> File,
     onSelectSlide: (Int) -> Unit,
     onDismiss: () -> Unit,
+    initialViewMode: SlideOverviewViewMode = SlideOverviewViewMode.GRID,
+    onUpdateStepSpatial: ((TutorialStepEntity, Int, Int, Int) -> Unit)? = null,
+    onResetAllSpatialOffsets: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    var viewMode by remember(initialViewMode) { mutableStateOf(initialViewMode) }
     var searchQuery by remember { mutableStateOf("") }
     var activeFilter by remember { mutableStateOf(SlideshowOverviewFilter.ALL) }
     var levelMin by remember { mutableIntStateOf(SlideLevel.MIN) }
@@ -195,24 +204,88 @@ fun SlideshowOverviewGridSheet(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(
-                        onClick = {
-                            onSelectSlide(0)
-                            onDismiss()
-                        },
-                        modifier = Modifier.testTag("slideshow_overview_jump_first"),
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color.White.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
                     ) {
-                        Text(stringResource(R.string.slideshow_first_slide), color = MaterialTheme.colorScheme.primary)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                shape = RoundedCornerShape(9.dp),
+                                color = if (viewMode == SlideOverviewViewMode.GRID) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .clickable { viewMode = SlideOverviewViewMode.GRID }
+                                    .testTag("slideshow_overview_mode_grid"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Filled.GridView,
+                                        contentDescription = null,
+                                        tint = if (viewMode == SlideOverviewViewMode.GRID) MaterialTheme.colorScheme.onPrimary else Color.White.copy(alpha = 0.8f),
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.slide_3d_view_grid),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (viewMode == SlideOverviewViewMode.GRID) MaterialTheme.colorScheme.onPrimary else Color.White.copy(alpha = 0.8f),
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(9.dp),
+                                color = if (viewMode == SlideOverviewViewMode.SPACE_3D) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .clickable { viewMode = SlideOverviewViewMode.SPACE_3D }
+                                    .testTag("slideshow_overview_mode_3d"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Filled.ViewInAr,
+                                        contentDescription = null,
+                                        tint = if (viewMode == SlideOverviewViewMode.SPACE_3D) MaterialTheme.colorScheme.onPrimary else Color.White.copy(alpha = 0.8f),
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.slide_3d_view_3d),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (viewMode == SlideOverviewViewMode.SPACE_3D) MaterialTheme.colorScheme.onPrimary else Color.White.copy(alpha = 0.8f),
+                                    )
+                                }
+                            }
+                        }
                     }
-                    TextButton(
-                        onClick = {
-                            onSelectSlide(steps.lastIndex)
-                            onDismiss()
-                        },
-                        modifier = Modifier.testTag("slideshow_overview_jump_last"),
-                    ) {
-                        Text(stringResource(R.string.slideshow_last_slide), color = MaterialTheme.colorScheme.primary)
+                    if (viewMode == SlideOverviewViewMode.GRID) {
+                        TextButton(
+                            onClick = {
+                                onSelectSlide(0)
+                                onDismiss()
+                            },
+                            modifier = Modifier.testTag("slideshow_overview_jump_first"),
+                        ) {
+                            Text(stringResource(R.string.slideshow_first_slide), color = MaterialTheme.colorScheme.primary)
+                        }
+                        TextButton(
+                            onClick = {
+                                onSelectSlide(steps.lastIndex)
+                                onDismiss()
+                            },
+                            modifier = Modifier.testTag("slideshow_overview_jump_last"),
+                        ) {
+                            Text(stringResource(R.string.slideshow_last_slide), color = MaterialTheme.colorScheme.primary)
+                        }
                     }
                     IconButton(
                         onClick = onDismiss,
@@ -434,50 +507,75 @@ fun SlideshowOverviewGridSheet(
                 )
             }
 
-            if (visibleRows.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+            val matchedStepIds = remember(visibleRows) {
+                visibleRows.filter { !it.isContextOnly }.map { it.node.item.id }.toSet()
+            }
+            val filterOrScopeActive = isAnyFilterActive || validScopeUid != null
+            Crossfade(
+                targetState = viewMode,
+                label = "overview_view_mode",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            ) { mode ->
+                if (mode == SlideOverviewViewMode.SPACE_3D) {
+                    Slide3DViewerStage(
+                        steps = steps,
+                        outlineNodes = outlineNodes,
+                        matchedStepIds = matchedStepIds,
+                        isFilterActive = filterOrScopeActive,
+                        initialFocusIndex = currentIndex,
+                        cacheBustToken = cacheBustToken,
+                        resolveImageFile = resolveImageFile,
+                        onSelectSlide = { target ->
+                            onSelectSlide(target)
+                            onDismiss()
+                        },
+                        onUpdateStepSpatial = onUpdateStepSpatial,
+                        onResetAllSpatialOffsets = onResetAllSpatialOffsets,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else if (visibleRows.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = stringResource(R.string.slideshow_no_matching_slides),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.65f),
-                        )
-                        if (isAnyFilterActive || validScopeUid != null) {
-                            TextButton(
-                                onClick = {
-                                    searchQuery = ""
-                                    activeFilter = SlideshowOverviewFilter.ALL
-                                    levelMin = SlideLevel.MIN
-                                    levelMax = SlideLevel.MAX
-                                    selectedScopeUid = null
-                                },
-                                modifier = Modifier.testTag("slideshow_overview_reset_filters_button"),
-                            ) {
-                                Text("Reset Filters", color = MaterialTheme.colorScheme.primary)
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.slideshow_no_matching_slides),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White.copy(alpha = 0.65f),
+                            )
+                            if (filterOrScopeActive) {
+                                TextButton(
+                                    onClick = {
+                                        searchQuery = ""
+                                        activeFilter = SlideshowOverviewFilter.ALL
+                                        levelMin = SlideLevel.MIN
+                                        levelMax = SlideLevel.MAX
+                                        selectedScopeUid = null
+                                    },
+                                    modifier = Modifier.testTag("slideshow_overview_reset_filters_button"),
+                                ) {
+                                    Text("Reset Filters", color = MaterialTheme.colorScheme.primary)
+                                }
                             }
                         }
                     }
-                }
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 136.dp),
-                    state = gridState,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(bottom = 12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .testTag("slideshow_overview_grid"),
-                ) {
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minSize = 136.dp),
+                        state = gridState,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(bottom = 12.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("slideshow_overview_grid"),
+                    ) {
                     items(visibleRows, key = { it.node.item.uid }) { row ->
                         val node = row.node
                         val index = node.index
@@ -646,6 +744,7 @@ fun SlideshowOverviewGridSheet(
                             }
                         }
                     }
+                }
                 }
             }
         }

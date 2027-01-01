@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.ViewCarousel
+import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.ZoomOutMap
@@ -343,6 +344,7 @@ internal fun SlideshowTopHud(
     onToggleFilmstrip: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onOpenOverview: () -> Unit,
+    onOpen3D: (() -> Unit)? = null,
     canManageZones: Boolean = false,
     isEditingFreeZones: Boolean = false,
     onToggleManageZones: () -> Unit = {},
@@ -418,6 +420,20 @@ internal fun SlideshowTopHud(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                                 maxLines = 1,
+                            )
+                        }
+                    }
+
+                    if (onOpen3D != null) {
+                        IconButton(
+                            onClick = onOpen3D,
+                            modifier = Modifier.testTag("slideshow_open_3d_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ViewInAr,
+                                contentDescription = stringResource(R.string.slide_3d_open_cd),
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(19.dp),
                             )
                         }
                     }

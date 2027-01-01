@@ -501,6 +501,9 @@ class TutorialExporter(
                     appendLine("- **Role:** Chapter Divider")
                 }
                 appendLine("- **Level:** ${SlideLevel.clamp(step.level)}/100")
+                if (!com.example.capture.SlideSpatial.isDefault(step.spatialDx, step.spatialDy, step.spatialDz)) {
+                    appendLine("- **3D Offset:** `${com.example.capture.SlideSpatial.formatCompact(step.spatialDx, step.spatialDy, step.spatialDz)}`")
+                }
                 appendLine()
                 if (step.actionInstruction.isNotBlank()) {
                     appendLine(step.actionInstruction.trim())

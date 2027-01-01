@@ -169,6 +169,9 @@ internal class TutorialPdfRepoDelegate(
                         level = SlideLevel.clamp(item.level),
                         outlineLevel = SlideOutline.clamp(item.outlineLevel),
                         isDivider = item.isDivider,
+                        spatialDx = com.example.capture.SlideSpatial.clamp(item.spatialDx),
+                        spatialDy = com.example.capture.SlideSpatial.clamp(item.spatialDy),
+                        spatialDz = com.example.capture.SlideSpatial.clamp(item.spatialDz),
                         sourceContentHash = item.assetSha256,
                     )
                     tutorialDao.updateStep(updated)
@@ -194,6 +197,9 @@ internal class TutorialPdfRepoDelegate(
                         level = SlideLevel.clamp(item.level),
                         outlineLevel = SlideOutline.clamp(item.outlineLevel),
                         isDivider = item.isDivider,
+                        spatialDx = com.example.capture.SlideSpatial.clamp(item.spatialDx),
+                        spatialDy = com.example.capture.SlideSpatial.clamp(item.spatialDy),
+                        spatialDz = com.example.capture.SlideSpatial.clamp(item.spatialDz),
                         stepUid = item.stepUid,
                         sourceContentHash = item.assetSha256,
                     )
@@ -243,6 +249,9 @@ internal class TutorialPdfRepoDelegate(
                     level = SlideLevel.clamp(item.level),
                     outlineLevel = SlideOutline.clamp(item.outlineLevel),
                     isDivider = item.isDivider,
+                    spatialDx = com.example.capture.SlideSpatial.clamp(item.spatialDx),
+                    spatialDy = com.example.capture.SlideSpatial.clamp(item.spatialDy),
+                    spatialDz = com.example.capture.SlideSpatial.clamp(item.spatialDz),
                     stepUid = stepUidToUse,
                     sourceContentHash = item.assetSha256,
                 )

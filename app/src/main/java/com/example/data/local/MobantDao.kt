@@ -197,6 +197,12 @@ interface TutorialDao {
     @Query("UPDATE tutorial_steps SET outlineLevel = :outlineLevel, isDivider = :isDivider WHERE id = :stepId")
     suspend fun updateStepOutline(stepId: Long, outlineLevel: Int, isDivider: Boolean)
 
+    @Query("UPDATE tutorial_steps SET spatialDx = :dx, spatialDy = :dy, spatialDz = :dz WHERE id = :stepId")
+    suspend fun updateStepSpatialOffset(stepId: Long, dx: Int, dy: Int, dz: Int)
+
+    @Query("UPDATE tutorial_steps SET spatialDx = 0, spatialDy = 0, spatialDz = 0 WHERE tutorialId = :tutorialId")
+    suspend fun resetProjectSpatialOffsets(tutorialId: Long)
+
     @Query("UPDATE tutorial_steps SET subjectCutoutsJson = :cutoutsJson, subjectCutoutStatus = :status WHERE id = :stepId")
     suspend fun updateStepSubjectCutouts(stepId: Long, cutoutsJson: String, status: String)
 }

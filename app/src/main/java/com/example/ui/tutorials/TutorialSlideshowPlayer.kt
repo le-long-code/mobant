@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.capture.FreeZoneManager
+import com.example.capture.SlideOverviewViewMode
 import com.example.data.local.TutorialProjectEntity
 import com.example.data.local.TutorialStepEntity
 import java.io.File
@@ -69,6 +70,9 @@ fun TutorialSlideshowPlayer(
     onUpdateStepSafeZones: ((TutorialStepEntity, NormalizedFocusRect?, List<NormalizedFocusRect>) -> Unit)? = null,
     onDetectStepSafeZones: ((TutorialStepEntity) -> Unit)? = null,
     onCropStepBorders: ((TutorialStepEntity) -> Unit)? = null,
+    initialOverview3D: Boolean = false,
+    onUpdateStepSpatial: ((TutorialStepEntity, Int, Int, Int) -> Unit)? = null,
+    onResetAllSpatialOffsets: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val includedSteps = remember(steps) {
@@ -86,7 +90,10 @@ fun TutorialSlideshowPlayer(
     val focusRequester = remember { FocusRequester() }
 
     var overlayVisible by remember { mutableStateOf(true) }
-    var overviewOpen by remember { mutableStateOf(false) }
+    var overviewOpen by remember(initialOverview3D) { mutableStateOf(initialOverview3D) }
+    var overviewViewMode by remember(initialOverview3D) {
+        mutableStateOf(if (initialOverview3D) SlideOverviewViewMode.SPACE_3D else SlideOverviewViewMode.GRID)
+    }
     var showFilmstrip by rememberSaveable { mutableStateOf(includedSteps.size >= 3) }
     val initialOverlayMode = remember(includedSteps) {
         val hasAnyFreeZone = includedSteps.any { NormalizedFocusRect.fromStepSafeZone(it) != null }
@@ -693,6 +700,12 @@ fun TutorialSlideshowPlayer(
                         onToggleFullscreen = ::toggleFullscreen,
                         onOpenOverview = {
                             isAutoPlaying = false
+                            overviewViewMode = SlideOverviewViewMode.GRID
+                            overviewOpen = true
+                        },
+                        onOpen3D = {
+                            isAutoPlaying = false
+                            overviewViewMode = SlideOverviewViewMode.SPACE_3D
                             overviewOpen = true
                         },
                         canManageZones = canManageZones,
@@ -776,6 +789,9 @@ fun TutorialSlideshowPlayer(
                     resolveImageFile = resolveImageFile,
                     onSelectSlide = { target -> jumpToPage(target) },
                     onDismiss = { overviewOpen = false },
+                    initialViewMode = overviewViewMode,
+                    onUpdateStepSpatial = onUpdateStepSpatial,
+                    onResetAllSpatialOffsets = onResetAllSpatialOffsets,
                 )
             }
         }

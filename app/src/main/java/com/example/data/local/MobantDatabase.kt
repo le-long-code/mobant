@@ -31,7 +31,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         McpCachedCapabilityEntity::class,
         McpActivityLogEntity::class,
     ],
-    version = 17,
+    version = 18,
     exportSchema = false,
 )
 abstract class MobantDatabase : RoomDatabase() {
@@ -623,6 +623,14 @@ abstract class MobantDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `tutorial_steps` ADD COLUMN `spatialDx` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `tutorial_steps` ADD COLUMN `spatialDy` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `tutorial_steps` ADD COLUMN `spatialDz` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         private val DEFAULT_SESSION_CALLBACK = object : Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
                 super.onCreate(db)
@@ -657,6 +665,7 @@ abstract class MobantDatabase : RoomDatabase() {
                         MIGRATION_14_15,
                         MIGRATION_15_16,
                         MIGRATION_16_17,
+                        MIGRATION_17_18,
                     )
                     .addCallback(DEFAULT_SESSION_CALLBACK)
                     .build()

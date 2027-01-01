@@ -58,6 +58,9 @@ object PdfRepoCodec {
         level: Int = SlideLevel.DEFAULT,
         outlineLevel: Int = SlideOutline.BODY_LEVEL,
         isDivider: Boolean = false,
+        spatialDx: Int = com.example.capture.SlideSpatial.DEFAULT,
+        spatialDy: Int = com.example.capture.SlideSpatial.DEFAULT,
+        spatialDz: Int = com.example.capture.SlideSpatial.DEFAULT,
     ): String = PdfRepoHashAndJson.computeStepHash(
         stepUid = stepUid,
         orderIndex = orderIndex,
@@ -73,6 +76,9 @@ object PdfRepoCodec {
         level = level,
         outlineLevel = outlineLevel,
         isDivider = isDivider,
+        spatialDx = spatialDx,
+        spatialDy = spatialDy,
+        spatialDz = spatialDz,
     )
 
     fun computeProjectContentHash(
@@ -138,11 +144,14 @@ object PdfRepoCodec {
                     level = local.level,
                     outlineLevel = local.outlineLevel,
                     isDivider = local.isDivider,
+                    spatialDx = local.spatialDx,
+                    spatialDy = local.spatialDy,
+                    spatialDz = local.spatialDz,
                 )
                 if (incoming.stepHash.isNotEmpty() && localStepHash == incoming.stepHash) {
                     unchanged++
                 } else {
-                    // Check without orderIndex noise if text/image/focus/level/outline all match
+                    // Check without orderIndex noise if text/image/focus/level/outline/spatial all match
                     val semanticSame =
                         local.stepTitle.trim() == incoming.stepTitle.trim() &&
                             local.actionInstruction.trim() == incoming.actionInstruction.trim() &&
@@ -154,6 +163,9 @@ object PdfRepoCodec {
                             SlideLevel.clamp(local.level) == SlideLevel.clamp(incoming.level) &&
                             SlideOutline.clamp(local.outlineLevel) == SlideOutline.clamp(incoming.outlineLevel) &&
                             local.isDivider == incoming.isDivider &&
+                            com.example.capture.SlideSpatial.clamp(local.spatialDx) == com.example.capture.SlideSpatial.clamp(incoming.spatialDx) &&
+                            com.example.capture.SlideSpatial.clamp(local.spatialDy) == com.example.capture.SlideSpatial.clamp(incoming.spatialDy) &&
+                            com.example.capture.SlideSpatial.clamp(local.spatialDz) == com.example.capture.SlideSpatial.clamp(incoming.spatialDz) &&
                             localAssetHash == incoming.assetSha256
                     if (semanticSame && local.orderIndex == incoming.orderIndex) {
                         unchanged++

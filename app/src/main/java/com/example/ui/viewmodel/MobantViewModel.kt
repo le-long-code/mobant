@@ -565,6 +565,9 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         level: Int = step.level,
         outlineLevel: Int = step.outlineLevel,
         isDivider: Boolean = step.isDivider,
+        spatialDx: Int = step.spatialDx,
+        spatialDy: Int = step.spatialDy,
+        spatialDz: Int = step.spatialDz,
     ) = tutorialsController.saveTutorialStep(
         step,
         stepTitle,
@@ -574,17 +577,25 @@ class MobantViewModel(application: Application) : AndroidViewModel(application) 
         level,
         outlineLevel,
         isDivider,
+        spatialDx,
+        spatialDy,
+        spatialDz,
     )
     fun updateTutorialStepFocus(step: TutorialStepEntity, focusRect: NormalizedFocusRect?) =
         tutorialsController.updateTutorialStepFocus(step, focusRect)
     fun updateTutorialStepOutline(step: TutorialStepEntity, outlineLevel: Int, isDivider: Boolean = step.isDivider) =
         tutorialsController.updateTutorialStepOutline(step, outlineLevel, isDivider)
+    fun updateTutorialStepSpatial(step: TutorialStepEntity, dx: Int, dy: Int, dz: Int, touchParentProject: Boolean = true) =
+        tutorialsController.updateTutorialStepSpatial(step, dx, dy, dz, touchParentProject)
+    fun resetProjectSpatialOffsets(tutorialId: Long) =
+        tutorialsController.resetProjectSpatialOffsets(tutorialId)
     fun toggleHeadingCollapsed(stepUid: String) = tutorialsController.toggleHeadingCollapsed(stepUid)
     fun expandAllHeadings() = tutorialsController.expandAllHeadings()
     fun collapseAllHeadings(steps: List<TutorialStepEntity>) = tutorialsController.collapseAllHeadings(steps)
     fun setOutlineScopeHeading(stepUid: String?) = tutorialsController.setOutlineScopeHeading(stepUid)
     fun setOutlineFlatMatchesOnly(flatOnly: Boolean) = tutorialsController.setOutlineFlatMatchesOnly(flatOnly)
     fun openSlideshow() = tutorialsController.openSlideshow()
+    fun openSlideshowIn3D() = tutorialsController.openSlideshowIn3D()
     fun closeSlideshow() = tutorialsController.closeSlideshow()
     fun updatePdfExportOptions(options: TutorialPdfExportOptions) = tutorialsController.updatePdfExportOptions(options)
     fun exportTutorialSlideshow(project: TutorialProjectEntity, options: TutorialPdfExportOptions? = null) {

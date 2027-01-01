@@ -112,6 +112,12 @@ internal fun SlideMapBottomSheet(
     onOutlineLevelChange: (Int) -> Unit,
     onIsDividerChange: (Boolean) -> Unit,
     onShiftBranch: ((Int) -> Unit)?,
+    spatialDxDraft: Int = 0,
+    spatialDyDraft: Int = 0,
+    spatialDzDraft: Int = 0,
+    onSpatialPreviewChange: (Int, Int, Int) -> Unit = { _, _, _ -> },
+    onSpatialCommit: (Int, Int, Int) -> Unit = { _, _, _ -> },
+    onOpenIn3D: (() -> Unit)? = null,
     onSaveStep: () -> Unit,
     // Free Zones props
     freeZones: List<NormalizedFocusRect>,
@@ -504,6 +510,15 @@ internal fun SlideMapBottomSheet(
                                 onOutlineLevelChange = onOutlineLevelChange,
                                 onIsDividerChange = onIsDividerChange,
                                 onShiftBranch = onShiftBranch,
+                            )
+
+                            StepSpatialEditorPanel(
+                                dx = spatialDxDraft,
+                                dy = spatialDyDraft,
+                                dz = spatialDzDraft,
+                                onPreviewChange = onSpatialPreviewChange,
+                                onCommit = onSpatialCommit,
+                                onOpenIn3D = onOpenIn3D,
                             )
 
                             Row(

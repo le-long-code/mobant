@@ -183,6 +183,7 @@ class TutorialsController(
             liveCapture = effectiveLiveCapture,
             reviewLayers = reviewLayers,
             isSlideshowOpen = exportMeta.isSlideshowOpen,
+            openSlideshowIn3D = exportMeta.openSlideshowIn3D,
             isExporting = exportMeta.isExporting,
             exportOptions = exportMeta.exportOptions,
             exportResult = exportMeta.exportResult,
@@ -405,6 +406,9 @@ class TutorialsController(
         level: Int = step.level,
         outlineLevel: Int = step.outlineLevel,
         isDivider: Boolean = step.isDivider,
+        spatialDx: Int = step.spatialDx,
+        spatialDy: Int = step.spatialDy,
+        spatialDz: Int = step.spatialDz,
     ) {
         scope.launch {
             tutorialRepository.updateStep(
@@ -419,6 +423,9 @@ class TutorialsController(
                 level = level,
                 outlineLevel = outlineLevel,
                 isDivider = isDivider,
+                spatialDx = spatialDx,
+                spatialDy = spatialDy,
+                spatialDz = spatialDz,
             )
             emitMessage(UiMessage.Snackbar("Saved Step ${step.orderIndex + 1}"))
         }
@@ -451,6 +458,32 @@ class TutorialsController(
                 outlineLevel = outlineLevel,
                 isDivider = isDivider,
             )
+        }
+    }
+
+    fun updateTutorialStepSpatial(
+        step: TutorialStepEntity,
+        dx: Int,
+        dy: Int,
+        dz: Int,
+        touchParentProject: Boolean = true,
+    ) {
+        scope.launch {
+            tutorialRepository.updateStepSpatialOffset(
+                tutorialId = step.tutorialId,
+                stepId = step.id,
+                dx = dx,
+                dy = dy,
+                dz = dz,
+                touchParentProject = touchParentProject,
+            )
+        }
+    }
+
+    fun resetProjectSpatialOffsets(tutorialId: Long) {
+        scope.launch {
+            tutorialRepository.resetProjectSpatialOffsets(tutorialId)
+            emitMessage(UiMessage.Snackbar("Reset 3D positions to (0, 0, 0)"))
         }
     }
 
@@ -613,6 +646,7 @@ class TutorialsController(
 
     // Export, slideshow, and patch benchmark delegations
     fun openSlideshow() = exportDelegate.openSlideshow()
+    fun openSlideshowIn3D() = exportDelegate.openSlideshowIn3D()
     fun closeSlideshow() = exportDelegate.closeSlideshow()
     fun updatePdfExportOptions(options: TutorialPdfExportOptions) = exportDelegate.updatePdfExportOptions(options)
     fun exportTutorialSlideshow(project: TutorialProjectEntity) = exportDelegate.exportSlideshow(project)

@@ -75,6 +75,7 @@ data class TutorialUiState(
     val liveCapture: LiveCaptureState = LiveCaptureState(),
     val reviewLayers: SlideReviewLayersState = SlideReviewLayersState(),
     val isSlideshowOpen: Boolean = false,
+    val openSlideshowIn3D: Boolean = false,
     val isExporting: Boolean = false,
     val exportOptions: TutorialPdfExportOptions = TutorialPdfExportOptions(),
     val exportResult: TutorialExportResult? = null,

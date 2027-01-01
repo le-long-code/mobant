@@ -424,6 +424,13 @@ fun MobantApp(
                     },
                     onDetectStepSafeZones = viewModel::detectSafeZoneForStep,
                     onCropStepBorders = viewModel::cropBordersForStep,
+                    initialOverview3D = uiState.tutorials.openSlideshowIn3D,
+                    onUpdateStepSpatial = { step, dx, dy, dz ->
+                        viewModel.updateTutorialStepSpatial(step, dx, dy, dz)
+                    },
+                    onResetAllSpatialOffsets = {
+                        viewModel.resetProjectSpatialOffsets(slideshowProject.id)
+                    },
                     onClose = viewModel::closeSlideshow,
                 )
             }

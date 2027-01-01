@@ -28,6 +28,9 @@ data class TutorialRepoStepManifest(
     val level: Int = 0,
     val outlineLevel: Int = 0,
     val isDivider: Boolean = false,
+    val spatialDx: Int = 0,
+    val spatialDy: Int = 0,
+    val spatialDz: Int = 0,
 )
 
 data class TutorialRepoManifest(

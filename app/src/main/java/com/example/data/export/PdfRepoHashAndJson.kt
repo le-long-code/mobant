@@ -2,6 +2,7 @@ package com.example.data.export
 
 import com.example.capture.SlideLevel
 import com.example.capture.SlideOutline
+import com.example.capture.SlideSpatial
 import com.example.data.local.TutorialProjectEntity
 import com.example.data.local.TutorialStepEntity
 import java.io.File
@@ -51,6 +52,9 @@ internal object PdfRepoHashAndJson {
         level: Int = SlideLevel.DEFAULT,
         outlineLevel: Int = SlideOutline.BODY_LEVEL,
         isDivider: Boolean = false,
+        spatialDx: Int = SlideSpatial.DEFAULT,
+        spatialDy: Int = SlideSpatial.DEFAULT,
+        spatialDz: Int = SlideSpatial.DEFAULT,
     ): String {
         val canonical = buildString {
             append(stepUid).append('|')
@@ -74,6 +78,12 @@ internal object PdfRepoHashAndJson {
             }
             if (isDivider) {
                 append("|D1")
+            }
+            val cdx = SlideSpatial.clamp(spatialDx)
+            val cdy = SlideSpatial.clamp(spatialDy)
+            val cdz = SlideSpatial.clamp(spatialDz)
+            if (cdx != 0 || cdy != 0 || cdz != 0) {
+                append("|P").append(cdx).append(',').append(cdy).append(',').append(cdz)
             }
         }
         return sha256Bytes(canonical.toByteArray(Charsets.UTF_8))
@@ -121,6 +131,9 @@ internal object PdfRepoHashAndJson {
                 level = step.level,
                 outlineLevel = step.outlineLevel,
                 isDivider = step.isDivider,
+                spatialDx = step.spatialDx,
+                spatialDy = step.spatialDy,
+                spatialDz = step.spatialDz,
             )
         }
         return computeProjectContentHash(
@@ -178,6 +191,14 @@ internal object PdfRepoHashAndJson {
                         put("level", SlideLevel.clamp(step.level))
                         put("outlineLevel", SlideOutline.clamp(step.outlineLevel))
                         put("isDivider", step.isDivider)
+                        val cdx = SlideSpatial.clamp(step.spatialDx)
+                        val cdy = SlideSpatial.clamp(step.spatialDy)
+                        val cdz = SlideSpatial.clamp(step.spatialDz)
+                        if (cdx != 0 || cdy != 0 || cdz != 0) {
+                            put("spatialDx", cdx)
+                            put("spatialDy", cdy)
+                            put("spatialDz", cdz)
+                        }
                     },
                 )
             }
@@ -225,6 +246,9 @@ internal object PdfRepoHashAndJson {
                         level = SlideLevel.clamp(obj.optInt("level", SlideLevel.DEFAULT)),
                         outlineLevel = SlideOutline.clamp(obj.optInt("outlineLevel", SlideOutline.BODY_LEVEL)),
                         isDivider = obj.optBoolean("isDivider", false),
+                        spatialDx = SlideSpatial.clamp(obj.optInt("spatialDx", SlideSpatial.DEFAULT)),
+                        spatialDy = SlideSpatial.clamp(obj.optInt("spatialDy", SlideSpatial.DEFAULT)),
+                        spatialDz = SlideSpatial.clamp(obj.optInt("spatialDz", SlideSpatial.DEFAULT)),
                     ),
                 )
             }

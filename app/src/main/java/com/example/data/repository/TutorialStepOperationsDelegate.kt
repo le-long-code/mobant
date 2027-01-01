@@ -5,6 +5,7 @@ import com.example.capture.SlideLevel
 import com.example.capture.SlideOutline
 import com.example.capture.SlideOutlineItem
 import com.example.capture.SlideOutlineTree
+import com.example.capture.SlideSpatial
 import com.example.core.miniapp.ArtifactKind
 import com.example.data.local.TutorialDao
 import com.example.data.local.TutorialStepEntity
@@ -175,6 +176,32 @@ internal class TutorialStepOperationsDelegate(
         if (touchParentProject) {
             touchProject(tutorialId)
         }
+    }
+
+    suspend fun updateStepSpatialOffset(
+        tutorialId: Long,
+        stepId: Long,
+        dx: Int,
+        dy: Int,
+        dz: Int,
+        touchParentProject: Boolean = true,
+    ) = withContext(Dispatchers.IO) {
+        tutorialDao.updateStepSpatialOffset(
+            stepId = stepId,
+            dx = SlideSpatial.clamp(dx),
+            dy = SlideSpatial.clamp(dy),
+            dz = SlideSpatial.clamp(dz),
+        )
+        if (touchParentProject) {
+            touchProject(tutorialId)
+        }
+    }
+
+    suspend fun resetProjectSpatialOffsets(
+        tutorialId: Long,
+    ) = withContext(Dispatchers.IO) {
+        tutorialDao.resetProjectSpatialOffsets(tutorialId)
+        touchProject(tutorialId)
     }
 
     suspend fun updateStepSubjectCutouts(

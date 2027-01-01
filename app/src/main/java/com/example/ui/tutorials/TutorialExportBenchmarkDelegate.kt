@@ -25,6 +25,7 @@ internal data class BenchmarkMetaSnapshot(
 
 internal data class ExportMetaSnapshot(
     val isSlideshowOpen: Boolean,
+    val openSlideshowIn3D: Boolean,
     val isExporting: Boolean,
     val exportOptions: TutorialPdfExportOptions,
     val exportResult: TutorialExportResult?,
@@ -44,6 +45,7 @@ internal class TutorialExportBenchmarkDelegate(
     private val emitMessage: (UiMessage) -> Unit,
 ) {
     private val _isSlideshowOpen = MutableStateFlow(false)
+    private val _openSlideshowIn3D = MutableStateFlow(false)
     private val _isExportingTutorial = MutableStateFlow(false)
     private val _pdfExportOptions = MutableStateFlow(TutorialPdfExportOptions())
     private val _tutorialExportResult = MutableStateFlow<TutorialExportResult?>(null)
@@ -66,15 +68,20 @@ internal class TutorialExportBenchmarkDelegate(
         )
     }
 
+    private val slideshowStateFlow = combine(_isSlideshowOpen, _openSlideshowIn3D) { isOpen, in3D ->
+        isOpen to in3D
+    }
+
     val stateFlow: Flow<ExportMetaSnapshot> = combine(
-        _isSlideshowOpen,
+        slideshowStateFlow,
         _isExportingTutorial,
         _pdfExportOptions,
         _tutorialExportResult,
         benchmarkMetaFlow,
-    ) { isSlideshowOpen, isExporting, exportOptions, exportResult, benchmarkMeta ->
+    ) { slideshowState, isExporting, exportOptions, exportResult, benchmarkMeta ->
         ExportMetaSnapshot(
-            isSlideshowOpen = isSlideshowOpen,
+            isSlideshowOpen = slideshowState.first,
+            openSlideshowIn3D = slideshowState.second,
             isExporting = isExporting,
             exportOptions = exportOptions,
             exportResult = exportResult,
@@ -88,11 +95,23 @@ internal class TutorialExportBenchmarkDelegate(
             emitMessage(UiMessage.Snackbar("Include at least 1 step to play the slideshow"))
             return
         }
+        _openSlideshowIn3D.value = false
+        _isSlideshowOpen.value = true
+    }
+
+    fun openSlideshowIn3D() {
+        val includedSteps = selectedProjectStepsProvider().filter { it.isIncluded }
+        if (includedSteps.isEmpty()) {
+            emitMessage(UiMessage.Snackbar("Include at least 1 step to preview in 3D"))
+            return
+        }
+        _openSlideshowIn3D.value = true
         _isSlideshowOpen.value = true
     }
 
     fun closeSlideshow() {
         _isSlideshowOpen.value = false
+        _openSlideshowIn3D.value = false
     }
 
     fun updatePdfExportOptions(options: TutorialPdfExportOptions) {
