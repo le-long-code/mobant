@@ -201,6 +201,7 @@ fun PapiHostHubMiniAppScreen(
             PapiHostHubTab.SYNC -> PapiHostSyncTab(
                 state = hubState,
                 onRefreshPlan = controller::refreshSyncPlan,
+                onRefreshShares = controller::refreshActiveShares,
                 onVerifyBatchStats = controller::verifySyncedBatchStats,
                 onSelectShareTtl = controller::updateShareTtlSeconds,
                 onUpload = controller::uploadPlanItem,
@@ -332,7 +333,11 @@ fun PapiHostHubMiniAppScreen(
             title = { Text(stringResource(R.string.papihost_revoke_share_title)) },
             text = {
                 Text(
-                    "Delete the isolated shared copy ${share.remotePath}? The original workspace file stays intact.",
+                    if (share.isServerManaged) {
+                        "Revoke server share ${share.shareId} for ${share.fileName}? Anyone with this link loses access immediately; your original file stays untouched."
+                    } else {
+                        "Delete the isolated shared copy ${share.remotePath}? The original workspace file stays intact."
+                    },
                 )
             },
             confirmButton = {
@@ -358,7 +363,11 @@ fun PapiHostHubMiniAppScreen(
             title = { Text("Signed Share Link Ready") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val modeLabel = if (share.isRevocableCopy) "Revocable shared copy" else "Direct link (expires automatically)"
+                    val modeLabel = when {
+                        share.isServerManaged -> "Server-managed revocable link (${share.shareId})"
+                        share.isRevocableCopy -> "Revocable shared copy"
+                        else -> "Direct link (expires automatically)"
+                    }
                     Text(
                         text = "${share.fileName} · Valid for ${share.ttlSeconds / 60} min · $modeLabel (no MCP token exposed).",
                         style = MaterialTheme.typography.bodySmall,

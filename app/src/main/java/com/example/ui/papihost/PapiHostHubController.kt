@@ -94,7 +94,10 @@ class PapiHostHubController(
         _state.update { it.copy(activeTab = tab) }
         if (tab == PapiHostHubTab.STANDARDS && _state.value.standards.isEmpty()) refreshStandards()
         if (tab == PapiHostHubTab.ROADMAP && _state.value.features.isEmpty()) refreshFeatures()
-        if (tab == PapiHostHubTab.SYNC && _state.value.syncPlan.isEmpty()) syncDelegate.reloadLocalState()
+        if (tab == PapiHostHubTab.SYNC) {
+            if (_state.value.syncPlan.isEmpty()) syncDelegate.reloadLocalState()
+            syncDelegate.refreshActiveShares()
+        }
     }
 
     fun selectServer(server: McpServerEntity) {
@@ -305,6 +308,7 @@ class PapiHostHubController(
 
     fun reloadLocalSyncIndex() = syncDelegate.reloadLocalState()
     fun refreshSyncPlan(forceFull: Boolean = false) = syncDelegate.refreshSyncPlan(forceFull)
+    fun refreshActiveShares() = syncDelegate.refreshActiveShares()
     fun verifySyncedBatchStats() = syncDelegate.verifySyncedBatchStats()
     fun uploadPlanItem(item: SyncPlanItem) = syncDelegate.uploadPlanItem(item)
     fun confirmUpload() = syncDelegate.confirmUpload()

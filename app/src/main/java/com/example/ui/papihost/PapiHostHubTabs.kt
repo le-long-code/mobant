@@ -359,6 +359,7 @@ fun PapiHostRoadmapTab(
 fun PapiHostSyncTab(
     state: PapiHostHubUiState,
     onRefreshPlan: (forceFull: Boolean) -> Unit,
+    onRefreshShares: () -> Unit,
     onVerifyBatchStats: () -> Unit,
     onSelectShareTtl: (Int) -> Unit,
     onUpload: (SyncPlanItem) -> Unit,
@@ -406,6 +407,12 @@ fun PapiHostSyncTab(
                 label = { Text(stringResource(R.string.papihost_verify_etags)) },
                 modifier = Modifier.testTag("papihost_verify_etags_chip"),
             )
+            AssistChip(
+                onClick = onRefreshShares,
+                enabled = !state.isSyncingItem,
+                label = { Text("Shares (${state.activeShares.size})") },
+                modifier = Modifier.testTag("papihost_refresh_shares_chip"),
+            )
             PapiHostSyncPolicy.SHARE_TTL_PRESETS_SECONDS.forEach { ttl ->
                 val label = when {
                     ttl < 3600 -> "${ttl / 60}m"
@@ -450,8 +457,10 @@ fun PapiHostSyncTab(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(share.fileName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                val quotaNote = share.maxDownloads?.let { " · ${share.downloadsCount}/$it dl" }.orEmpty()
+                                val kindNote = if (share.isServerManaged) "server-managed" else "isolated copy"
                                 Text(
-                                    text = "TTL ${share.ttlSeconds / 60}m · ${share.expiresAt ?: "isolated shared copy"}",
+                                    text = "${share.expiresAt ?: "TTL ${share.ttlSeconds / 60}m"} · $kindNote$quotaNote",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 )

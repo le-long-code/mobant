@@ -23,6 +23,7 @@ data class PapiHostShareLinkState(
     val ttlSeconds: Int,
     val expiresAt: String?,
     val isRevocableCopy: Boolean = false,
+    val isServerManaged: Boolean = false,
     val shareId: String? = null,
 )
 

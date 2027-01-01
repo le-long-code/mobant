@@ -23,12 +23,15 @@ object PapiHostParsers {
     const val TOOL_VFS_LIST = "papihost_workspace_vfs_list"
     const val TOOL_VFS_STAT = "papihost_workspace_vfs_stat"
     const val TOOL_VFS_CHANGES = "papihost_workspace_vfs_changes"
-    const val TOOL_VFS_BATCH_STAT = "papihost_workspace_vfs_batch_stat"
+    const val TOOL_VFS_BATCH_STAT = "papihost_workspace_vfs_stat_batch"
     const val TOOL_VFS_COPY = "papihost_workspace_vfs_copy"
     const val TOOL_VFS_WRITE_BATCH = "papihost_workspace_vfs_write_batch"
     const val TOOL_VFS_PRESIGN_UPLOAD = "papihost_workspace_vfs_presign_upload"
     const val TOOL_VFS_PRESIGN_DOWNLOAD = "papihost_workspace_vfs_presign_download"
     const val TOOL_VFS_DELETE = "papihost_workspace_vfs_delete"
+    const val TOOL_SHARE_CREATE = "papihost_workspace_share_create"
+    const val TOOL_SHARE_LIST = "papihost_workspace_share_list"
+    const val TOOL_SHARE_REVOKE = "papihost_workspace_share_revoke"
     const val TOOL_FORMS_VALIDATE = "papihost_forms_validate"
     const val TOOL_PLUGINS_VALIDATE = "papihost_plugins_validate"
     const val RESOURCE_HEALTH = "mcp://health"
@@ -269,6 +272,74 @@ object PapiHostParsers {
             expiresAt = (map["expires_at"] as? String)?.takeIf(String::isNotBlank),
             maxBytes = (map["max_bytes"] as? Number)?.toLong(),
         )
+    }
+
+    fun parseShareCreate(rawJson: String, fallbackFileName: String = "", fallbackPath: String = ""): PapiHostActiveShare? {
+        val map = McpJsonRpcCodec.parseObjectMap(rawJson) ?: return null
+        val shareMap = (map["share"] as? Map<*, *>) ?: map
+        val shareId = shareMap.str("share_id").ifBlank { shareMap.str("id") }
+        if (shareId.isBlank()) return null
+        val path = shareMap.str("path_or_prefix")
+            .ifBlank { shareMap.str("path") }
+            .ifBlank { fallbackPath }
+        val url = shareMap.str("url")
+            .ifBlank { shareMap.str("download_url") }
+            .ifBlank { shareMap.str("share_url") }
+            .ifBlank { map.str("url") }
+            .ifBlank { map.str("download_url") }
+        val fileName = fallbackFileName.ifBlank { path.substringAfterLast('/') }.ifBlank { shareId }
+        val maxDownloads = (shareMap["max_downloads"] as? Number)?.toInt()
+        val downloadsCount = (shareMap["downloads_count"] as? Number)?.toInt()
+            ?: (shareMap["download_count"] as? Number)?.toInt()
+            ?: 0
+        val ttl = (shareMap["expires_in_seconds"] as? Number)?.toInt() ?: 3600
+        return PapiHostActiveShare(
+            shareId = shareId,
+            fileName = fileName,
+            remotePath = path,
+            originalRemotePath = path,
+            url = url,
+            ttlSeconds = ttl,
+            expiresAt = (shareMap["expires_at"] as? String)?.takeIf(String::isNotBlank),
+            createdAtEpochMs = System.currentTimeMillis(),
+            isRevocableCopy = false,
+            isServerManaged = true,
+            maxDownloads = maxDownloads,
+            downloadsCount = downloadsCount,
+            label = shareMap.str("label"),
+            status = shareMap.str("status").ifBlank { "active" },
+        )
+    }
+
+    fun parseShareList(rawJson: String): List<PapiHostActiveShare> {
+        val map = McpJsonRpcCodec.parseObjectMap(rawJson) ?: return emptyList()
+        val rawList = (map["shares"] ?: map["items"] ?: map["records"]) as? List<*> ?: return emptyList()
+        return rawList.mapNotNull { entry ->
+            val obj = entry as? Map<*, *> ?: return@mapNotNull null
+            val shareId = obj.str("share_id").ifBlank { obj.str("id") }
+            if (shareId.isBlank()) return@mapNotNull null
+            val path = obj.str("path_or_prefix").ifBlank { obj.str("path") }
+            val url = obj.str("url").ifBlank { obj.str("download_url") }.ifBlank { obj.str("share_url") }
+            val maxDownloads = (obj["max_downloads"] as? Number)?.toInt()
+            val downloadsCount = (obj["downloads_count"] as? Number)?.toInt()
+                ?: (obj["download_count"] as? Number)?.toInt()
+                ?: 0
+            PapiHostActiveShare(
+                shareId = shareId,
+                fileName = path.substringAfterLast('/').ifBlank { obj.str("label") }.ifBlank { shareId },
+                remotePath = path,
+                originalRemotePath = path,
+                url = url,
+                ttlSeconds = (obj["expires_in_seconds"] as? Number)?.toInt() ?: 3600,
+                expiresAt = (obj["expires_at"] as? String)?.takeIf(String::isNotBlank),
+                isRevocableCopy = false,
+                isServerManaged = true,
+                maxDownloads = maxDownloads,
+                downloadsCount = downloadsCount,
+                label = obj.str("label"),
+                status = obj.str("status").ifBlank { "active" },
+            )
+        }
     }
 
     fun extractExportMarkdown(rawJson: String): String {

@@ -376,6 +376,11 @@ object PapiHostSyncEngine {
                 "expiresAt" to s.expiresAt,
                 "createdAtEpochMs" to s.createdAtEpochMs,
                 "isRevocableCopy" to s.isRevocableCopy,
+                "isServerManaged" to s.isServerManaged,
+                "maxDownloads" to s.maxDownloads,
+                "downloadsCount" to s.downloadsCount,
+                "label" to s.label,
+                "status" to s.status,
             )
         }
         val payload = linkedMapOf<String, Any?>(
@@ -417,6 +422,11 @@ object PapiHostSyncEngine {
                 expiresAt = (row["expiresAt"] as? String)?.takeIf(String::isNotBlank),
                 createdAtEpochMs = (row["createdAtEpochMs"] as? Number)?.toLong() ?: 0L,
                 isRevocableCopy = row["isRevocableCopy"] as? Boolean ?: false,
+                isServerManaged = row["isServerManaged"] as? Boolean ?: false,
+                maxDownloads = (row["maxDownloads"] as? Number)?.toInt(),
+                downloadsCount = (row["downloadsCount"] as? Number)?.toInt() ?: 0,
+                label = (row["label"] as? String).orEmpty(),
+                status = (row["status"] as? String)?.ifBlank { "active" } ?: "active",
             )
         }
         val hashes = (map["schemaHashesByServerKey"] as? Map<*, *>).orEmpty()

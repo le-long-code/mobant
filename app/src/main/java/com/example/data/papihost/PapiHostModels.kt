@@ -165,6 +165,11 @@ data class PapiHostActiveShare(
     val expiresAt: String? = null,
     val createdAtEpochMs: Long = 0L,
     val isRevocableCopy: Boolean = false,
+    val isServerManaged: Boolean = false,
+    val maxDownloads: Int? = null,
+    val downloadsCount: Int = 0,
+    val label: String = "",
+    val status: String = "active",
 )
 
 @Immutable

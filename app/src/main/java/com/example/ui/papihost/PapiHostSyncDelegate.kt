@@ -386,6 +386,42 @@ internal class PapiHostSyncDelegate(
         }
     }
 
+    fun refreshActiveShares() {
+        val server = state.value.selectedServer ?: return
+        val memberId = state.value.whoAmI?.memberId
+        scope.launch {
+            val listTool = findCachedTool(server.id, PapiHostParsers.TOOL_SHARE_LIST) ?: return@launch
+            val props = schemaProperties(listTool.inputSchemaJson)
+            val argsMap = buildMap<String, Any?> {
+                if (!memberId.isNullOrBlank() && ("member_id" in props || props.isEmpty())) put("member_id", memberId)
+                if ("scope" in props) put("scope", "owned")
+                if ("status" in props) put("status", "active")
+                if ("limit" in props) put("limit", 100)
+            }
+            val argsJson = McpJsonRpcCodec.toJson(argsMap)
+            if (!PapiHostParsers.validateArgumentsAgainstSchema(argsJson, listTool.inputSchemaJson).isValid) {
+                return@launch
+            }
+            val res = mcpServersController.invokeToolDirect(server, listTool.name, argsJson)
+            if (res is McpRepoResult.Success) {
+                val remoteShares = PapiHostParsers.parseShareList(res.value.combinedText())
+                val merged = withContext(Dispatchers.IO) {
+                    val prev = metaStore.load()
+                    val localCopies = prev.activeShares.filter { it.isRevocableCopy && !it.isServerManaged }
+                    val byId = linkedMapOf<String, PapiHostActiveShare>()
+                    remoteShares.forEach { byId[it.shareId] = it }
+                    localCopies.forEach { byId.putIfAbsent(it.shareId, it) }
+                    val combined = byId.values.toList()
+                    metaStore.save(prev.copy(activeShares = combined))
+                    combined
+                }
+                state.update { it.copy(activeShares = merged) }
+            } else if (res is McpRepoResult.Error) {
+                onNotify("Could not refresh server shares: ${res.message}")
+            }
+        }
+    }
+
     fun createShareLink(item: SyncPlanItem, ttlSeconds: Int = state.value.selectedShareTtlSeconds) {
         val server = state.value.selectedServer ?: return
         val memberId = state.value.whoAmI?.memberId
@@ -395,6 +431,42 @@ internal class PapiHostSyncDelegate(
             state.update { it.copy(isSyncingItem = true, activeSyncLabel = "Generating signed link…") }
             try {
                 val canMutate = mcpRepository.toolInvocationDenialReason(McpToolRisk.MUTATING) == null
+
+                // Prefer v1.7.0 server-managed revocable share links (zero file duplication).
+                if (canMutate) {
+                    val serverShare = tryCreateServerShare(server, memberId, item.remotePath, fileName, clampedTtl)
+                    if (serverShare != null) {
+                        val updatedShares = withContext(Dispatchers.IO) {
+                            metaStore.update { meta ->
+                                meta.copy(activeShares = listOf(serverShare) + meta.activeShares.filterNot { it.shareId == serverShare.shareId })
+                            }.activeShares
+                        }
+                        state.update {
+                            it.copy(
+                                activeShares = updatedShares,
+                                pendingShareLink = if (serverShare.url.isNotBlank()) {
+                                    PapiHostShareLinkState(
+                                        fileName = fileName,
+                                        remotePath = serverShare.remotePath,
+                                        url = serverShare.url,
+                                        ttlSeconds = serverShare.ttlSeconds,
+                                        expiresAt = serverShare.expiresAt,
+                                        isRevocableCopy = false,
+                                        isServerManaged = true,
+                                        shareId = serverShare.shareId,
+                                    )
+                                } else {
+                                    it.pendingShareLink
+                                },
+                            )
+                        }
+                        if (serverShare.url.isBlank()) {
+                            onNotify("Created share ${serverShare.shareId}; refresh Active Shares to inspect.")
+                        }
+                        return@launch
+                    }
+                }
+
                 val shareId = "shr_${UUID.randomUUID().toString().replace("-", "").take(12)}"
                 val sharePath = PapiHostSyncEngine.buildSharePath(shareId, fileName)
                 val copiedToShared = if (canMutate) {
@@ -445,6 +517,7 @@ internal class PapiHostSyncDelegate(
                                         ttlSeconds = clampedTtl,
                                         expiresAt = presign.expiresAt,
                                         isRevocableCopy = copiedToShared,
+                                        isServerManaged = false,
                                         shareId = if (copiedToShared) shareId else null,
                                     ),
                                 )
@@ -463,8 +536,10 @@ internal class PapiHostSyncDelegate(
     }
 
     fun requestRevokeShare(share: PapiHostActiveShare) {
-        if (!PapiHostSyncEngine.isRevocableSharePath(share.remotePath)) {
-            onNotify("Only isolated shared copies can be revoked.")
+        val canRevokeServer = share.isServerManaged && share.shareId.isNotBlank()
+        val canRevokeCopy = PapiHostSyncEngine.isRevocableSharePath(share.remotePath)
+        if (!canRevokeServer && !canRevokeCopy) {
+            onNotify("Only server-managed links or isolated shared copies can be revoked.")
             return
         }
         state.update { it.copy(pendingRevokeShare = share) }
@@ -479,24 +554,37 @@ internal class PapiHostSyncDelegate(
             onNotify(denial)
             return
         }
-        if (!PapiHostSyncEngine.isRevocableSharePath(share.remotePath)) {
-            onNotify("Refused unsafe delete outside mobant/shared/.")
-            return
-        }
         val memberId = state.value.whoAmI?.memberId
         scope.launch {
             state.update { it.copy(isSyncingItem = true, activeSyncLabel = "Revoking ${share.fileName}…") }
             try {
-                val args = buildMap<String, Any?> {
-                    if (!memberId.isNullOrBlank()) put("member_id", memberId)
-                    put("path", share.remotePath)
+                val res = if (share.isServerManaged && share.shareId.isNotBlank()) {
+                    val args = buildMap<String, Any?> {
+                        if (!memberId.isNullOrBlank()) put("member_id", memberId)
+                        put("share_id", share.shareId)
+                    }
+                    mcpServersController.invokeToolDirect(
+                        server,
+                        PapiHostParsers.TOOL_SHARE_REVOKE,
+                        McpJsonRpcCodec.toJson(args),
+                        isMutating = true,
+                    )
+                } else {
+                    if (!PapiHostSyncEngine.isRevocableSharePath(share.remotePath)) {
+                        onNotify("Refused unsafe delete outside mobant/shared/.")
+                        return@launch
+                    }
+                    val args = buildMap<String, Any?> {
+                        if (!memberId.isNullOrBlank()) put("member_id", memberId)
+                        put("path", share.remotePath)
+                    }
+                    mcpServersController.invokeToolDirect(
+                        server,
+                        PapiHostParsers.TOOL_VFS_DELETE,
+                        McpJsonRpcCodec.toJson(args),
+                        isMutating = true,
+                    )
                 }
-                val res = mcpServersController.invokeToolDirect(
-                    server,
-                    PapiHostParsers.TOOL_VFS_DELETE,
-                    McpJsonRpcCodec.toJson(args),
-                    isMutating = true,
-                )
                 when (res) {
                     is McpRepoResult.Success -> {
                         val updated = withContext(Dispatchers.IO) {
@@ -505,7 +593,13 @@ internal class PapiHostSyncDelegate(
                             }.activeShares
                         }
                         state.update { it.copy(activeShares = updated) }
-                        onNotify("Revoked shared copy for ${share.fileName}.")
+                        onNotify(
+                            if (share.isServerManaged) {
+                                "Revoked share link ${share.shareId}."
+                            } else {
+                                "Revoked shared copy for ${share.fileName}."
+                            },
+                        )
                     }
                     is McpRepoResult.Denied -> onNotify(res.reason)
                     is McpRepoResult.Error -> onNotify(res.message)
@@ -620,6 +714,7 @@ internal class PapiHostSyncDelegate(
         val argsMap = buildMap<String, Any?> {
             if (!memberId.isNullOrBlank() && ("member_id" in props || props.isEmpty())) put("member_id", memberId)
             if ("prefix" in props) put("prefix", wsPrefix)
+            if ("include_deleted" in props) put("include_deleted", true)
             put(cursorKey, sinceCursor)
         }
         val argsJson = McpJsonRpcCodec.toJson(argsMap)
@@ -673,6 +768,32 @@ internal class PapiHostSyncDelegate(
         return out
     }
 
+    private suspend fun tryCreateServerShare(
+        server: McpServerEntity,
+        memberId: String?,
+        remotePath: String,
+        fileName: String,
+        ttlSeconds: Int,
+    ): PapiHostActiveShare? {
+        val shareTool = findCachedTool(server.id, PapiHostParsers.TOOL_SHARE_CREATE) ?: return null
+        val props = schemaProperties(shareTool.inputSchemaJson)
+        if ("path_or_prefix" !in props) return null
+        val argsMap = buildMap<String, Any?> {
+            if (!memberId.isNullOrBlank() && ("member_id" in props || props.isEmpty())) put("member_id", memberId)
+            put("path_or_prefix", remotePath)
+            if ("expires_in_seconds" in props) put("expires_in_seconds", ttlSeconds)
+            if ("disposition" in props) put("disposition", "attachment")
+            if ("label" in props) put("label", "MOBANT: ${fileName.take(100)}")
+        }
+        val argsJson = McpJsonRpcCodec.toJson(argsMap)
+        if (!PapiHostParsers.validateArgumentsAgainstSchema(argsJson, shareTool.inputSchemaJson).isValid) {
+            return null
+        }
+        val res = mcpServersController.invokeToolDirect(server, shareTool.name, argsJson, isMutating = true)
+        val raw = (res as? McpRepoResult.Success)?.value?.combinedText() ?: return null
+        return PapiHostParsers.parseShareCreate(raw, fallbackFileName = fileName, fallbackPath = remotePath)
+    }
+
     private suspend fun tryCopyToSharedPath(
         server: McpServerEntity,
         memberId: String?,
@@ -682,8 +803,8 @@ internal class PapiHostSyncDelegate(
     ): Boolean {
         val copyTool = findCachedTool(server.id, PapiHostParsers.TOOL_VFS_COPY) ?: return false
         val props = schemaProperties(copyTool.inputSchemaJson)
-        val srcKey = listOf("source", "src", "from", "source_path").firstOrNull { it in props } ?: return false
-        val dstKey = listOf("destination", "dest", "to", "target_path").firstOrNull { it in props } ?: return false
+        val srcKey = listOf("source_path", "source", "src", "from").firstOrNull { it in props } ?: return false
+        val dstKey = listOf("dest_path", "destination", "dest", "to", "target_path").firstOrNull { it in props } ?: return false
         val argsMap = buildMap<String, Any?> {
             if (!memberId.isNullOrBlank() && "member_id" in props) put("member_id", memberId)
             put(srcKey, sourcePath)

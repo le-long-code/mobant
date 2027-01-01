@@ -347,5 +347,58 @@ class PapiHostAndSyncTest {
         assertEquals(1, roundTripped.cachedRemoteEntries.size)
         assertEquals("shr_1", roundTripped.activeShares.single().shareId)
         assertEquals("4c7a96da", roundTripped.schemaHashesByServerKey["1:https://applh.com/mcp"])
+
+        // Live v1.7.0 tool name alignment + server-managed share parsers
+        assertEquals("papihost_workspace_vfs_stat_batch", PapiHostParsers.TOOL_VFS_BATCH_STAT)
+        assertEquals("papihost_workspace_share_create", PapiHostParsers.TOOL_SHARE_CREATE)
+        assertEquals("papihost_workspace_share_list", PapiHostParsers.TOOL_SHARE_LIST)
+        assertEquals("papihost_workspace_share_revoke", PapiHostParsers.TOOL_SHARE_REVOKE)
+
+        val created = PapiHostParsers.parseShareCreate(
+            """
+            {
+              "share": {
+                "share_id": "shr_srv_42",
+                "path_or_prefix": "mobant/workspaces/w1/files/docs/spec.pdf",
+                "download_url": "https://applh.com/dl?share=shr_srv_42",
+                "expires_in_seconds": 3600,
+                "expires_at": "2027-01-02T00:00:00Z",
+                "max_downloads": 10,
+                "downloads_count": 2,
+                "label": "MOBANT: spec.pdf",
+                "status": "active"
+              }
+            }
+            """.trimIndent(),
+        )
+        assertNotNull(created)
+        assertTrue(created?.isServerManaged == true)
+        assertEquals("shr_srv_42", created?.shareId)
+        assertEquals("spec.pdf", created?.fileName)
+        assertEquals(10, created?.maxDownloads)
+        assertEquals(2, created?.downloadsCount)
+
+        val listed = PapiHostParsers.parseShareList(
+            """
+            {
+              "shares": [
+                {"share_id":"shr_a","path_or_prefix":"mobant/workspaces/w1/files/a.md","url":"https://applh.com/s/a","max_downloads":5,"download_count":1}
+              ]
+            }
+            """.trimIndent(),
+        )
+        assertEquals(1, listed.size)
+        assertEquals("shr_a", listed.single().shareId)
+        assertEquals(1, listed.single().downloadsCount)
+        assertTrue(listed.single().isServerManaged)
+
+        val meta2 = PapiHostSyncEngine.parseMetaJson(
+            PapiHostSyncEngine.encodeMetaJson(
+                com.example.data.sync.PapiHostSyncMetadata(activeShares = listOf(created!!)),
+            ),
+        )
+        assertTrue(meta2.activeShares.single().isServerManaged)
+        assertEquals(10, meta2.activeShares.single().maxDownloads)
+        assertEquals(2, meta2.activeShares.single().downloadsCount)
     }
 }
