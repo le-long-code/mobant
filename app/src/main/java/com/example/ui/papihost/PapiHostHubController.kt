@@ -138,7 +138,7 @@ class PapiHostHubController(
                 val digestRes = mcpServersController.invokeToolDirect(
                     server,
                     PapiHostParsers.TOOL_HUB_DIGEST,
-                    McpJsonRpcCodec.toJson(mapOf("project" to "MOBANT")),
+                    "{}",
                 )
                 val digest = (digestRes as? McpRepoResult.Success)?.value?.combinedText()?.let(PapiHostParsers::parseHubDigest)
 
