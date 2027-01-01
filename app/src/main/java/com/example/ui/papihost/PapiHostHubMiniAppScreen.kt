@@ -258,6 +258,42 @@ fun PapiHostHubMiniAppScreen(
         )
     }
 
+    // Safe upload confirmation dialog
+    hubState.pendingUploadConfirm?.let { item ->
+        AlertDialog(
+            onDismissRequest = { controller.dismissUploadConfirm() },
+            title = { Text("Upload file to Cloud VFS?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Upload ${item.relativePath.substringAfterLast('/')} to ${item.remotePath} via presigned HTTPS (no Bearer header forwarded)?",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    if (hubState.pendingUploadHasPotentialSecrets) {
+                        Text(
+                            text = "Warning: This file appears to contain an API key, token, or password-like string. Review or redact before uploading.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { controller.confirmUpload() },
+                    modifier = Modifier.testTag("papihost_confirm_upload_button"),
+                ) {
+                    Text(stringResource(R.string.papihost_upload_file))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { controller.dismissUploadConfirm() }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
     // Safe offload confirmation dialog
     hubState.pendingOffloadConfirm?.let { item ->
         AlertDialog(

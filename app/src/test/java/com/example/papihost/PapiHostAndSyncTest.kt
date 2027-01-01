@@ -191,4 +191,71 @@ class PapiHostAndSyncTest {
         assertEquals("PUT", presign?.method)
         assertNull(PapiHostParsers.parsePresignResult("""{"ok":false}"""))
     }
+
+    @Test
+    fun securityHardeningSafeguardsWork() {
+        assertEquals(5L * 1024L * 1024L, PapiHostSyncPolicy.DEFAULT_MAX_FILE_BYTES)
+        assertTrue(PapiHostSyncEngine.isDisallowedExtension("notes/evil.html", PapiHostSyncPolicy.DEFAULT_DISALLOWED_EXTENSIONS))
+        assertTrue(PapiHostSyncEngine.isDisallowedExtension("imports/icon.SVG", PapiHostSyncPolicy.DEFAULT_DISALLOWED_EXTENSIONS))
+        assertFalse(PapiHostSyncEngine.isDisallowedExtension("notes/guide.md", PapiHostSyncPolicy.DEFAULT_DISALLOWED_EXTENSIONS))
+
+        val plan = PapiHostSyncEngine.computeSyncPlan(
+            workspaceUid = "ws1",
+            localItems = listOf(LocalSyncCandidate("notes/page.html", "page.html", "text/html", 50L, "h1")),
+            remoteEntries = emptyList(),
+            previousIndex = emptyMap(),
+        )
+        assertEquals(SyncPlanAction.SKIP_DISALLOWED_EXTENSION, plan.single().action)
+
+        val validator = com.example.data.mcp.McpUrlAndSecurityValidator
+        assertTrue(validator.validateEndpointUrl("https://[fe80::1]/mcp", false) is com.example.data.mcp.McpValidationResult.Invalid)
+        assertTrue(validator.validateEndpointUrl("https://[::ffff:169.254.169.254]/latest", false) is com.example.data.mcp.McpValidationResult.Invalid)
+        assertTrue(validator.validateEndpointUrl("https://user:pass@applh.com/mcp", false) is com.example.data.mcp.McpValidationResult.Invalid)
+        assertTrue(validator.validateEndpointUrl("https://127.0.0.1/upload", false, blockPrivateAndLoopback = true) is com.example.data.mcp.McpValidationResult.Invalid)
+        assertTrue(validator.validateEndpointUrl("https://10.0.0.5/upload", false, blockPrivateAndLoopback = true) is com.example.data.mcp.McpValidationResult.Invalid)
+        assertTrue(validator.validateEndpointUrl("https://applh.com/upload", false, blockPrivateAndLoopback = true) is com.example.data.mcp.McpValidationResult.Valid)
+
+        val redacted = validator.redactSensitiveText(
+            "tok=ph_mcp_abcdef123456 sk-1234567890abcdef https://applh.com/dl?sig=secretSig123&x=1",
+        )
+        assertFalse(redacted.contains("abcdef123456"))
+        assertFalse(redacted.contains("1234567890abcdef"))
+        assertFalse(redacted.contains("secretSig123"))
+
+        val longText = "a".repeat(9000)
+        val sanitizedPreset = com.example.data.mcp.McpPresetsCodec.sanitizePresetArgsJson(
+            """{"body":"$longText","api_key":"supersecretvalue"}""",
+        )
+        val parsedPreset = com.example.data.mcp.McpJsonRpcCodec.parseObjectMap(sanitizedPreset)
+        assertNotNull(parsedPreset)
+        assertEquals("[REDACTED]", parsedPreset?.get("api_key"))
+        assertEquals(9000, (parsedPreset?.get("body") as? String)?.length)
+
+        val badState = com.example.data.mcp.McpOAuthPkceHelper.parseRedirectCallback(
+            "mobant://oauth/callback?code=abc&state=",
+            expectedState = "",
+        )
+        assertEquals("state_mismatch", badState.error)
+
+        var threw = false
+        try {
+            val pkce = com.example.data.mcp.McpOAuthPkceHelper.generatePkcePair()
+            com.example.data.mcp.McpOAuthPkceHelper.buildAuthorizationUrl(
+                metadata = com.example.data.mcp.AuthorizationServerMetadata(
+                    issuer = "https://auth.example.com",
+                    authorizationEndpoint = "javascript:alert(1)",
+                    tokenEndpoint = "https://auth.example.com/token",
+                    codeChallengeMethodsSupported = listOf("S256"),
+                ),
+                clientId = "client",
+                redirectUri = "mobant://oauth/callback",
+                pkce = pkce,
+                state = "state123",
+                canonicalResourceUrl = "https://applh.com/mcp",
+            )
+        } catch (_: IllegalArgumentException) {
+            threw = true
+        }
+        assertTrue(threw)
+    }
 }

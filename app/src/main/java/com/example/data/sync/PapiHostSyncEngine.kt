@@ -80,6 +80,14 @@ object PapiHostSyncEngine {
             lower.endsWith(".keystore")
     }
 
+    fun isDisallowedExtension(relativePath: String, disallowedExtensions: Set<String>): Boolean {
+        val fileName = relativePath.substringAfterLast('/')
+        val dot = fileName.lastIndexOf('.')
+        if (dot <= 0 || dot == fileName.lastIndex) return false
+        val ext = fileName.substring(dot + 1).lowercase()
+        return ext in disallowedExtensions
+    }
+
     fun computeSyncPlan(
         workspaceUid: String,
         localItems: List<LocalSyncCandidate>,
@@ -97,6 +105,10 @@ object PapiHostSyncEngine {
 
             if (isExcludedSensitivePath(local.relativePath)) {
                 plan.add(SyncPlanItem(local.relativePath, remotePath, SyncPlanAction.SKIP_SECRET, "Sensitive/vault file excluded from sync"))
+                return@forEach
+            }
+            if (isDisallowedExtension(local.relativePath, policy.disallowedExtensions)) {
+                plan.add(SyncPlanItem(local.relativePath, remotePath, SyncPlanAction.SKIP_DISALLOWED_EXTENSION, "Extension blocked by server upload policy"))
                 return@forEach
             }
             if (policy.excludeRawVideos && local.mimeType.startsWith("video/", ignoreCase = true)) {
@@ -173,7 +185,11 @@ object PapiHostSyncEngine {
         maxBytes: Long,
         method: String = "PUT",
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        val check = McpUrlAndSecurityValidator.validateEndpointUrl(presignedUrl, allowCleartextHttp = false)
+        val check = McpUrlAndSecurityValidator.validateEndpointUrl(
+            rawUrl = presignedUrl,
+            allowCleartextHttp = false,
+            blockPrivateAndLoopback = true,
+        )
         if (check is McpValidationResult.Invalid) {
             return@withContext Result.failure(IllegalArgumentException(check.reason))
         }
@@ -201,7 +217,11 @@ object PapiHostSyncEngine {
         maxBytes: Long,
         expectedSha256: String? = null,
     ): Result<String> = withContext(Dispatchers.IO) {
-        val check = McpUrlAndSecurityValidator.validateEndpointUrl(presignedUrl, allowCleartextHttp = false)
+        val check = McpUrlAndSecurityValidator.validateEndpointUrl(
+            rawUrl = presignedUrl,
+            allowCleartextHttp = false,
+            blockPrivateAndLoopback = true,
+        )
         if (check is McpValidationResult.Invalid) {
             return@withContext Result.failure(IllegalArgumentException(check.reason))
         }

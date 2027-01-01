@@ -72,7 +72,7 @@ class StreamableHttpMcpTransport(
             .writeTimeout(safeTimeout, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(false)
-            .addNetworkInterceptor(noTokenPassthroughInterceptor(canonicalOrigin))
+            .addNetworkInterceptor(noTokenPassthroughInterceptor(canonicalOrigin, allowCleartextHttp))
         builder.build()
     }
 
@@ -359,11 +359,22 @@ class StreamableHttpMcpTransport(
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         /**
-         * Guarantees tokens are never forwarded if a server redirects to a different origin.
+         * Guarantees tokens are never forwarded cross-origin and re-validates redirect
+         * destinations against unsafe schemes and cloud metadata endpoints.
          */
-        internal fun noTokenPassthroughInterceptor(allowedOrigin: String): Interceptor = Interceptor { chain ->
+        internal fun noTokenPassthroughInterceptor(
+            allowedOrigin: String,
+            allowCleartextHttp: Boolean = false,
+        ): Interceptor = Interceptor { chain ->
             val request = chain.request()
             val url = request.url
+            val urlCheck = McpUrlAndSecurityValidator.validateEndpointUrl(
+                rawUrl = url.toString(),
+                allowCleartextHttp = allowCleartextHttp,
+            )
+            if (urlCheck is McpValidationResult.Invalid) {
+                throw IOException("Blocked unsafe MCP redirect: ${urlCheck.reason}")
+            }
             val portPart = if ((url.scheme == "https" && url.port == 443) || (url.scheme == "http" && url.port == 80)) {
                 ""
             } else {

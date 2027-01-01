@@ -1,9 +1,9 @@
 # PapiHost Hub Mini-App Plan & Integration Guide (`docs/PAPIHOST_HUB_MINI_APP_PLAN.md`)
 
-Status: **Implemented (Phase 1–2 MVP shipped — zero Room migration, Room `v17` unchanged; `data/papihost/`, `ui/papihost/`, `PapiHostAndSyncTest`)**  
+Status: **Implemented (Phase 1–2 MVP shipped — no extra Room migration, Room `v18` current; `data/papihost/`, `ui/papihost/`, `PapiHostAndSyncTest`)**  
 Mini-App ID: `MiniAppId.PAPIHOST_HUB` (`route = "papihost_hub"`)  
 Category: `MiniAppCategory.WORKSPACE`  
-Target Backend: `applh.com/mcp` (`papihost-php-mcp` v1.5.0+, MCP `2025-03-26`, 98 tools)
+Target Backend: `applh.com/mcp` (`papihost-php-mcp` v1.7.0+, MCP `2025-03-26`, 106 tools, strict argument validation)
 
 ---
 

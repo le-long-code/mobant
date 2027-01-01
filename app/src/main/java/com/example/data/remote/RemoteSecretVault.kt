@@ -112,7 +112,7 @@ class RemoteSecretVault(
         }
 
         synchronized(lock) {
-            val root = readVaultJsonLocked()
+            val root = readVaultJsonStrictLocked()
             root.put(
                 resolvedAlias,
                 JSONObject()
@@ -127,7 +127,7 @@ class RemoteSecretVault(
     fun getSecret(alias: String): RemoteSecretPayload? {
         if (alias.isBlank()) return null
         val entry = synchronized(lock) {
-            readVaultJsonLocked().optJSONObject(alias)
+            readVaultJsonOrEmptyLocked().optJSONObject(alias)
         } ?: return null
 
         val iv = entry.optString("iv", "")
@@ -159,14 +159,14 @@ class RemoteSecretVault(
     fun hasSecret(alias: String): Boolean {
         if (alias.isBlank()) return false
         return synchronized(lock) {
-            readVaultJsonLocked().has(alias)
+            readVaultJsonOrEmptyLocked().has(alias)
         }
     }
 
     fun deleteSecret(alias: String) {
         if (alias.isBlank()) return
         synchronized(lock) {
-            val root = readVaultJsonLocked()
+            val root = readVaultJsonStrictLocked()
             if (root.has(alias)) {
                 root.remove(alias)
                 writeVaultJsonAtomicLocked(root)
@@ -177,7 +177,7 @@ class RemoteSecretVault(
     fun listAliasesWithPrefix(prefix: String): List<String> {
         if (prefix.isBlank()) return emptyList()
         return synchronized(lock) {
-            val root = readVaultJsonLocked()
+            val root = readVaultJsonOrEmptyLocked()
             val out = mutableListOf<String>()
             val keys = root.keys()
             while (keys.hasNext()) {
@@ -191,7 +191,7 @@ class RemoteSecretVault(
     fun deleteAliasesWithPrefix(prefix: String): Int {
         if (prefix.isBlank()) return 0
         return synchronized(lock) {
-            val root = readVaultJsonLocked()
+            val root = readVaultJsonStrictLocked()
             val toRemove = mutableListOf<String>()
             val keys = root.keys()
             while (keys.hasNext()) {
@@ -206,7 +206,16 @@ class RemoteSecretVault(
         }
     }
 
-    private fun readVaultJsonLocked(): JSONObject {
+    private fun readVaultJsonStrictLocked(): JSONObject {
+        if (!vaultFile.exists()) return JSONObject()
+        return try {
+            JSONObject(vaultFile.readText(Charsets.UTF_8))
+        } catch (e: Exception) {
+            throw IOException("Refusing to overwrite unreadable or corrupt secret vault.", e)
+        }
+    }
+
+    private fun readVaultJsonOrEmptyLocked(): JSONObject {
         if (!vaultFile.exists()) return JSONObject()
         return try {
             JSONObject(vaultFile.readText(Charsets.UTF_8))

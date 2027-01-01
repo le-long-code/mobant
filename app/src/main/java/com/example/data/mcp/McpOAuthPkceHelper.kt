@@ -157,9 +157,19 @@ object McpOAuthPkceHelper {
         state: String,
         canonicalResourceUrl: String,
         scopes: List<String> = emptyList(),
+        allowCleartextHttp: Boolean = false,
     ): String {
         require(metadata.supportsS256) {
             "OAuth server does not advertise required PKCE S256 support. Aborting for security."
+        }
+        val authEndpointCheck = McpUrlAndSecurityValidator.validateEndpointUrl(
+            rawUrl = metadata.authorizationEndpoint,
+            allowCleartextHttp = allowCleartextHttp,
+            blockPrivateAndLoopback = !allowCleartextHttp,
+        )
+        require(authEndpointCheck is McpValidationResult.Valid) {
+            (authEndpointCheck as? McpValidationResult.Invalid)?.reason
+                ?: "Invalid OAuth authorization endpoint."
         }
         val query = linkedMapOf(
             "response_type" to "code",
@@ -190,7 +200,9 @@ object McpOAuthPkceHelper {
         if (error != null) {
             return OAuthRedirectResult(null, returnedState, error, params["error_description"])
         }
-        if (returnedState != expectedState) {
+        val expectedBytes = expectedState.toByteArray(StandardCharsets.UTF_8)
+        val returnedBytes = returnedState?.toByteArray(StandardCharsets.UTF_8) ?: ByteArray(0)
+        if (expectedState.isBlank() || returnedState.isNullOrBlank() || !MessageDigest.isEqual(expectedBytes, returnedBytes)) {
             return OAuthRedirectResult(null, returnedState, "state_mismatch", "OAuth state mismatch; possible CSRF.")
         }
         return OAuthRedirectResult(
@@ -206,7 +218,11 @@ object McpOAuthPkceHelper {
         url: String,
         allowCleartextHttp: Boolean = false,
     ): String = withContext(Dispatchers.IO) {
-        val valid = McpUrlAndSecurityValidator.validateEndpointUrl(url, allowCleartextHttp)
+        val valid = McpUrlAndSecurityValidator.validateEndpointUrl(
+            rawUrl = url,
+            allowCleartextHttp = allowCleartextHttp,
+            blockPrivateAndLoopback = !allowCleartextHttp,
+        )
         if (valid is McpValidationResult.Invalid) {
             throw McpTransportException.NetworkError(valid.reason)
         }
@@ -231,7 +247,11 @@ object McpOAuthPkceHelper {
         canonicalResourceUrl: String,
         allowCleartextHttp: Boolean = false,
     ): OAuthTokenResult = withContext(Dispatchers.IO) {
-        val valid = McpUrlAndSecurityValidator.validateEndpointUrl(tokenEndpoint, allowCleartextHttp)
+        val valid = McpUrlAndSecurityValidator.validateEndpointUrl(
+            rawUrl = tokenEndpoint,
+            allowCleartextHttp = allowCleartextHttp,
+            blockPrivateAndLoopback = !allowCleartextHttp,
+        )
         if (valid is McpValidationResult.Invalid) {
             throw McpTransportException.NetworkError(valid.reason)
         }
@@ -270,13 +290,25 @@ object McpOAuthPkceHelper {
         }
     }
 
-    fun openAuthorizationInBrowser(context: Context, authUrl: String): Boolean = runCatching {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(authUrl)).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(intent)
-        true
-    }.getOrDefault(false)
+    fun openAuthorizationInBrowser(
+        context: Context,
+        authUrl: String,
+        allowCleartextHttp: Boolean = false,
+    ): Boolean {
+        val check = McpUrlAndSecurityValidator.validateEndpointUrl(
+            rawUrl = authUrl,
+            allowCleartextHttp = allowCleartextHttp,
+            blockPrivateAndLoopback = !allowCleartextHttp,
+        )
+        if (check is McpValidationResult.Invalid) return false
+        return runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(authUrl)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
 
     private fun urlEncode(value: String): String =
         URLEncoder.encode(value, StandardCharsets.UTF_8.name())

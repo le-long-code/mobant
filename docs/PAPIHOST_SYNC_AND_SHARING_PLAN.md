@@ -1,7 +1,7 @@
 # MOBANT Cloud Sync, Storage Offload & Sharing Plan (`docs/PAPIHOST_SYNC_AND_SHARING_PLAN.md`)
 
-Status: **Implemented (Phase 1 MVP shipped — sidecar `mobant_sync_index.json`, `data/sync/PapiHostSyncEngine.kt`, `PapiHostHubMiniAppScreen` Sync tab, `PapiHostAndSyncTest`)**  
-Backend: **`applh.com/mcp`** (`papihost-php-mcp` v1.5.0+, MCP `2025-03-26`)  
+Status: **Implemented (Phase 1 MVP shipped — sidecar `mobant_sync_index.json`, `5 MB` default cap matching `mcp://quotas`, `data/sync/PapiHostSyncEngine.kt`, `PapiHostHubMiniAppScreen` Sync tab, `PapiHostAndSyncTest`)**  
+Backend: **`applh.com/mcp`** (`papihost-php-mcp` v1.7.0+, MCP `2025-03-26`, 106 tools)  
 Scope: Opt-in **local ↔ remote workspace sync**, **safe local storage offload (cloud stubs)**, and **token-free link sharing** with other users/apps.
 
 ---

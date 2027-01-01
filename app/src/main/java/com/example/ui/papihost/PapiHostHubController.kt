@@ -5,7 +5,9 @@ import com.example.core.session.SessionManager
 import com.example.data.local.McpServerEntity
 import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.mcp.McpCapabilityKind
+import com.example.data.mcp.McpEmailHelper
 import com.example.data.mcp.McpJsonRpcCodec
+import com.example.data.mcp.McpToolRisk
 import com.example.data.papihost.PapiHostFeatureItem
 import com.example.data.papihost.PapiHostHubTab
 import com.example.data.papihost.PapiHostKbStandard
@@ -48,6 +50,7 @@ class PapiHostHubController(
     private val onOpenUrlInBrowser: (String) -> Unit,
     private val onShareLinkViaEmail: (fileName: String, url: String, ttlSeconds: Int) -> Unit,
     private val onNavigateToMcp: () -> Unit,
+    private val lockedRelativePathsProvider: () -> Set<String> = { emptySet() },
 ) : MiniAppController<PapiHostHubUiState> {
 
     private val _state = MutableStateFlow(PapiHostHubUiState())
@@ -123,6 +126,7 @@ class PapiHostHubController(
     fun selectFeature(item: PapiHostFeatureItem?) = _state.update { it.copy(selectedFeature = item) }
 
     fun dismissShareLink() = _state.update { it.copy(pendingShareLink = null) }
+    fun dismissUploadConfirm() = _state.update { it.copy(pendingUploadConfirm = null, pendingUploadHasPotentialSecrets = false) }
     fun dismissOffloadConfirm() = _state.update { it.copy(pendingOffloadConfirm = null) }
     fun openUrlInBrowser(url: String) = onOpenUrlInBrowser(url)
     fun shareLinkViaEmail(state: PapiHostShareLinkState) = onShareLinkViaEmail(state.fileName, state.url, state.ttlSeconds)
@@ -310,9 +314,8 @@ class PapiHostHubController(
                 }
                 val plan = withContext(Dispatchers.IO) {
                     val prev = indexStore.load()
-                    val storageRoot = mcpRepository.storageEngine.storageRootDir
                     val locals = artifactsProvider().mapNotNull { art ->
-                        val file = File(storageRoot, art.relativePath)
+                        val file = resolveWorkspaceFile(art.relativePath) ?: return@mapNotNull null
                         if (!file.exists() || !file.isFile) return@mapNotNull null
                         val sha = if (file.length() <= _state.value.syncPolicy.maxFileBytes) {
                             runCatching { PapiHostSyncEngine.computeSha256Hex(file) }.getOrDefault("")
@@ -345,12 +348,71 @@ class PapiHostHubController(
 
     fun uploadPlanItem(item: SyncPlanItem) {
         val server = _state.value.selectedServer ?: return
+        val denial = mcpRepository.toolInvocationDenialReason(McpToolRisk.MUTATING)
+        if (denial != null) {
+            onNotify(denial)
+            return
+        }
+        val policy = _state.value.syncPolicy
+        scope.launch {
+            val file = resolveWorkspaceFile(item.relativePath) ?: run {
+                onNotify("Blocked invalid workspace path.")
+                return@launch
+            }
+            if (!file.exists() || !file.isFile) {
+                onNotify("Local file not found.")
+                return@launch
+            }
+            if (PapiHostSyncEngine.isExcludedSensitivePath(item.relativePath)) {
+                onNotify("Sensitive/vault files cannot be uploaded.")
+                return@launch
+            }
+            if (PapiHostSyncEngine.isDisallowedExtension(item.relativePath, policy.disallowedExtensions)) {
+                onNotify("File extension is blocked by server upload policy.")
+                return@launch
+            }
+            if (file.length() > policy.maxFileBytes) {
+                onNotify("File exceeds ${policy.maxFileBytes / (1024 * 1024)} MB cap.")
+                return@launch
+            }
+            val hasPotentialSecrets = if (policy.promptPiiCheckBeforeUpload && file.length() <= 512L * 1024L && isScannableTextFile(file.name)) {
+                withContext(Dispatchers.IO) {
+                    runCatching { McpEmailHelper.detectPotentialSecrets(file.readText(Charsets.UTF_8)).isNotEmpty() }
+                        .getOrDefault(false)
+                }
+            } else {
+                false
+            }
+            if (server.safeModeEnabled || hasPotentialSecrets) {
+                _state.update {
+                    it.copy(
+                        pendingUploadConfirm = item,
+                        pendingUploadHasPotentialSecrets = hasPotentialSecrets,
+                    )
+                }
+                return@launch
+            }
+            executeUploadPlanItem(item)
+        }
+    }
+
+    fun confirmUpload() {
+        val item = _state.value.pendingUploadConfirm ?: return
+        _state.update { it.copy(pendingUploadConfirm = null, pendingUploadHasPotentialSecrets = false) }
+        executeUploadPlanItem(item)
+    }
+
+    private fun executeUploadPlanItem(item: SyncPlanItem) {
+        val server = _state.value.selectedServer ?: return
         val policy = _state.value.syncPolicy
         val memberId = _state.value.whoAmI?.memberId
         scope.launch {
             _state.update { it.copy(isSyncingItem = true, activeSyncLabel = "Uploading ${item.relativePath.substringAfterLast('/')}…") }
             try {
-                val file = File(mcpRepository.storageEngine.storageRootDir, item.relativePath)
+                val file = resolveWorkspaceFile(item.relativePath) ?: run {
+                    onNotify("Blocked invalid workspace path.")
+                    return@launch
+                }
                 if (!file.exists()) {
                     onNotify("Local file not found.")
                     return@launch
@@ -435,7 +497,10 @@ class PapiHostHubController(
         scope.launch {
             _state.update { it.copy(isSyncingItem = true, activeSyncLabel = "Verifying ETag before offload…") }
             try {
-                val file = File(mcpRepository.storageEngine.storageRootDir, item.relativePath)
+                val file = resolveWorkspaceFile(item.relativePath) ?: run {
+                    onNotify("Blocked invalid workspace path.")
+                    return@launch
+                }
                 if (!file.exists()) {
                     onNotify("File already offloaded or missing.")
                     return@launch
@@ -451,7 +516,8 @@ class PapiHostHubController(
                     McpJsonRpcCodec.toJson(statArgs),
                 )
                 val remoteStat = (statRes as? McpRepoResult.Success)?.value?.combinedText()?.let(PapiHostParsers::parseVfsStat)
-                when (val eligibility = PapiHostSyncEngine.checkOffloadEligibility(localSha, remoteStat, false, item.relativePath)) {
+                val isLocked = item.relativePath in lockedRelativePathsProvider()
+                when (val eligibility = PapiHostSyncEngine.checkOffloadEligibility(localSha, remoteStat, isLocked, item.relativePath)) {
                     is OffloadEligibility.Denied -> {
                         onNotify(eligibility.reason)
                         return@launch
@@ -557,7 +623,10 @@ class PapiHostHubController(
                     return@launch
                 }
                 val baseDir = mcpRepository.storageEngine.storageRootDir
-                val dest = File(baseDir, item.relativePath)
+                val dest = resolveWorkspaceFile(item.relativePath) ?: run {
+                    onNotify("Blocked invalid workspace destination path.")
+                    return@launch
+                }
                 val dl = PapiHostSyncEngine.downloadFromPresignedUrl(
                     presignedUrl = presign.url,
                     destinationFile = dest,
@@ -613,5 +682,13 @@ class PapiHostHubController(
             }
             mcpServersController.requestToolInvocation(server, toolDef, argsJson)
         }
+    }
+
+    private fun resolveWorkspaceFile(relativePath: String): File? =
+        runCatching { mcpRepository.storageEngine.resolveFile(relativePath) }.getOrNull()
+
+    private fun isScannableTextFile(fileName: String): Boolean {
+        val ext = fileName.substringAfterLast('.', "").lowercase()
+        return ext in setOf("txt", "md", "markdown", "json", "csv", "yaml", "yml", "xml", "log", "ini", "toml")
     }
 }

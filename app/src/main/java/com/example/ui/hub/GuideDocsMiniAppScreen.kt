@@ -233,9 +233,9 @@ private fun DeveloperGuideSection() {
             "Tutorials UX & Immersive Player: TutorialWorkspaceMode switches between TutorialRecordingPanel and Edit mode; TutorialSlideshowPlayer + TutorialSlideshowOverlays combine instant far-jumps, scrubber, Overview Grid, zoom gestures, WindowInsetsControllerCompat fullscreen, and FLAG_KEEP_SCREEN_ON with DisposableEffect cleanup.",
             "Smart Capture Pipeline: TutorialCaptureService handles ACTION_UPDATE_SMART_CONFIG live, running PerceptualFrameHasher (system-bar mask, blank/settle/diff) + RollingSignatureWindow (A→B→A revisit detection).",
             "Triage & Offline OCR: TutorialSlideTriage runs two-pass slide analysis; OcrAndRedactionEngine wraps bundled ML Kit Text Recognition 16.0.1 + pure-Kotlin regex PII classifier and redactor (reused by ImageBatchProcessor).",
-            "Persistence (Room v17 + KSP): MIGRATION_14_15 added browser_bookmarks and browser_downloads; MIGRATION_15_16 added local_users, workspaces, workspace_memberships, and workspaceId scoping; MIGRATION_16_17 added mcp_servers, mcp_cached_capabilities, and mcp_activity_logs.",
+            "Persistence (Room v18 + KSP): MIGRATION_14_15 added browser_bookmarks and browser_downloads; MIGRATION_15_16 added local_users, workspaces, workspace_memberships, and workspaceId scoping; MIGRATION_16_17 added mcp_servers, mcp_cached_capabilities, and mcp_activity_logs; MIGRATION_17_18 added spatialDx/spatialDy/spatialDz to tutorial_steps.",
             "Slide Levels & Cropped Free-Zone ZIP: SlideLevel & FreeZoneCropMath centralize rounding, clamping, and >=1x1 safe crop bounds; TutorialCroppedZoneZipExporter streams EXIF-aware PNG/JPEG crops + mobant.cropped_zones/v1 index.json with immediate bitmap recycling; PdfRepoHashAndJson appends |L<n> only when level != 0 for backward-compatible hashes.",
-            "CI/CD & Testing: .github/workflows/build-apk.yml runs Node.js 24 actions, Gradle 9.9.4, and fail-closed DEBUG_KEYSTORE_BASE64 signing (keytool SHA256 verification; fails instead of random key generation). Full JVM + Robolectric test suite (222 tests) covers migrations v15->v16->v17, RBAC, storage isolation, MCP codec/security/HTTP/OAuth/stdio.",
+            "CI/CD & Testing: .github/workflows/build-apk.yml runs Node.js 24 actions, Gradle 9.9.4, and fail-closed DEBUG_KEYSTORE_BASE64 signing (keytool SHA256 verification; fails instead of random key generation). Full JVM + Robolectric test suite covers migrations through v18, RBAC, storage isolation, MCP codec/security/HTTP/OAuth/stdio, and PapiHost Hub sync.",
             "Multi-User Workspaces (v16) & MCP Client (v17): Local-only profiles (PBKDF2 PIN/biometric, RBAC roles separate from UI tier, workspaceId scoping + subfolders) and standalone MCP client (Streamable HTTP + OAuth 2.1 PKCE S256 + SSH-tunneled stdio via JSch, Safe Mode, redacted logs, ~0 MB native growth).",
             "Full documentation: See docs/DEVELOPER_GUIDE.md, docs/MULTI_USER_WORKSPACE_PLAN.md, docs/MCP_SERVERS_PLAN.md, and docs/BROWSER_MINI_APP_PLAN.md in the repository.",
         ),
@@ -259,7 +259,7 @@ private fun AgentContractSection() {
         bullets = listOf(
             "App Identity: MOBANT (applicationId com.aistudio.mobant.k7vpxm, namespace com.example).",
             "Plugin & Handoff Protocol: Register new mini-apps via MiniAppModule; route cross-app jumps through MobantViewModel and log HandoffEventEntity.",
-            "Storage, FGS & Migration Invariants: Never request MANAGE_EXTERNAL_STORAGE or READ_MEDIA_*; keep startForeground() before getMediaProjection(); Room is at v17 (MIGRATION_1_2..MIGRATION_16_17) with explicit migrations only.",
+            "Storage, FGS & Migration Invariants: Never request MANAGE_EXTERNAL_STORAGE or READ_MEDIA_*; keep startForeground() before getMediaProjection(); Room is at v18 (MIGRATION_1_2..MIGRATION_17_18) with explicit migrations only.",
             "Browser Security: Enforce HTTPS-first validation, disable file/content access and JS bridges in WebView, and confine OkHttp downloads inside /imports/downloads.",
             "Offline ML Kit & Redaction: Use bundled text-recognition:16.0.1 locally; keep PII regex helpers pure Kotlin; Redact writes a new timestamped PNG so Coil reloads automatically.",
             "CI & APK Size Guardrails: Keep GitHub Actions on Node.js 24 tags, local gradle-wrapper.properties at 9.3.1, and preserve opt-in -PmobantAbiFilters / -PmobantCompressNativeLibs flags (CI ~34 MB arm64-v8a; local universal).",
@@ -274,7 +274,7 @@ private fun CostAnalysisSection() {
     DocSectionCard(
         title = "Annual AI Cost Estimation (300 Active Days/Yr)",
         bullets = listOf(
-            "Current On-Device Baseline (CameraX, ZXing QR, Browser, Image Editor & Batch Processor, Smart Capture/Triage, Bundled ML Kit OCR & PII Redaction, zip4j, PDF/ZIP/Cropped-Zone Export, Room v17, Multi-User Workspaces, Standalone MCP Client, Updater): $0 / year.",
+            "Current On-Device Baseline (CameraX, ZXing QR, Browser, Image Editor & Batch Processor, Smart Capture/Triage, Bundled ML Kit OCR & PII Redaction, zip4j, PDF/ZIP/Cropped-Zone Export, Room v18, Multi-User Workspaces, Standalone MCP Client, PapiHost Hub, Updater): $0 / year.",
             "Firebase AI Logic SDK + App Check: $0 platform markup (pay only for underlying Gemini tokens).",
             "Solo Operator (15 AI ops/day = 4,500/yr): $0/yr on AI Studio Free Tier, ~$4.29/yr on Flash-Lite, ~$11.60-$23.19/yr on Flash, ~$34.32/yr on Pro.",
             "5-User Team (100 AI ops/day = 30,000/yr): ~$28.33/yr on Flash-Lite, ~$76.47-$152.93/yr on Flash, ~$226.56/yr on Pro.",

@@ -59,10 +59,12 @@ object McpPresetsCodec {
     fun sanitizePresetArgsJson(rawArgsJson: String): String {
         val trimmed = rawArgsJson.trim()
         if (trimmed.isEmpty()) return "{}"
-        val parsed = McpJsonRpcCodec.parseObjectMap(trimmed) ?: return "{}"
-        val canonical = McpJsonRpcCodec.toJson(parsed)
-        val redacted = McpUrlAndSecurityValidator.redactJsonForLog(canonical, MAX_PRESET_ARGS_CHARS)
-        return if (McpJsonRpcCodec.parseObjectMap(redacted) != null) redacted else "{}"
+        val redacted = McpUrlAndSecurityValidator.redactJsonObjectPreservingStructure(trimmed) ?: return "{}"
+        return if (redacted.length <= MAX_PRESET_ARGS_CHARS * 4 && McpJsonRpcCodec.parseObjectMap(redacted) != null) {
+            redacted
+        } else {
+            "{}"
+        }
     }
 
     fun encodePresetsJson(presets: List<McpToolPreset>): String {

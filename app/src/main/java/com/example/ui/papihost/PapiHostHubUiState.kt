@@ -47,6 +47,8 @@ data class PapiHostHubUiState(
     val isSyncingItem: Boolean = false,
     val activeSyncLabel: String = "",
     val pendingShareLink: PapiHostShareLinkState? = null,
+    val pendingUploadConfirm: SyncPlanItem? = null,
+    val pendingUploadHasPotentialSecrets: Boolean = false,
     val pendingOffloadConfirm: SyncPlanItem? = null,
     val lastExportPreview: String? = null,
 ) {
