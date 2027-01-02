@@ -6,6 +6,8 @@ import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,6 +24,7 @@ import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -45,6 +48,7 @@ import com.example.data.papihost.PapiHostHubTab
 import com.example.ui.viewmodel.MobantUiState
 import com.example.ui.viewmodel.MobantViewModel
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PapiHostHubMiniAppScreen(
     uiState: MobantUiState,
@@ -55,10 +59,12 @@ fun PapiHostHubMiniAppScreen(
     val controller = viewModel.papiHostHubController
     val context = LocalContext.current
 
-    if (hubState.selectedStandard != null) {
-        BackHandler { controller.clearSelectedStandard() }
-    } else if (hubState.selectedHandoff != null) {
-        BackHandler { controller.clearSelectedHandoff() }
+    when {
+        hubState.selectedGithubFile != null -> BackHandler { controller.clearSelectedGithubFile() }
+        hubState.githubManifest != null -> BackHandler { controller.clearGithubManifest() }
+        hubState.selectedProjectDoc != null -> BackHandler { controller.clearSelectedProjectDoc() }
+        hubState.selectedStandard != null -> BackHandler { controller.clearSelectedStandard() }
+        hubState.selectedHandoff != null -> BackHandler { controller.clearSelectedHandoff() }
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -107,6 +113,19 @@ fun PapiHostHubMiniAppScreen(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                 )
                             }
+                        }
+                    }
+                }
+                if (hubState.compatibleServers.size > 1) {
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        hubState.compatibleServers.forEach { srv ->
+                            FilterChip(
+                                selected = srv.id == hubState.selectedServer?.id,
+                                onClick = { controller.selectServer(srv) },
+                                label = { Text(srv.name) },
+                                modifier = Modifier.testTag("papihost_server_chip_${srv.id}"),
+                            )
                         }
                     }
                 }
@@ -194,7 +213,10 @@ fun PapiHostHubMiniAppScreen(
                 state = hubState,
                 onRefresh = controller::refreshCollaboration,
                 onAcknowledgeInbox = controller::acknowledgeInbox,
+                onOpenSyncForShares = controller::openSyncTabForShareAlerts,
                 onSelectHandoff = controller::openHandoffDetail,
+                onSelectProjectDoc = controller::openProjectDoc,
+                onInspectGithubRepo = controller::inspectProjectGithubRepo,
                 modifier = Modifier.weight(1f),
             )
             PapiHostHubTab.STANDARDS -> PapiHostStandardsTab(
@@ -264,6 +286,20 @@ fun PapiHostHubMiniAppScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (std.projectsAdopted.isNotEmpty()) {
+                        Text(
+                            text = "Adopted by: ${std.projectsAdopted.joinToString(", ") { "${it.projectName} (${it.projectKey})" }}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    if (std.projectsHelpful.isNotEmpty()) {
+                        Text(
+                            text = "Helpful: ${std.projectsHelpful.joinToString(", ") { it.projectName }}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     Text(
                         text = std.contentMarkdown.ifBlank { std.summary },
                         style = MaterialTheme.typography.bodySmall,
@@ -495,4 +531,6 @@ fun PapiHostHubMiniAppScreen(
             },
         )
     }
+
+    PapiHostV181Dialogs(hubState = hubState, controller = controller)
 }

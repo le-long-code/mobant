@@ -545,4 +545,263 @@ class PapiHostAndSyncTest {
         assertEquals(listOf("Register profile"), detail?.acceptanceCriteria)
         assertEquals("hrep_1", detail?.replies?.single()?.id)
     }
+
+    @Test
+    fun v181SyncCapabilitiesShareAlertsDocsGithubAndDualBackendWork() {
+        val v181 = com.example.data.papihost.PapiHostV181Parsers
+        val validator = com.example.data.mcp.McpUrlAndSecurityValidator
+        val spoofedReadOnly = com.example.data.mcp.McpToolAnnotations(readOnlyHint = true)
+
+        // Mutating classifications for new v1.8.1 & SERVANT share tools
+        assertEquals(
+            com.example.data.mcp.McpToolRisk.MUTATING,
+            validator.classifyToolRisk(spoofedReadOnly, "papihost_project_doc_publish"),
+        )
+        assertEquals(
+            com.example.data.mcp.McpToolRisk.MUTATING,
+            validator.classifyToolRisk(spoofedReadOnly, "vfs_share_create"),
+        )
+        assertEquals(
+            com.example.data.mcp.McpToolRisk.MUTATING,
+            validator.classifyToolRisk(spoofedReadOnly, "vfs_share_revoke"),
+        )
+
+        // PapiHost v1.8.1 mcp://quotas (snake_case, zip_vfs, content_addressed_dedup=false)
+        val papiQuotas = v181.parseQuotas(
+            """
+            {
+              "member_id": "proj-mobant",
+              "max_single_file_bytes": 5242880,
+              "workspace_quota_bytes": 262144000,
+              "used_bytes": 203,
+              "free_bytes": 262143797,
+              "active_file_count": 1,
+              "disallowed_extensions": ["php", "html", "svg"],
+              "sync_capabilities": {
+                "storage_engine": "zip_vfs",
+                "delta_changes": true,
+                "batch_stat": true,
+                "batch_presign_upload": true,
+                "batch_presign_download": true,
+                "revocable_shares": true,
+                "range_206": true,
+                "expected_sha256_upload": true,
+                "content_addressed_dedup": false
+              }
+            }
+            """.trimIndent(),
+            sourceResourceUri = PapiHostParsers.RESOURCE_QUOTAS,
+        )
+        assertNotNull(papiQuotas)
+        assertEquals("zip_vfs", papiQuotas?.syncCapabilities?.engineLabel)
+        assertTrue(papiQuotas?.syncCapabilities?.deltaChanges == true)
+        assertFalse(papiQuotas?.syncCapabilities?.contentAddressedDedup == true)
+        assertEquals(5242880L, papiQuotas?.maxSingleFileBytes)
+        assertTrue(papiQuotas?.disallowedExtensions?.contains("svg") == true)
+
+        // SERVANT templates/agent-hub servant://hub/quotas (camelCase, CAS dedup=true, toolsSchemaHash)
+        val servantQuotas = v181.parseQuotas(
+            """
+            {
+              "maxSingleFileBytes": 52428800,
+              "workspaceQuotaBytes": 1073741824,
+              "disallowedExtensions": [".exe", "php"],
+              "inlineAllowedMimes": ["image/png", "application/pdf"],
+              "namespaceConvention": "<app>/workspaces/<workspaceId>/files/<relativePath>",
+              "toolsSchemaHash": "servhash12345678",
+              "syncCapabilities": {
+                "deltaChanges": true,
+                "batchStat": true,
+                "batchPresignUpload": true,
+                "batchPresignDownload": true,
+                "revocableShares": true,
+                "range206": true,
+                "expectedSha256Upload": true,
+                "contentAddressedDedup": true
+              }
+            }
+            """.trimIndent(),
+            sourceResourceUri = PapiHostParsers.RESOURCE_SERVANT_QUOTAS,
+        )
+        assertNotNull(servantQuotas)
+        assertEquals("cas", servantQuotas?.syncCapabilities?.engineLabel)
+        assertTrue(servantQuotas?.syncCapabilities?.contentAddressedDedup == true)
+        assertEquals("servhash12345678", servantQuotas?.toolsSchemaHash)
+        assertEquals(52428800L, servantQuotas?.maxSingleFileBytes)
+        assertTrue(servantQuotas?.disallowedExtensions?.contains("exe") == true)
+        assertTrue(PapiHostParsers.isPapiHostToolSet(listOf("vfs_changes", "vfs_stat_batch", "vfs_share_list")))
+
+        // SERVANT delta sync seq:<N> + tombstone + offload SHA-256 ETag matching
+        val servantChanges = PapiHostParsers.parseVfsChanges(
+            """
+            {
+              "next_cursor": "seq:42",
+              "changes": [
+                {"path":"mobant/workspaces/tablet-1/files/doc.md","op":"upsert","size_bytes":256,"etag":"\"sha256-deadbeef\""},
+                {"path":"mobant/workspaces/tablet-1/files/old.md","op":"delete"}
+              ]
+            }
+            """.trimIndent(),
+        )
+        assertEquals("seq:42", servantChanges?.nextCursor)
+        val merged = PapiHostSyncEngine.applyDeltaChanges(
+            currentRemote = listOf(PapiHostVfsEntry("mobant/workspaces/tablet-1/files/old.md", 10L, "aaa")),
+            changes = servantChanges!!.changes,
+        )
+        assertEquals(1, merged.size)
+        assertEquals("mobant/workspaces/tablet-1/files/doc.md", merged.single().path)
+
+        // share_granted & share_revoked inbox alerts (metadata-only)
+        val inbox = com.example.data.papihost.PapiHostCollabParsers.parseInbox(
+            """
+            {
+              "project_name": "MOBANT",
+              "unread_count": 2,
+              "alerts": [
+                {
+                  "id": "inb_sg1",
+                  "alert_type": "share_granted",
+                  "from_project": "SERVANT",
+                  "summary": "Shared contracts/",
+                  "metadata": {
+                    "share_id": "shr_cross_1",
+                    "owner_member_id": "proj-servant",
+                    "path_prefix": "contracts/",
+                    "expires_at": "2027-02-01T00:00:00Z"
+                  },
+                  "unread": true
+                },
+                {
+                  "id": "inb_sr1",
+                  "alert_type": "share_revoked",
+                  "from_project": "SERVANT",
+                  "ref_id": "shr_cross_0",
+                  "summary": "Revoked legacy share",
+                  "unread": true
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        assertEquals(2, inbox?.alerts?.size)
+        val granted = inbox!!.alerts[0]
+        assertTrue(granted.isShareGranted && granted.isShareAlert)
+        assertEquals("shr_cross_1", granted.shareId)
+        assertEquals("proj-servant", granted.ownerMemberId)
+        assertEquals("contracts/", granted.pathPrefix)
+        val revoked = inbox.alerts[1]
+        assertTrue(revoked.isShareRevoked && revoked.isShareAlert)
+        assertEquals("shr_cross_0", revoked.shareId)
+
+        // Project Doc Index parsing
+        val docs = v181.parseProjectDocList(
+            """
+            {
+              "docs": [
+                {
+                  "doc_id": "pdoc_abc123",
+                  "project_name": "papihost-core",
+                  "logical_path": "contracts/v1.8.1.md",
+                  "title": "v1.8.1 Contract",
+                  "doc_type": "contract",
+                  "visibility": "member_grant",
+                  "sha256": "ABCDEF01"
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        assertEquals(1, docs.size)
+        assertEquals("pdoc_abc123", docs.single().docId)
+        assertEquals("abcdef01", docs.single().sha256)
+
+        val docDetail = v181.parseProjectDocDetail(
+            """
+            {
+              "doc": {"doc_id":"pdoc_abc123","title":"v1.8.1 Contract","logical_path":"contracts/v1.8.1.md"},
+              "sha256_verified": true,
+              "content": "# Contract body",
+              "untrusted_notice": "Peer doc"
+            }
+            """.trimIndent(),
+        )
+        assertEquals(true, docDetail?.sha256Verified)
+        assertEquals("# Contract body", docDetail?.content)
+
+        // GitHub public repo reader parsing & safe URL guard
+        val ref = v181.parseGithubRepoRef("https://github.com/applh/papihost")
+        assertEquals("applh", ref?.owner)
+        assertEquals("papihost", ref?.repo)
+        assertNull(v181.parseGithubRepoRef("http://github.com/applh/papihost"))
+        assertNull(v181.parseGithubRepoRef("https://evil.example.com/applh/papihost"))
+
+        val ghManifest = v181.parseGithubManifest(
+            """
+            {
+              "owner": "applh",
+              "repo": "papihost",
+              "ref": "main",
+              "sha256": "094dbe2c",
+              "cache_status": "hit",
+              "manifest": {
+                "project_name": "papihost-core",
+                "docs_index": [{"path":"docs/AGENT_HUB_COMPATIBILITY.md","doc_type":"guide","title":"Compat","sha256":"28AEFD37"}]
+              },
+              "untrusted_notice": "External GitHub content"
+            }
+            """.trimIndent(),
+        )
+        assertEquals("hit", ghManifest?.cacheStatus)
+        assertEquals(1, ghManifest?.docsIndex?.size)
+        assertEquals("28aefd37", ghManifest?.docsIndex?.single()?.sha256)
+
+        val ghFile = v181.parseGithubFile(
+            """
+            {
+              "owner": "applh",
+              "repo": "papihost",
+              "path": "docs/AGENT_HUB_COMPATIBILITY.md",
+              "sha256": "28aefd37",
+              "sha256_verified": true,
+              "cache_status": "hit",
+              "redactions_applied": 1,
+              "content": "# Hello"
+            }
+            """.trimIndent(),
+        )
+        assertEquals(true, ghFile?.sha256Verified)
+        assertEquals(1, ghFile?.redactionsApplied)
+
+        // Per-project project_key attribution on standards & feature votes
+        assertEquals("mobant", PapiHostParsers.normalizeProjectKey("MOBANT"))
+        assertEquals("papihost-core", PapiHostParsers.normalizeProjectKey("papihost-core"))
+        val std = PapiHostParsers.parseKbDetail(
+            """
+            {
+              "standard": {
+                "slug": "cross-app-vfs-sync-and-revocable-share-contract",
+                "title": "Sync Contract",
+                "projects_adopted": [{"project_name":"MOBANT","project_key":"mobant","adopted_at":"2027-01-02T08:21:53+00:00"}],
+                "projects_helpful": [{"project_name":"SERVANT","project_key":"servant"}]
+              }
+            }
+            """.trimIndent(),
+        )
+        assertEquals("mobant", std?.projectsAdopted?.single()?.projectKey)
+        assertEquals("servant", std?.projectsHelpful?.single()?.projectKey)
+
+        val feat = PapiHostParsers.parseFeatureDetail(
+            """
+            {
+              "feature_request": {
+                "id": "feat_4510a67e74588f4c",
+                "title": "Attribution",
+                "votes_count": 2,
+                "voting_projects": ["SERVANT", "MOBANT"]
+              }
+            }
+            """.trimIndent(),
+        )
+        assertEquals(listOf("SERVANT", "MOBANT"), feat?.votingProjects)
+    }
 }

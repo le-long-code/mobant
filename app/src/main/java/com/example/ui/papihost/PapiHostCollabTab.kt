@@ -40,10 +40,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.papihost.PapiHostHandoffThread
+import com.example.data.papihost.PapiHostProjectDoc
+import com.example.data.papihost.PapiHostProjectProfile
+import com.example.data.papihost.PapiHostV181Parsers
 
 /**
- * Agent Hub v1.8.0 collaboration tab showing MOBANT's project-scoped inbox,
- * registered peer project profiles, and typed cross-agent handoff threads.
+ * Agent Hub v1.8.1 collaboration tab showing MOBANT's project-scoped inbox (including
+ * `share_granted`/`share_revoked` alerts), hash-pinned Project Doc Index, registered peer
+ * project profiles with GitHub repo inspection, and typed cross-agent handoff threads.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -51,7 +55,10 @@ fun PapiHostCollabTab(
     state: PapiHostHubUiState,
     onRefresh: () -> Unit,
     onAcknowledgeInbox: () -> Unit,
+    onOpenSyncForShares: () -> Unit,
     onSelectHandoff: (PapiHostHandoffThread) -> Unit,
+    onSelectProjectDoc: (PapiHostProjectDoc) -> Unit,
+    onInspectGithubRepo: (PapiHostProjectProfile) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(
@@ -128,6 +135,22 @@ fun PapiHostCollabTab(
                     } else {
                         inbox.alerts.take(6).forEach { alert ->
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                if (alert.isShareAlert) {
+                                    val badgeLabel = stringResource(
+                                        if (alert.isShareGranted) R.string.papihost_share_granted else R.string.papihost_share_revoked,
+                                    )
+                                    Surface(
+                                        shape = MaterialTheme.shapes.small,
+                                        color = if (alert.isShareGranted) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer,
+                                    ) {
+                                        Text(
+                                            text = badgeLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (alert.isShareGranted) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onErrorContainer,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
                                 Text(
                                     text = alert.summary.ifBlank { alert.alertType },
                                     style = MaterialTheme.typography.bodySmall,
@@ -135,20 +158,47 @@ fun PapiHostCollabTab(
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                val shareMeta = if (alert.isShareAlert) {
+                                    listOfNotNull(
+                                        alert.shareId?.let { "share=$it" },
+                                        alert.ownerMemberId?.let { "owner=$it" },
+                                        alert.pathPrefix?.let { "prefix=$it" },
+                                    ).joinToString(" · ")
+                                } else {
+                                    ""
+                                }
                                 Text(
                                     text = "${alert.fromProject.ifBlank { "hub" }} · ${alert.alertType} · ${alert.createdAt.take(10)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                if (shareMeta.isNotBlank()) {
+                                    Text(
+                                        text = shareMeta,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }
-                    if ((inbox?.unreadCount ?: 0) > 0 && !inbox?.nextCursor.isNullOrBlank()) {
-                        OutlinedButton(
-                            onClick = onAcknowledgeInbox,
-                            modifier = Modifier.testTag("papihost_inbox_ack_button"),
-                        ) {
-                            Text(stringResource(R.string.papihost_inbox_mark_read))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if ((inbox?.unreadCount ?: 0) > 0 && !inbox?.nextCursor.isNullOrBlank()) {
+                            OutlinedButton(
+                                onClick = onAcknowledgeInbox,
+                                modifier = Modifier.testTag("papihost_inbox_ack_button"),
+                            ) {
+                                Text(stringResource(R.string.papihost_inbox_mark_read))
+                            }
+                        }
+                        if (state.shareAlerts.isNotEmpty()) {
+                            AssistChip(
+                                onClick = onOpenSyncForShares,
+                                label = { Text(stringResource(R.string.papihost_open_sync)) },
+                                modifier = Modifier.testTag("papihost_open_sync_shares_chip"),
+                            )
                         }
                     }
                 }
@@ -299,6 +349,60 @@ fun PapiHostCollabTab(
                                     }
                                 }
                             }
+                        }
+                        if (PapiHostV181Parsers.parseGithubRepoRef(project.repoUrl) != null) {
+                            AssistChip(
+                                onClick = { onInspectGithubRepo(project) },
+                                label = { Text(stringResource(R.string.papihost_inspect_repo)) },
+                                modifier = Modifier.testTag("papihost_inspect_repo_${project.projectName}"),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Project Doc Index (v1.8.1)
+        item {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.papihost_project_docs_title) + " (${state.projectDocs.size})",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        if (state.projectDocs.isEmpty()) {
+            item {
+                Text(
+                    text = stringResource(R.string.papihost_project_docs_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            items(state.projectDocs, key = { "pdoc_${it.docId}" }) { doc ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelectProjectDoc(doc) }
+                        .testTag("papihost_project_doc_${doc.docId}"),
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(doc.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = "${doc.projectName} · ${doc.docType} · ${doc.visibility} · #${doc.sha256.take(8)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (doc.summary.isNotBlank()) {
+                            Text(
+                                text = doc.summary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }

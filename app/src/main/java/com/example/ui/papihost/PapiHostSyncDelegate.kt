@@ -87,15 +87,22 @@ internal class PapiHostSyncDelegate(
             }
             try {
                 val meta = withContext(Dispatchers.IO) { metaStore.load() }
-                val changesTool = if (!forceFull && !meta.lastVfsCursor.isNullOrBlank()) {
-                    findCachedTool(server.id, PapiHostParsers.TOOL_VFS_CHANGES)
+                val syncCaps = state.value.syncCapabilities
+                val allowDelta = syncCaps?.deltaChanges != false
+                val changesTool = if (!forceFull && allowDelta && !meta.lastVfsCursor.isNullOrBlank()) {
+                    findPreferredTool(
+                        server.id,
+                        PapiHostParsers.TOOL_VFS_CHANGES,
+                        PapiHostParsers.TOOL_SERVANT_VFS_CHANGES,
+                    )
                 } else {
                     null
                 }
                 val (remoteEntries, nextCursor, syncModeLabel) = if (changesTool != null) {
                     val deltaResult = tryDeltaSync(server, changesTool, memberId, wsPrefix, meta.lastVfsCursor.orEmpty(), meta.cachedRemoteEntries)
                     if (deltaResult != null) {
-                        Triple(deltaResult.first, deltaResult.second, "Delta sync")
+                        val engineTag = syncCaps?.engineLabel?.let { " ($it)" }.orEmpty()
+                        Triple(deltaResult.first, deltaResult.second, "Delta sync$engineTag")
                     } else {
                         val full = runFullVfsList(server, memberId, wsPrefix)
                         Triple(full.first, full.second, "Full scan")
@@ -262,17 +269,32 @@ internal class PapiHostSyncDelegate(
                     return@launch
                 }
                 val sha = withContext(Dispatchers.IO) { PapiHostSyncEngine.computeSha256Hex(file) }
+                val presignUploadTool = findPreferredTool(
+                    server.id,
+                    PapiHostParsers.TOOL_VFS_PRESIGN_UPLOAD,
+                    PapiHostParsers.TOOL_SERVANT_VFS_PRESIGN_UPLOAD,
+                )
+                val presignProps = presignUploadTool?.let { schemaProperties(it.inputSchemaJson) }.orEmpty()
+                val sendExpectedSha = state.value.syncCapabilities?.expectedSha256Upload != false
                 val presignArgs = buildMap<String, Any?> {
-                    if (!memberId.isNullOrBlank()) put("member_id", memberId)
+                    if (!memberId.isNullOrBlank()) {
+                        if ("member_id" in presignProps || presignProps.isEmpty()) put("member_id", memberId)
+                        if ("memberId" in presignProps) put("memberId", memberId)
+                    }
                     put("path", item.remotePath)
-                    put("max_bytes", policy.maxFileBytes)
-                    put("expected_sha256", sha)
-                    put("expires_in_seconds", 900)
-                    put("overwrite", true)
+                    if ("max_bytes" in presignProps || presignProps.isEmpty()) put("max_bytes", policy.maxFileBytes)
+                    if ("maxBytes" in presignProps) put("maxBytes", policy.maxFileBytes)
+                    if (sendExpectedSha) {
+                        if ("expected_sha256" in presignProps || presignProps.isEmpty()) put("expected_sha256", sha)
+                        if ("expectedSha256" in presignProps) put("expectedSha256", sha)
+                    }
+                    if ("expires_in_seconds" in presignProps || presignProps.isEmpty()) put("expires_in_seconds", 900)
+                    if ("expiresInSeconds" in presignProps) put("expiresInSeconds", 900)
+                    if ("overwrite" in presignProps || presignProps.isEmpty()) put("overwrite", true)
                 }
                 val presignRes = mcpServersController.invokeToolDirect(
                     server,
-                    PapiHostParsers.TOOL_VFS_PRESIGN_UPLOAD,
+                    presignUploadTool?.name ?: PapiHostParsers.TOOL_VFS_PRESIGN_UPLOAD,
                     McpJsonRpcCodec.toJson(presignArgs),
                     isMutating = true,
                 )
@@ -388,12 +410,20 @@ internal class PapiHostSyncDelegate(
 
     fun refreshActiveShares() {
         val server = state.value.selectedServer ?: return
+        if (state.value.syncCapabilities?.revocableShares == false) return
         val memberId = state.value.whoAmI?.memberId
         scope.launch {
-            val listTool = findCachedTool(server.id, PapiHostParsers.TOOL_SHARE_LIST) ?: return@launch
+            val listTool = findPreferredTool(
+                server.id,
+                PapiHostParsers.TOOL_SHARE_LIST,
+                PapiHostParsers.TOOL_SERVANT_SHARE_LIST,
+            ) ?: return@launch
             val props = schemaProperties(listTool.inputSchemaJson)
             val argsMap = buildMap<String, Any?> {
-                if (!memberId.isNullOrBlank() && ("member_id" in props || props.isEmpty())) put("member_id", memberId)
+                if (!memberId.isNullOrBlank()) {
+                    if ("member_id" in props || props.isEmpty()) put("member_id", memberId)
+                    if ("memberId" in props) put("memberId", memberId)
+                }
                 if ("scope" in props) put("scope", "owned")
                 if ("status" in props) put("status", "active")
                 if ("limit" in props) put("limit", 100)
@@ -475,14 +505,24 @@ internal class PapiHostSyncDelegate(
                     false
                 }
                 val targetPath = if (copiedToShared) sharePath else item.remotePath
+                val presignDownloadTool = findPreferredTool(
+                    server.id,
+                    PapiHostParsers.TOOL_VFS_PRESIGN_DOWNLOAD,
+                    PapiHostParsers.TOOL_SERVANT_VFS_PRESIGN_DOWNLOAD,
+                )
+                val dlProps = presignDownloadTool?.let { schemaProperties(it.inputSchemaJson) }.orEmpty()
                 val args = buildMap<String, Any?> {
-                    if (!memberId.isNullOrBlank()) put("member_id", memberId)
+                    if (!memberId.isNullOrBlank()) {
+                        if ("member_id" in dlProps || dlProps.isEmpty()) put("member_id", memberId)
+                        if ("memberId" in dlProps) put("memberId", memberId)
+                    }
                     put("path", targetPath)
-                    put("expires_in_seconds", clampedTtl)
+                    if ("expires_in_seconds" in dlProps || dlProps.isEmpty()) put("expires_in_seconds", clampedTtl)
+                    if ("expiresInSeconds" in dlProps) put("expiresInSeconds", clampedTtl)
                 }
                 val res = mcpServersController.invokeToolDirect(
                     server,
-                    PapiHostParsers.TOOL_VFS_PRESIGN_DOWNLOAD,
+                    presignDownloadTool?.name ?: PapiHostParsers.TOOL_VFS_PRESIGN_DOWNLOAD,
                     McpJsonRpcCodec.toJson(args),
                 )
                 when (res) {
@@ -559,13 +599,26 @@ internal class PapiHostSyncDelegate(
             state.update { it.copy(isSyncingItem = true, activeSyncLabel = "Revoking ${share.fileName}…") }
             try {
                 val res = if (share.isServerManaged && share.shareId.isNotBlank()) {
+                    val revokeTool = findPreferredTool(
+                        server.id,
+                        PapiHostParsers.TOOL_SHARE_REVOKE,
+                        PapiHostParsers.TOOL_SERVANT_SHARE_REVOKE,
+                    )
+                    val revokeProps = revokeTool?.let { schemaProperties(it.inputSchemaJson) }.orEmpty()
                     val args = buildMap<String, Any?> {
-                        if (!memberId.isNullOrBlank()) put("member_id", memberId)
-                        put("share_id", share.shareId)
+                        if (!memberId.isNullOrBlank()) {
+                            if ("member_id" in revokeProps || revokeProps.isEmpty()) put("member_id", memberId)
+                            if ("memberId" in revokeProps) put("memberId", memberId)
+                        }
+                        if ("shareId" in revokeProps) {
+                            put("shareId", share.shareId)
+                        } else {
+                            put("share_id", share.shareId)
+                        }
                     }
                     mcpServersController.invokeToolDirect(
                         server,
-                        PapiHostParsers.TOOL_SHARE_REVOKE,
+                        revokeTool?.name ?: PapiHostParsers.TOOL_SHARE_REVOKE,
                         McpJsonRpcCodec.toJson(args),
                         isMutating = true,
                     )
@@ -617,14 +670,24 @@ internal class PapiHostSyncDelegate(
         scope.launch {
             state.update { it.copy(isSyncingItem = true, activeSyncLabel = "Downloading ${item.relativePath.substringAfterLast('/')}…") }
             try {
+                val presignDownloadTool = findPreferredTool(
+                    server.id,
+                    PapiHostParsers.TOOL_VFS_PRESIGN_DOWNLOAD,
+                    PapiHostParsers.TOOL_SERVANT_VFS_PRESIGN_DOWNLOAD,
+                )
+                val dlProps = presignDownloadTool?.let { schemaProperties(it.inputSchemaJson) }.orEmpty()
                 val args = buildMap<String, Any?> {
-                    if (!memberId.isNullOrBlank()) put("member_id", memberId)
+                    if (!memberId.isNullOrBlank()) {
+                        if ("member_id" in dlProps || dlProps.isEmpty()) put("member_id", memberId)
+                        if ("memberId" in dlProps) put("memberId", memberId)
+                    }
                     put("path", item.remotePath)
-                    put("expires_in_seconds", 600)
+                    if ("expires_in_seconds" in dlProps || dlProps.isEmpty()) put("expires_in_seconds", 600)
+                    if ("expiresInSeconds" in dlProps) put("expiresInSeconds", 600)
                 }
                 val res = mcpServersController.invokeToolDirect(
                     server,
-                    PapiHostParsers.TOOL_VFS_PRESIGN_DOWNLOAD,
+                    presignDownloadTool?.name ?: PapiHostParsers.TOOL_VFS_PRESIGN_DOWNLOAD,
                     McpJsonRpcCodec.toJson(args),
                 )
                 val presign = (res as? McpRepoResult.Success)?.value?.combinedText()?.let {
@@ -678,13 +741,22 @@ internal class PapiHostSyncDelegate(
         memberId: String?,
         wsPrefix: String,
     ): Pair<List<PapiHostVfsEntry>, String?> {
+        val listTool = findPreferredTool(
+            server.id,
+            PapiHostParsers.TOOL_VFS_LIST,
+            PapiHostParsers.TOOL_SERVANT_VFS_LIST,
+        )
+        val props = listTool?.let { schemaProperties(it.inputSchemaJson) }.orEmpty()
         val remoteArgs = buildMap<String, Any?> {
-            if (!memberId.isNullOrBlank()) put("member_id", memberId)
-            put("prefix", wsPrefix)
+            if (!memberId.isNullOrBlank()) {
+                if ("member_id" in props || props.isEmpty()) put("member_id", memberId)
+                if ("memberId" in props) put("memberId", memberId)
+            }
+            if ("prefix" in props || props.isEmpty()) put("prefix", wsPrefix)
         }
         val vfsRes = mcpServersController.invokeToolDirect(
             server,
-            PapiHostParsers.TOOL_VFS_LIST,
+            listTool?.name ?: PapiHostParsers.TOOL_VFS_LIST,
             McpJsonRpcCodec.toJson(remoteArgs),
         )
         if (vfsRes is McpRepoResult.Success) {
@@ -708,13 +780,18 @@ internal class PapiHostSyncDelegate(
         val props = schemaProperties(changesTool.inputSchemaJson)
         val cursorKey = when {
             "since_cursor" in props -> "since_cursor"
+            "sinceCursor" in props -> "sinceCursor"
             "cursor" in props -> "cursor"
             else -> return null
         }
         val argsMap = buildMap<String, Any?> {
-            if (!memberId.isNullOrBlank() && ("member_id" in props || props.isEmpty())) put("member_id", memberId)
+            if (!memberId.isNullOrBlank()) {
+                if ("member_id" in props || props.isEmpty()) put("member_id", memberId)
+                if ("memberId" in props) put("memberId", memberId)
+            }
             if ("prefix" in props) put("prefix", wsPrefix)
             if ("include_deleted" in props) put("include_deleted", true)
+            if ("includeDeleted" in props) put("includeDeleted", true)
             put(cursorKey, sinceCursor)
         }
         val argsJson = McpJsonRpcCodec.toJson(argsMap)
@@ -733,12 +810,24 @@ internal class PapiHostSyncDelegate(
         memberId: String?,
         paths: List<String>,
     ): Map<String, PapiHostVfsEntry> {
-        val batchTool = findCachedTool(server.id, PapiHostParsers.TOOL_VFS_BATCH_STAT)
+        val batchAllowed = state.value.syncCapabilities?.batchStat != false
+        val batchTool = if (batchAllowed) {
+            findPreferredTool(
+                server.id,
+                PapiHostParsers.TOOL_VFS_BATCH_STAT,
+                PapiHostParsers.TOOL_SERVANT_VFS_BATCH_STAT,
+            )
+        } else {
+            null
+        }
         if (batchTool != null && paths.size > 1) {
             val props = schemaProperties(batchTool.inputSchemaJson)
             if ("paths" in props) {
                 val argsMap = buildMap<String, Any?> {
-                    if (!memberId.isNullOrBlank() && ("member_id" in props || props.isEmpty())) put("member_id", memberId)
+                    if (!memberId.isNullOrBlank()) {
+                        if ("member_id" in props || props.isEmpty()) put("member_id", memberId)
+                        if ("memberId" in props) put("memberId", memberId)
+                    }
                     put("paths", paths)
                 }
                 val argsJson = McpJsonRpcCodec.toJson(argsMap)
@@ -751,15 +840,24 @@ internal class PapiHostSyncDelegate(
                 }
             }
         }
+        val statTool = findPreferredTool(
+            server.id,
+            PapiHostParsers.TOOL_VFS_STAT,
+            PapiHostParsers.TOOL_SERVANT_VFS_STAT,
+        )
+        val statProps = statTool?.let { schemaProperties(it.inputSchemaJson) }.orEmpty()
         val out = linkedMapOf<String, PapiHostVfsEntry>()
         for (path in paths) {
             val statArgs = buildMap<String, Any?> {
-                if (!memberId.isNullOrBlank()) put("member_id", memberId)
+                if (!memberId.isNullOrBlank()) {
+                    if ("member_id" in statProps || statProps.isEmpty()) put("member_id", memberId)
+                    if ("memberId" in statProps) put("memberId", memberId)
+                }
                 put("path", path)
             }
             val statRes = mcpServersController.invokeToolDirect(
                 server,
-                PapiHostParsers.TOOL_VFS_STAT,
+                statTool?.name ?: PapiHostParsers.TOOL_VFS_STAT,
                 McpJsonRpcCodec.toJson(statArgs),
             )
             val entry = (statRes as? McpRepoResult.Success)?.value?.combinedText()?.let(PapiHostParsers::parseVfsStat)
@@ -775,13 +873,22 @@ internal class PapiHostSyncDelegate(
         fileName: String,
         ttlSeconds: Int,
     ): PapiHostActiveShare? {
-        val shareTool = findCachedTool(server.id, PapiHostParsers.TOOL_SHARE_CREATE) ?: return null
+        if (state.value.syncCapabilities?.revocableShares == false) return null
+        val shareTool = findPreferredTool(
+            server.id,
+            PapiHostParsers.TOOL_SHARE_CREATE,
+            PapiHostParsers.TOOL_SERVANT_SHARE_CREATE,
+        ) ?: return null
         val props = schemaProperties(shareTool.inputSchemaJson)
-        if ("path_or_prefix" !in props) return null
+        val pathKey = listOf("path_or_prefix", "pathOrPrefix", "path").firstOrNull { it in props } ?: return null
         val argsMap = buildMap<String, Any?> {
-            if (!memberId.isNullOrBlank() && ("member_id" in props || props.isEmpty())) put("member_id", memberId)
-            put("path_or_prefix", remotePath)
+            if (!memberId.isNullOrBlank()) {
+                if ("member_id" in props || props.isEmpty()) put("member_id", memberId)
+                if ("memberId" in props) put("memberId", memberId)
+            }
+            put(pathKey, remotePath)
             if ("expires_in_seconds" in props) put("expires_in_seconds", ttlSeconds)
+            if ("expiresInSeconds" in props) put("expiresInSeconds", ttlSeconds)
             if ("disposition" in props) put("disposition", "attachment")
             if ("label" in props) put("label", "MOBANT: ${fileName.take(100)}")
         }
@@ -819,11 +926,17 @@ internal class PapiHostSyncDelegate(
         return res is McpRepoResult.Success
     }
 
-    private suspend fun findCachedTool(serverId: Long, toolName: String): McpToolDefinition? {
+    private suspend fun findPreferredTool(serverId: Long, vararg toolNames: String): McpToolDefinition? {
         val caps = mcpRepository.observeCapabilities(serverId).first()
-        val entity = caps.firstOrNull { it.kind == McpCapabilityKind.TOOL.name && it.name == toolName } ?: return null
-        return McpRepository.entityToTool(entity)
+        for (toolName in toolNames) {
+            val entity = caps.firstOrNull { it.kind == McpCapabilityKind.TOOL.name && it.name == toolName }
+            if (entity != null) return McpRepository.entityToTool(entity)
+        }
+        return null
     }
+
+    private suspend fun findCachedTool(serverId: Long, toolName: String): McpToolDefinition? =
+        findPreferredTool(serverId, toolName)
 
     private fun schemaProperties(inputSchemaJson: String): Set<String> {
         val map = McpJsonRpcCodec.parseObjectMap(inputSchemaJson) ?: return emptySet()

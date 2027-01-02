@@ -40,6 +40,14 @@ data class PapiHostHubCounts(
 )
 
 @Immutable
+data class PapiHostProjectEndorsement(
+    val projectName: String,
+    val projectKey: String = "",
+    val endorsedAt: String = "",
+    val note: String = "",
+)
+
+@Immutable
 data class PapiHostKbStandard(
     val id: String = "",
     val slug: String,
@@ -56,6 +64,8 @@ data class PapiHostKbStandard(
     val antiPatternsMarkdown: String = "",
     val helpfulCount: Int = 0,
     val adoptedCount: Int = 0,
+    val projectsAdopted: List<PapiHostProjectEndorsement> = emptyList(),
+    val projectsHelpful: List<PapiHostProjectEndorsement> = emptyList(),
     val untrustedNotice: String? = null,
     val updatedAt: String = "",
 )
@@ -81,6 +91,7 @@ data class PapiHostFeatureItem(
     val targetArea: String = "other",
     val useCaseProject: String = "",
     val votesCount: Int = 0,
+    val votingProjects: List<String> = emptyList(),
     val commentsCount: Int = 0,
     val problemStatement: String = "",
     val proposedSolution: String = "",
@@ -205,7 +216,20 @@ data class PapiHostInboxAlert(
     val summary: String = "",
     val createdAt: String = "",
     val unread: Boolean = true,
-)
+    val shareId: String? = null,
+    val ownerMemberId: String? = null,
+    val pathPrefix: String? = null,
+    val expiresAt: String? = null,
+) {
+    val isShareGranted: Boolean
+        get() = alertType.equals("share_granted", ignoreCase = true)
+
+    val isShareRevoked: Boolean
+        get() = alertType.equals("share_revoked", ignoreCase = true)
+
+    val isShareAlert: Boolean
+        get() = isShareGranted || isShareRevoked
+}
 
 @Immutable
 data class PapiHostInboxSummary(
@@ -287,4 +311,119 @@ data class PapiHostSchemaChangelog(
     val currentToolsSchemaHash: String? = null,
     val upToDate: Boolean = false,
     val entries: List<PapiHostSchemaReleaseEntry> = emptyList(),
+)
+
+@Immutable
+data class PapiHostSyncCapabilities(
+    val storageEngine: String = "",
+    val deltaChanges: Boolean = false,
+    val batchStat: Boolean = false,
+    val batchPresignUpload: Boolean = false,
+    val batchPresignDownload: Boolean = false,
+    val revocableShares: Boolean = false,
+    val range206: Boolean = false,
+    val expectedSha256Upload: Boolean = false,
+    val contentAddressedDedup: Boolean = false,
+) {
+    val engineLabel: String
+        get() = when {
+            storageEngine.isNotBlank() -> storageEngine
+            contentAddressedDedup -> "cas"
+            else -> "vfs"
+        }
+}
+
+@Immutable
+data class PapiHostQuotasSummary(
+    val sourceResourceUri: String = "",
+    val memberId: String? = null,
+    val maxSingleFileBytes: Long? = null,
+    val workspaceQuotaBytes: Long? = null,
+    val usedBytes: Long = 0L,
+    val freeBytes: Long? = null,
+    val activeFileCount: Int = 0,
+    val maxVfsEntries: Int? = null,
+    val disallowedExtensions: Set<String> = emptySet(),
+    val inlineAllowedMimes: List<String> = emptyList(),
+    val namespaceConvention: String = "",
+    val toolsSchemaHash: String? = null,
+    val syncCapabilities: PapiHostSyncCapabilities? = null,
+)
+
+@Immutable
+data class PapiHostProjectDoc(
+    val docId: String,
+    val projectName: String = "",
+    val logicalPath: String = "",
+    val vfsPath: String = "",
+    val title: String = "",
+    val docType: String = "contract",
+    val summary: String = "",
+    val visibility: String = "member_grant",
+    val ownerMemberId: String = "",
+    val sha256: String = "",
+    val sizeBytes: Long = 0L,
+    val version: Int = 1,
+    val updatedAt: String = "",
+    val content: String = "",
+    val sha256Verified: Boolean? = null,
+    val untrustedNotice: String? = null,
+)
+
+@Immutable
+data class PapiHostGithubRepoRef(
+    val owner: String,
+    val repo: String,
+)
+
+@Immutable
+data class PapiHostGithubDocEntry(
+    val path: String,
+    val docType: String = "",
+    val title: String = "",
+    val sha256: String = "",
+)
+
+@Immutable
+data class PapiHostGithubManifest(
+    val owner: String,
+    val repo: String,
+    val ref: String = "",
+    val manifestPath: String = "project-manifest.json",
+    val sha256: String = "",
+    val cacheStatus: String = "",
+    val projectName: String = "",
+    val displayTitle: String = "",
+    val summary: String = "",
+    val docsIndex: List<PapiHostGithubDocEntry> = emptyList(),
+    val redactionsApplied: Int = 0,
+    val untrustedNotice: String? = null,
+)
+
+@Immutable
+data class PapiHostGithubTreeEntry(
+    val path: String,
+    val type: String = "blob",
+    val size: Long? = null,
+    val sha: String = "",
+)
+
+@Immutable
+data class PapiHostGithubFileResult(
+    val owner: String,
+    val repo: String,
+    val ref: String = "",
+    val path: String,
+    val sha256: String = "",
+    val expectedSha256: String? = null,
+    val sha256Verified: Boolean? = null,
+    val sizeBytes: Long = 0L,
+    val totalLines: Int = 0,
+    val startLine: Int = 1,
+    val endLine: Int = 0,
+    val truncated: Boolean = false,
+    val cacheStatus: String = "",
+    val redactionsApplied: Int = 0,
+    val content: String = "",
+    val untrustedNotice: String? = null,
 )

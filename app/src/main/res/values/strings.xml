@@ -335,4 +335,13 @@
     <string name="papihost_projects_empty">No project profiles loaded yet.</string>
     <string name="papihost_peer_untrusted_short">Peer-authored content — verify before acting.</string>
     <string name="papihost_acceptance_criteria">Acceptance Criteria</string>
+    <string name="papihost_sync_caps_title">Sync Capabilities &amp; Quotas</string>
+    <string name="papihost_project_docs_title">Project Doc Index</string>
+    <string name="papihost_project_docs_empty">No hash-pinned project documents published yet.</string>
+    <string name="papihost_inspect_repo">Inspect Repo</string>
+    <string name="papihost_open_readme">Open README</string>
+    <string name="papihost_save_workspace">Save to Workspace</string>
+    <string name="papihost_open_sync">Open Sync</string>
+    <string name="papihost_share_granted">Share Granted</string>
+    <string name="papihost_share_revoked">Share Revoked</string>
 </resources>

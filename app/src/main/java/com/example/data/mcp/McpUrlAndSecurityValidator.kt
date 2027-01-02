@@ -162,9 +162,12 @@ object McpUrlAndSecurityValidator {
         "papihost_handoff_create",
         "papihost_handoff_reply",
         "papihost_project_register",
+        "papihost_project_doc_publish",
         "papihost_agent_inbox_ack",
         "papihost_workspace_share_create",
         "papihost_workspace_share_revoke",
+        "vfs_share_create",
+        "vfs_share_revoke",
     )
 
     private val EXPLICIT_MUTATING_SUFFIXES = listOf(

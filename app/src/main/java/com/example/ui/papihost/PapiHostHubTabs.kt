@@ -147,6 +147,59 @@ fun PapiHostOverviewTab(
             }
         }
 
+        state.quotas?.let { quotas ->
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    modifier = Modifier.fillMaxWidth().testTag("papihost_sync_caps_card"),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = stringResource(R.string.papihost_sync_caps_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        val capMb = quotas.maxSingleFileBytes?.let { "${it / (1024L * 1024L)} MB" } ?: "n/a"
+                        val usedKb = quotas.usedBytes / 1024L
+                        val engine = quotas.syncCapabilities?.engineLabel ?: if (state.isServantBackend) "cas" else "zip_vfs"
+                        Text(
+                            text = "Engine: $engine · Cap: $capMb · Used: $usedKb KB · Source: ${quotas.sourceResourceUri}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        quotas.syncCapabilities?.let { caps ->
+                            val badges = buildList {
+                                if (caps.deltaChanges) add("delta")
+                                if (caps.batchStat) add("batch_stat")
+                                if (caps.batchPresignUpload) add("batch_upload")
+                                if (caps.batchPresignDownload) add("batch_download")
+                                if (caps.revocableShares) add("revocable_shares")
+                                if (caps.range206) add("range_206")
+                                if (caps.expectedSha256Upload) add("sha256_pin")
+                                if (caps.contentAddressedDedup) add("cas_dedup")
+                            }
+                            if (badges.isNotEmpty()) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    badges.forEach { flag ->
+                                        Surface(
+                                            shape = MaterialTheme.shapes.small,
+                                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                        ) {
+                                            Text(
+                                                text = flag,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         state.whoAmI?.let { who ->
             item {
                 Card(
@@ -156,7 +209,7 @@ fun PapiHostOverviewTab(
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Active Token Scope", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         Text(
-                            text = "Tier: ${who.tier.ifBlank { "unknown" }} · Tools: ${who.allowedTools.size} · Email: ${if (who.allowEmail) "Enabled" else "Off"}",
+                            text = "Tier: ${who.tier.ifBlank { "unknown" }} · Project key: ${state.projectKey} · Tools: ${who.allowedTools.size} · Email: ${if (who.allowEmail) "Enabled" else "Off"}",
                             style = MaterialTheme.typography.bodySmall,
                         )
                         who.tokenExpiresAtIso?.let { exp ->
@@ -375,6 +428,13 @@ fun PapiHostRoadmapTab(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        if (item.votingProjects.isNotEmpty()) {
+                            Text(
+                                text = "Voted by: ${item.votingProjects.joinToString(", ")}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                         if (item.status != "shipped") {
                             OutlinedButton(onClick = { onUpvote(item) }) {
                                 Icon(Icons.Outlined.ThumbUp, contentDescription = null, modifier = Modifier.size(16.dp))

@@ -6,14 +6,21 @@ import com.example.data.mcp.McpRateLimitStatus
 import com.example.data.papihost.PapiHostActiveShare
 import com.example.data.papihost.PapiHostAdoptionSummary
 import com.example.data.papihost.PapiHostFeatureItem
+import com.example.data.papihost.PapiHostGithubFileResult
+import com.example.data.papihost.PapiHostGithubManifest
+import com.example.data.papihost.PapiHostGithubTreeEntry
 import com.example.data.papihost.PapiHostHandoffThread
 import com.example.data.papihost.PapiHostHubDigest
 import com.example.data.papihost.PapiHostHubTab
+import com.example.data.papihost.PapiHostInboxAlert
 import com.example.data.papihost.PapiHostInboxSummary
 import com.example.data.papihost.PapiHostKbStandard
+import com.example.data.papihost.PapiHostProjectDoc
 import com.example.data.papihost.PapiHostProjectProfile
+import com.example.data.papihost.PapiHostQuotasSummary
 import com.example.data.papihost.PapiHostSchemaChangelog
 import com.example.data.papihost.PapiHostSchemaDriftState
+import com.example.data.papihost.PapiHostSyncCapabilities
 import com.example.data.papihost.PapiHostWhoAmI
 import com.example.data.sync.PapiHostSyncEntry
 import com.example.data.sync.PapiHostSyncPolicy
@@ -71,9 +78,29 @@ data class PapiHostHubUiState(
     val pendingUploadHasPotentialSecrets: Boolean = false,
     val pendingOffloadConfirm: SyncPlanItem? = null,
     val lastExportPreview: String? = null,
+    val quotas: PapiHostQuotasSummary? = null,
+    val syncCapabilities: PapiHostSyncCapabilities? = null,
+    val projectDocs: List<PapiHostProjectDoc> = emptyList(),
+    val selectedProjectDoc: PapiHostProjectDoc? = null,
+    val githubManifest: PapiHostGithubManifest? = null,
+    val githubTree: List<PapiHostGithubTreeEntry> = emptyList(),
+    val selectedGithubFile: PapiHostGithubFileResult? = null,
+    val projectKey: String = com.example.data.papihost.PapiHostParsers.normalizeProjectKey(
+        com.example.data.papihost.PapiHostCollabParsers.PROJECT_NAME_MOBANT,
+    ),
 ) {
     val selectedServer: McpServerEntity?
         get() = compatibleServers.firstOrNull { it.id == selectedServerId } ?: compatibleServers.firstOrNull()
+
+    val shareAlerts: List<PapiHostInboxAlert>
+        get() = inbox?.alerts?.filter { it.isShareAlert }.orEmpty()
+
+    val unreadShareAlertsCount: Int
+        get() = shareAlerts.count { it.unread }
+
+    val isServantBackend: Boolean
+        get() = quotas?.sourceResourceUri == com.example.data.papihost.PapiHostParsers.RESOURCE_SERVANT_QUOTAS ||
+            syncCapabilities?.contentAddressedDedup == true
 
     val filteredStandards: List<PapiHostKbStandard>
         get() {

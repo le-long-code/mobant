@@ -32,15 +32,48 @@ object PapiHostParsers {
     const val TOOL_SHARE_CREATE = "papihost_workspace_share_create"
     const val TOOL_SHARE_LIST = "papihost_workspace_share_list"
     const val TOOL_SHARE_REVOKE = "papihost_workspace_share_revoke"
+    const val TOOL_SERVANT_WHOAMI = "hub_whoami"
+    const val TOOL_SERVANT_VFS_LIST = "vfs_list"
+    const val TOOL_SERVANT_VFS_STAT = "vfs_stat"
+    const val TOOL_SERVANT_VFS_CHANGES = "vfs_changes"
+    const val TOOL_SERVANT_VFS_BATCH_STAT = "vfs_stat_batch"
+    const val TOOL_SERVANT_VFS_PRESIGN_UPLOAD = "vfs_presign_upload"
+    const val TOOL_SERVANT_VFS_PRESIGN_DOWNLOAD = "vfs_presign_download"
+    const val TOOL_SERVANT_SHARE_CREATE = "vfs_share_create"
+    const val TOOL_SERVANT_SHARE_LIST = "vfs_share_list"
+    const val TOOL_SERVANT_SHARE_REVOKE = "vfs_share_revoke"
+    const val TOOL_PROJECT_DOC_PUBLISH = "papihost_project_doc_publish"
+    const val TOOL_PROJECT_DOC_LIST = "papihost_project_doc_list"
+    const val TOOL_PROJECT_DOC_GET = "papihost_project_doc_get"
+    const val TOOL_GITHUB_MANIFEST = "papihost_github_manifest"
+    const val TOOL_GITHUB_REPO_TREE = "papihost_github_repo_tree"
+    const val TOOL_GITHUB_READ_FILE = "papihost_github_read_file"
+    const val TOOL_GITHUB_README = "papihost_github_readme"
     const val TOOL_FORMS_VALIDATE = "papihost_forms_validate"
     const val TOOL_PLUGINS_VALIDATE = "papihost_plugins_validate"
     const val RESOURCE_HEALTH = "mcp://health"
     const val RESOURCE_QUOTAS = "mcp://quotas"
+    const val RESOURCE_PAPIHOST_QUOTAS = "papihost://quotas"
+    const val RESOURCE_SERVANT_QUOTAS = "servant://hub/quotas"
 
-    private val SIGNATURE_TOOLS = setOf(TOOL_WHOAMI, TOOL_HUB_DIGEST, TOOL_KB_SEARCH, TOOL_VFS_LIST)
+    private val SIGNATURE_TOOLS = setOf(
+        TOOL_WHOAMI,
+        TOOL_HUB_DIGEST,
+        TOOL_KB_SEARCH,
+        TOOL_VFS_LIST,
+        TOOL_SERVANT_WHOAMI,
+        TOOL_SERVANT_VFS_CHANGES,
+        TOOL_SERVANT_VFS_BATCH_STAT,
+        TOOL_SERVANT_SHARE_LIST,
+    )
 
     fun isPapiHostToolSet(toolNames: Collection<String>): Boolean =
         toolNames.any { it in SIGNATURE_TOOLS }
+
+    fun normalizeProjectKey(projectName: String): String =
+        projectName.trim().lowercase().replace(Regex("[^a-z0-9._-]+"), "-")
+            .trim('-')
+            .ifBlank { "mobant" }
 
     /**
      * Validates caller arguments against a tool's cached JSON Schema locally.
@@ -167,6 +200,12 @@ object PapiHostParsers {
         return rawList.mapNotNull { parseFeatureMap(it as? Map<*, *>) }
     }
 
+    fun parseFeatureDetail(rawJson: String): PapiHostFeatureItem? {
+        val map = McpJsonRpcCodec.parseObjectMap(rawJson) ?: return null
+        val target = (map["feature_request"] as? Map<*, *>) ?: (map["feature"] as? Map<*, *>) ?: map
+        return parseFeatureMap(target)
+    }
+
     fun parseVfsList(rawJson: String): List<PapiHostVfsEntry> {
         val map = McpJsonRpcCodec.parseObjectMap(rawJson) ?: return emptyList()
         val rawList = (map["entries"] ?: map["files"] ?: map["items"]) as? List<*> ?: return emptyList()
@@ -257,13 +296,16 @@ object PapiHostParsers {
 
     fun parseToolsSchemaHash(rawJson: String): String? {
         val map = McpJsonRpcCodec.parseObjectMap(rawJson) ?: return null
-        val direct = (map["tools_schema_hash"] as? String)?.trim()?.takeIf(String::isNotEmpty)
+        val direct = (map["tools_schema_hash"] as? String ?: map["toolsSchemaHash"] as? String)
+            ?.trim()?.takeIf(String::isNotEmpty)
         if (direct != null) return direct
         val nestedHealth = map["health"] as? Map<*, *>
-        val fromHealth = (nestedHealth?.get("tools_schema_hash") as? String)?.trim()?.takeIf(String::isNotEmpty)
+        val fromHealth = (nestedHealth?.get("tools_schema_hash") as? String ?: nestedHealth?.get("toolsSchemaHash") as? String)
+            ?.trim()?.takeIf(String::isNotEmpty)
         if (fromHealth != null) return fromHealth
         val nestedSchema = map["schema"] as? Map<*, *>
-        return (nestedSchema?.get("tools_schema_hash") as? String)?.trim()?.takeIf(String::isNotEmpty)
+        return (nestedSchema?.get("tools_schema_hash") as? String ?: nestedSchema?.get("toolsSchemaHash") as? String)
+            ?.trim()?.takeIf(String::isNotEmpty)
     }
 
     fun parsePresignResult(rawJson: String, fallbackMethod: String = "PUT"): PapiHostPresignResult? {
@@ -361,6 +403,8 @@ object PapiHostParsers {
         if (slug.isBlank() && title.isBlank()) return null
         val tags = (map["tags"] as? List<*>).orEmpty()
             .mapNotNull { it?.toString()?.takeIf(String::isNotBlank) }
+        val adoptedProjects = parseEndorsementList(map["projects_adopted"])
+        val helpfulProjects = parseEndorsementList(map["projects_helpful"])
         return PapiHostKbStandard(
             id = map.str("id"),
             slug = slug,
@@ -377,16 +421,33 @@ object PapiHostParsers {
             antiPatternsMarkdown = map.str("anti_patterns_markdown"),
             helpfulCount = map.int("helpful_count"),
             adoptedCount = map.int("adopted_count"),
+            projectsAdopted = adoptedProjects,
+            projectsHelpful = helpfulProjects,
             untrustedNotice = (map["untrusted_notice"] as? String)?.takeIf(String::isNotBlank),
             updatedAt = map.str("updated_at"),
         )
     }
+
+    private fun parseEndorsementList(raw: Any?): List<PapiHostProjectEndorsement> =
+        (raw as? List<*>).orEmpty().mapNotNull { item ->
+            val obj = item as? Map<*, *> ?: return@mapNotNull null
+            val projectName = obj.str("project_name").ifBlank { obj.str("project_key") }
+            if (projectName.isBlank()) return@mapNotNull null
+            PapiHostProjectEndorsement(
+                projectName = projectName,
+                projectKey = obj.str("project_key").ifBlank { normalizeProjectKey(projectName) },
+                endorsedAt = obj.str("adopted_at").ifBlank { obj.str("helpful_at") }.ifBlank { obj.str("created_at") },
+                note = obj.str("note"),
+            )
+        }
 
     private fun parseFeatureMap(map: Map<*, *>?): PapiHostFeatureItem? {
         map ?: return null
         val id = map.str("id")
         val title = map.str("title")
         if (id.isBlank() && title.isBlank()) return null
+        val votingProjects = (map["voting_projects"] as? List<*>).orEmpty()
+            .mapNotNull { it?.toString()?.takeIf(String::isNotBlank) }
         return PapiHostFeatureItem(
             id = id,
             slug = map.str("slug"),
@@ -396,6 +457,7 @@ object PapiHostParsers {
             targetArea = map.str("target_area").ifBlank { "other" },
             useCaseProject = map.str("use_case_project"),
             votesCount = map.int("votes_count"),
+            votingProjects = votingProjects,
             commentsCount = map.int("comments_count"),
             problemStatement = map.str("problem_statement"),
             proposedSolution = map.str("proposed_solution"),

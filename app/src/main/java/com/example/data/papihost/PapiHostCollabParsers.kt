@@ -32,15 +32,30 @@ object PapiHostCollabParsers {
             val obj = item as? Map<*, *> ?: return@mapNotNull null
             val id = obj.str("id")
             if (id.isBlank()) return@mapNotNull null
+            val meta = (obj["metadata"] as? Map<*, *>) ?: (obj["payload"] as? Map<*, *>)
+            val alertType = obj.str("alert_type")
+            val shareId = obj.str("share_id").ifBlank { meta.str("share_id") }
+                .ifBlank { if (alertType.startsWith("share_", ignoreCase = true)) obj.str("ref_id") else "" }
+                .takeIf(String::isNotBlank)
+            val ownerMemberId = obj.str("owner_member_id").ifBlank { meta.str("owner_member_id") }
+                .takeIf(String::isNotBlank)
+            val pathPrefix = obj.str("path_prefix").ifBlank { meta.str("path_prefix") }
+                .takeIf(String::isNotBlank)
+            val expiresAt = obj.str("expires_at").ifBlank { meta.str("expires_at") }
+                .takeIf(String::isNotBlank)
             PapiHostInboxAlert(
                 id = id,
-                alertType = obj.str("alert_type"),
+                alertType = alertType,
                 fromProject = obj.str("from_project"),
                 actor = obj.str("actor"),
                 refId = obj.str("ref_id"),
                 summary = obj.str("summary"),
                 createdAt = obj.str("created_at"),
                 unread = obj["unread"] as? Boolean ?: true,
+                shareId = shareId,
+                ownerMemberId = ownerMemberId,
+                pathPrefix = pathPrefix,
+                expiresAt = expiresAt,
             )
         }
         return PapiHostInboxSummary(
