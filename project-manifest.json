@@ -34,7 +34,7 @@
   "agent_hub": {
     "compatible": true,
     "role": "client_reference",
-    "min_hub_version": "1.7.0",
+    "min_hub_version": "1.8.1",
     "protocol_version": "2025-03-26",
     "embedded_mcp_server": false,
     "sync_contract_slug": "cross-app-vfs-sync-and-revocable-share-contract",
@@ -54,7 +54,18 @@
       "papihost_handoff_list",
       "papihost_handoff_get",
       "papihost_agent_inbox_list",
-      "papihost_agent_inbox_ack"
+      "papihost_agent_inbox_ack",
+      "papihost_project_doc_list",
+      "papihost_project_doc_get",
+      "papihost_github_manifest",
+      "papihost_github_repo_tree",
+      "papihost_github_read_file",
+      "papihost_github_readme",
+      "sync_capabilities",
+      "share_granted_revoked_inbox_alerts",
+      "project_key_attribution",
+      "docs_index_sha256",
+      "servant_dual_backend_sync"
     ]
   },
   "entrypoints": {
@@ -71,82 +82,98 @@
     {
       "path": "README.md",
       "doc_type": "overview",
-      "title": "Project Overview & Feature Summary"
+      "title": "Project Overview & Feature Summary",
+      "sha256": "e54887079112487c873cebb0c68564fdf7bcbd545b4c10fb2e2618e3f8ee863d"
     },
     {
       "path": "docs/AGENTS.md",
       "doc_type": "agent_contract",
-      "title": "Authoritative AI Agent Specification & Invariants"
+      "title": "Authoritative AI Agent Specification & Invariants",
+      "sha256": "a02af80ee6ae6147cd07f20401f6a891a184abae4146b4b4cc0544ac0f34c804"
     },
     {
       "path": "docs/AGENT_HUB_COMPATIBILITY.md",
       "doc_type": "agent_hub_guide",
-      "title": "Agent Hub Repository Compatibility Guide"
+      "title": "Agent Hub Repository Compatibility Guide",
+      "sha256": "a9d0e152d018239894d34e1ddfe9ef78a6a1d34d4f89cf626c7620cdbc1d199e"
     },
     {
       "path": "docs/DEVELOPER_GUIDE.md",
       "doc_type": "architecture",
-      "title": "Developer Guide, Build & APK Optimization"
+      "title": "Developer Guide, Build & APK Optimization",
+      "sha256": "bfac533e30e088eb5dabe2b1c398e01714239cb3f6f5f9e64a12a7fc18ea1b6a"
     },
     {
       "path": "docs/USER_GUIDE.md",
       "doc_type": "user_guide",
-      "title": "User Guide & Tablet APK Install"
+      "title": "User Guide & Tablet APK Install",
+      "sha256": "eeaf50fbed356bfb786ebfc20417413ce3053ca3dd0575232d29e16130d8c58f"
     },
     {
       "path": "docs/PAPIHOST_HUB_MINI_APP_PLAN.md",
       "doc_type": "integration_plan",
-      "title": "PapiHost Hub Mini-App Plan & Integration Guide"
+      "title": "PapiHost Hub Mini-App Plan & Integration Guide",
+      "sha256": "27c5be865c6cdb0c3fcf2401f2051112535d0c78f4ff799a82249279c508b0b3"
     },
     {
       "path": "docs/PAPIHOST_SYNC_AND_SHARING_PLAN.md",
       "doc_type": "sync_contract",
-      "title": "Cloud Sync, Safe Offload & Sharing Plan"
+      "title": "Cloud Sync, Safe Offload & Sharing Plan",
+      "sha256": "eb51c1fb2c2568151b2962aecd17939c330377c93e9410569b56ecfebafebe28"
     },
     {
       "path": "docs/MCP_SERVERS_PLAN.md",
       "doc_type": "architecture",
-      "title": "MCP Servers Client Architecture & Security"
+      "title": "MCP Servers Client Architecture & Security",
+      "sha256": "611fa45fc1f89dbcb40a3e3a26634cccbc90aa8598893886dea7ef8fd4bc306d"
     },
     {
       "path": "docs/MULTI_USER_WORKSPACE_PLAN.md",
       "doc_type": "architecture",
-      "title": "Local Multi-User & Multi-Workspace Architecture"
+      "title": "Local Multi-User & Multi-Workspace Architecture",
+      "sha256": "d118a906e8b504ab270379b154891765b67fac9e0c051a2aef4684aa31e2d4c8"
     },
     {
       "path": "docs/BROWSER_MINI_APP_PLAN.md",
       "doc_type": "architecture",
-      "title": "Browser Mini-App Architecture & Security"
+      "title": "Browser Mini-App Architecture & Security",
+      "sha256": "7b80660fe934aa6a2de3b8677488509144e937eabcaff6f1487377a2de1990be"
     },
     {
       "path": "docs/BROWSER_AUTOMATION_PLAN.md",
       "doc_type": "architecture",
-      "title": "Browser Automation Architecture"
+      "title": "Browser Automation Architecture",
+      "sha256": "d0b88a8bac220977c93365eb6e373273aa47eb93f946871fd4f80ecd30768296"
     },
     {
       "path": "docs/FRAME_PIPELINE_PLAN.md",
       "doc_type": "architecture",
-      "title": "Smart Capture Frame Pipeline Plan"
+      "title": "Smart Capture Frame Pipeline Plan",
+      "sha256": "a54d38642701db86adb5fc301ae259f0a27dbea622207055eee4d45e0cf5aaf8"
     },
     {
       "path": "docs/SLIDE_HIERARCHY_PLAN.md",
       "doc_type": "architecture",
-      "title": "Slide Outline Hierarchy Plan"
+      "title": "Slide Outline Hierarchy Plan",
+      "sha256": "d15e5bd8dc73dce6a4bc12bc6f4f4328e32761f4fb00ff0c80217eb50a40f891"
     },
     {
       "path": "docs/SUBJECT_CUTOUTS_PLAN.md",
       "doc_type": "architecture",
-      "title": "Subject Cutouts Pipeline Plan"
+      "title": "Subject Cutouts Pipeline Plan",
+      "sha256": "9f9bc9fc5321649c7cce840731e52fee5c32f9d7f79682adde8a5eb9a31708c7"
     },
     {
       "path": "docs/COST_ANALYSIS.md",
       "doc_type": "operations",
-      "title": "AI Cost Analysis & Token Guardrails"
+      "title": "AI Cost Analysis & Token Guardrails",
+      "sha256": "1584513dca5058143f9ea69c69c76831c701bfbaf2f58dd6422ff3ffc3e762d3"
     },
     {
       "path": "docs/PATCH_STRATEGY.md",
       "doc_type": "operations",
-      "title": "Patch Strategy"
+      "title": "Patch Strategy",
+      "sha256": "ef110008d900cfc53e4c1f1b39dd0fab0faa0a9d1f6546788cc1b4a187d0a6d7"
     }
   ],
   "security_invariants": [
