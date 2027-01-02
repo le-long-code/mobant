@@ -7,7 +7,9 @@ import com.example.data.local.WorkspaceArtifactEntity
 import com.example.data.mcp.McpCapabilityKind
 import com.example.data.mcp.McpJsonRpcCodec
 import com.example.data.papihost.PapiHostActiveShare
+import com.example.data.papihost.PapiHostCollabParsers
 import com.example.data.papihost.PapiHostFeatureItem
+import com.example.data.papihost.PapiHostHandoffThread
 import com.example.data.papihost.PapiHostHubTab
 import com.example.data.papihost.PapiHostKbStandard
 import com.example.data.papihost.PapiHostParsers
@@ -92,6 +94,9 @@ class PapiHostHubController(
 
     fun selectTab(tab: PapiHostHubTab) {
         _state.update { it.copy(activeTab = tab) }
+        if (tab == PapiHostHubTab.COLLAB && _state.value.projects.isEmpty() && _state.value.handoffs.isEmpty()) {
+            refreshCollaboration()
+        }
         if (tab == PapiHostHubTab.STANDARDS && _state.value.standards.isEmpty()) refreshStandards()
         if (tab == PapiHostHubTab.ROADMAP && _state.value.features.isEmpty()) refreshFeatures()
         if (tab == PapiHostHubTab.SYNC) {
@@ -108,6 +113,11 @@ class PapiHostHubController(
                 digest = null,
                 adoption = null,
                 schemaDrift = null,
+                schemaChangelog = null,
+                projects = emptyList(),
+                handoffs = emptyList(),
+                selectedHandoff = null,
+                inbox = null,
                 standards = emptyList(),
                 features = emptyList(),
                 selectedStandard = null,
@@ -125,6 +135,7 @@ class PapiHostHubController(
     fun updateFeaturesQuery(q: String) = _state.update { it.copy(featuresQuery = q) }
     fun updateFeaturesStatusFilter(filter: String) = _state.update { it.copy(featuresStatusFilter = filter) }
     fun selectFeature(item: PapiHostFeatureItem?) = _state.update { it.copy(selectedFeature = item) }
+    fun clearSelectedHandoff() = _state.update { it.copy(selectedHandoff = null) }
     fun updateShareTtlSeconds(ttlSeconds: Int) = _state.update { it.copy(selectedShareTtlSeconds = ttlSeconds.coerceIn(30, 86400)) }
     fun dismissShareLink() = _state.update { it.copy(pendingShareLink = null) }
     fun dismissUploadConfirm() = _state.update { it.copy(pendingUploadConfirm = null, pendingUploadHasPotentialSecrets = false) }
@@ -141,22 +152,32 @@ class PapiHostHubController(
                 val whoRes = mcpServersController.invokeToolDirect(server, PapiHostParsers.TOOL_WHOAMI, "{}")
                 val who = (whoRes as? McpRepoResult.Success)?.value?.combinedText()?.let(PapiHostParsers::parseWhoAmI)
 
-                val digestRes = mcpServersController.invokeToolDirect(
+                val digestWithProjectRes = mcpServersController.invokeToolDirect(
                     server,
                     PapiHostParsers.TOOL_HUB_DIGEST,
-                    "{}",
+                    McpJsonRpcCodec.toJson(mapOf("for_project" to PapiHostCollabParsers.PROJECT_NAME_MOBANT)),
                 )
+                val digestRes = if (digestWithProjectRes is McpRepoResult.Error) {
+                    mcpServersController.invokeToolDirect(server, PapiHostParsers.TOOL_HUB_DIGEST, "{}")
+                } else {
+                    digestWithProjectRes
+                }
                 val digest = (digestRes as? McpRepoResult.Success)?.value?.combinedText()?.let(PapiHostParsers::parseHubDigest)
 
                 val adoptRes = mcpServersController.invokeToolDirect(
                     server,
                     PapiHostParsers.TOOL_KB_ADOPTION_STATUS,
-                    McpJsonRpcCodec.toJson(mapOf("project_name" to "MOBANT")),
+                    McpJsonRpcCodec.toJson(mapOf("project_name" to PapiHostCollabParsers.PROJECT_NAME_MOBANT)),
                 )
                 val adoption = (adoptRes as? McpRepoResult.Success)?.value?.combinedText()?.let(PapiHostParsers::parseAdoptionStatus)
 
                 val remoteSchemaHash = digest?.toolsSchemaHash ?: fetchHealthSchemaHash(server)
                 val schemaDrift = remoteSchemaHash?.let { evaluateAndPersistSchemaHash(server, it) }
+                val changelog = if (schemaDrift?.isDrifted == true) {
+                    fetchSchemaChangelog(server, schemaDrift.cachedHash)
+                } else {
+                    null
+                }
 
                 val firstError = listOf(whoRes, digestRes)
                     .filterIsInstance<McpRepoResult.Error>()
@@ -168,7 +189,9 @@ class PapiHostHubController(
                         whoAmI = who ?: it.whoAmI,
                         digest = digest ?: it.digest,
                         adoption = adoption ?: it.adoption,
+                        inbox = digest?.projectInbox ?: it.inbox,
                         schemaDrift = schemaDrift ?: it.schemaDrift,
+                        schemaChangelog = changelog ?: it.schemaChangelog,
                         errorMessage = firstError,
                     )
                 }
@@ -176,6 +199,93 @@ class PapiHostHubController(
                 _state.update { it.copy(isLoading = false) }
             }
         }
+    }
+
+    fun loadSchemaChangelog() {
+        val server = _state.value.selectedServer ?: return
+        val sinceHash = _state.value.schemaDrift?.cachedHash?.takeIf(String::isNotBlank)
+        scope.launch {
+            _state.update { it.copy(isLoading = true) }
+            val changelog = fetchSchemaChangelog(server, sinceHash)
+            if (changelog != null) {
+                _state.update { it.copy(schemaChangelog = changelog, isLoading = false) }
+            } else {
+                _state.update { it.copy(isLoading = false) }
+                onNotify("Schema changelog unavailable on this server version.")
+            }
+        }
+    }
+
+    fun refreshCollaboration() {
+        val server = _state.value.selectedServer ?: return
+        scope.launch {
+            _state.update { it.copy(isLoading = true, errorMessage = null) }
+            try {
+                val inboxRes = mcpServersController.invokeToolDirect(
+                    server,
+                    PapiHostCollabParsers.TOOL_INBOX_LIST,
+                    McpJsonRpcCodec.toJson(mapOf("project_name" to PapiHostCollabParsers.PROJECT_NAME_MOBANT, "unread_only" to false, "limit" to 25)),
+                )
+                val inbox = (inboxRes as? McpRepoResult.Success)?.value?.combinedText()?.let(PapiHostCollabParsers::parseInbox)
+
+                val projRes = mcpServersController.invokeToolDirect(
+                    server,
+                    PapiHostCollabParsers.TOOL_PROJECT_LIST,
+                    McpJsonRpcCodec.toJson(mapOf("limit" to 50)),
+                )
+                val projects = (projRes as? McpRepoResult.Success)?.value?.combinedText()?.let(PapiHostCollabParsers::parseProjectList)
+
+                val handoffRes = mcpServersController.invokeToolDirect(
+                    server,
+                    PapiHostCollabParsers.TOOL_HANDOFF_LIST,
+                    McpJsonRpcCodec.toJson(mapOf("limit" to 50)),
+                )
+                val handoffs = (handoffRes as? McpRepoResult.Success)?.value?.combinedText()?.let(PapiHostCollabParsers::parseHandoffList)
+
+                _state.update {
+                    it.copy(
+                        inbox = inbox ?: it.inbox,
+                        projects = projects ?: it.projects,
+                        handoffs = handoffs ?: it.handoffs,
+                    )
+                }
+            } finally {
+                _state.update { it.copy(isLoading = false) }
+            }
+        }
+    }
+
+    fun openHandoffDetail(thread: PapiHostHandoffThread) {
+        _state.update { it.copy(selectedHandoff = thread) }
+        val server = _state.value.selectedServer ?: return
+        scope.launch {
+            val res = mcpServersController.invokeToolDirect(
+                server,
+                PapiHostCollabParsers.TOOL_HANDOFF_GET,
+                McpJsonRpcCodec.toJson(mapOf("handoff_id" to thread.id)),
+            )
+            if (res is McpRepoResult.Success) {
+                PapiHostCollabParsers.parseHandoffDetail(res.value.combinedText())?.let { full ->
+                    _state.update { it.copy(selectedHandoff = full) }
+                }
+            }
+        }
+    }
+
+    fun acknowledgeInbox() {
+        val server = _state.value.selectedServer ?: return
+        val cursor = _state.value.inbox?.nextCursor?.takeIf(String::isNotBlank)
+        if (cursor == null) {
+            onNotify("No inbox watermark cursor available to acknowledge.")
+            return
+        }
+        val args = McpJsonRpcCodec.toJson(
+            mapOf(
+                "project_name" to PapiHostCollabParsers.PROJECT_NAME_MOBANT,
+                "up_to_cursor" to cursor,
+            ),
+        )
+        invokeViaSafeMode(server, PapiHostCollabParsers.TOOL_INBOX_ACK, args)
     }
 
     fun syncToolsAfterSchemaDrift() {
@@ -201,6 +311,16 @@ class PapiHostHubController(
                 }
             }
         }
+    }
+
+    private suspend fun fetchSchemaChangelog(server: McpServerEntity, sinceHash: String?) = run {
+        val args = if (!sinceHash.isNullOrBlank()) {
+            McpJsonRpcCodec.toJson(mapOf("since_hash" to sinceHash, "limit" to 10))
+        } else {
+            McpJsonRpcCodec.toJson(mapOf("limit" to 5))
+        }
+        val res = mcpServersController.invokeToolDirect(server, PapiHostCollabParsers.TOOL_SCHEMA_CHANGELOG, args)
+        (res as? McpRepoResult.Success)?.value?.combinedText()?.let(PapiHostCollabParsers::parseSchemaChangelog)
     }
 
     fun refreshStandards() {

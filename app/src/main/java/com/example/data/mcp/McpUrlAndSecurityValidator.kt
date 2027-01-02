@@ -157,17 +157,44 @@ object McpUrlAndSecurityValidator {
             McpValidationResult.Invalid(ex.message ?: "Invalid SSH stdio command configuration.")
         }
 
+    private val EXPLICIT_MUTATING_TOOLS = setOf(
+        "papihost_handoff_update_status",
+        "papihost_handoff_create",
+        "papihost_handoff_reply",
+        "papihost_project_register",
+        "papihost_agent_inbox_ack",
+        "papihost_workspace_share_create",
+        "papihost_workspace_share_revoke",
+    )
+
+    private val EXPLICIT_MUTATING_SUFFIXES = listOf(
+        "_update_status",
+        "_set_status",
+        "_change_status",
+        "_ack",
+    )
+
     /**
      * Conservative Safe Mode classification:
      * - If `destructiveHint == true`, always DESTRUCTIVE.
+     * - Explicit mutating tool names/suffixes (e.g. `papihost_handoff_update_status`)
+     *   always classify as MUTATING even if a server sets `readOnlyHint == true`.
      * - Only explicitly annotated `readOnlyHint == true` tools are READ_ONLY.
      * - Everything else defaults to MUTATING.
      */
-    fun classifyToolRisk(annotations: McpToolAnnotations): McpToolRisk = when {
-        annotations.destructiveHint == true -> McpToolRisk.DESTRUCTIVE
-        annotations.readOnlyHint == true -> McpToolRisk.READ_ONLY
-        else -> McpToolRisk.MUTATING
+    fun classifyToolRisk(annotations: McpToolAnnotations, toolName: String): McpToolRisk {
+        val normalized = toolName.trim().lowercase()
+        return when {
+            annotations.destructiveHint == true -> McpToolRisk.DESTRUCTIVE
+            normalized in EXPLICIT_MUTATING_TOOLS ||
+                EXPLICIT_MUTATING_SUFFIXES.any { normalized.endsWith(it) } -> McpToolRisk.MUTATING
+            annotations.readOnlyHint == true -> McpToolRisk.READ_ONLY
+            else -> McpToolRisk.MUTATING
+        }
     }
+
+    fun classifyToolRisk(annotations: McpToolAnnotations): McpToolRisk =
+        classifyToolRisk(annotations, toolName = "")
 
     fun redactHeaders(headers: Map<String, String>): Map<String, String> =
         headers.mapValues { (key, value) ->

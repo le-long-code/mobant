@@ -177,7 +177,7 @@ data class McpToolDefinition(
     val outputSchemaJson: String? = null,
 ) {
     val risk: McpToolRisk
-        get() = McpUrlAndSecurityValidator.classifyToolRisk(annotations)
+        get() = McpUrlAndSecurityValidator.classifyToolRisk(annotations, name)
 
     val supportsDryRun: Boolean
         get() = McpSchemaFormModel.hasDryRunParameter(inputSchemaJson)

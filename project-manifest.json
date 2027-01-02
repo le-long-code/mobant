@@ -48,7 +48,13 @@
       "papihost_workspace_share_create",
       "papihost_workspace_share_list",
       "papihost_workspace_share_revoke",
-      "tools_schema_hash"
+      "tools_schema_hash",
+      "papihost_schema_changelog",
+      "papihost_project_list",
+      "papihost_handoff_list",
+      "papihost_handoff_get",
+      "papihost_agent_inbox_list",
+      "papihost_agent_inbox_ack"
     ]
   },
   "entrypoints": {
@@ -151,7 +157,8 @@
     "block_loopback_private_metadata_redirect_targets",
     "strict_local_input_schema_validation",
     "safe_mode_confirmation_and_secret_scan_before_upload",
-    "sha256_etag_match_and_lock_check_before_offload"
+    "sha256_etag_match_and_lock_check_before_offload",
+    "explicit_mutating_tool_overrides_ahead_of_read_only_hints"
   ],
   "verification_commands": {
     "targeted_unit_tests": "./gradlew :app:testDebugUnitTest --tests \"com.example.papihost.PapiHostAndSyncTest\" --tests \"com.example.mcp.*\"",
@@ -169,5 +176,5 @@
     "No embedded public inbound MCP server inside the Android APK; uses GitHub + Agent Hub hub-and-spoke discovery.",
     "Local multi-user profiles provide workspace isolation rather than OS-level multi-tenant security."
   ],
-  "updated_at": "2027-01-01"
+  "updated_at": "2027-01-02"
 }

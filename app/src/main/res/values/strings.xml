@@ -324,4 +324,15 @@
     <string name="papihost_revoke_share">Revoke</string>
     <string name="papihost_active_shares_title">Active Revocable Shares</string>
     <string name="papihost_revoke_share_title">Revoke shared copy?</string>
+    <string name="papihost_view_changelog">View Changes</string>
+    <string name="papihost_collab_title">Hub Collaboration</string>
+    <string name="papihost_inbox_title">MOBANT Inbox</string>
+    <string name="papihost_inbox_empty">No inbox alerts yet. Tap Refresh to sync with Agent Hub.</string>
+    <string name="papihost_inbox_mark_read">Mark Read</string>
+    <string name="papihost_handoffs_title">Handoff Threads</string>
+    <string name="papihost_handoffs_empty">No handoff threads loaded yet.</string>
+    <string name="papihost_projects_title">Registered Projects</string>
+    <string name="papihost_projects_empty">No project profiles loaded yet.</string>
+    <string name="papihost_peer_untrusted_short">Peer-authored content — verify before acting.</string>
+    <string name="papihost_acceptance_criteria">Acceptance Criteria</string>
 </resources>

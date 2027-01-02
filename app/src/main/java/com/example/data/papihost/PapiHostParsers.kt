@@ -110,6 +110,8 @@ object PapiHostParsers {
             standardsCommunity = countsMap.int("standards_community"),
             featuresOpen = countsMap.int("features_open"),
             featuresShipped = countsMap.int("features_shipped"),
+            projectsTotal = countsMap.int("projects_total"),
+            handoffsOpen = countsMap.int("handoffs_open"),
         )
         val openFeatures = (map["open_features"] as? List<*>).orEmpty()
             .mapNotNull { parseFeatureMap(it as? Map<*, *>) }
@@ -120,6 +122,7 @@ object PapiHostParsers {
             is Number -> pending.toInt()
             else -> counts.standardsCommunity
         }
+        val inbox = PapiHostCollabParsers.parseInboxMap(map["project_inbox"] as? Map<*, *>)
         return PapiHostHubDigest(
             counts = counts,
             openFeatures = openFeatures,
@@ -127,6 +130,8 @@ object PapiHostParsers {
             pendingReviewCount = pendingCount,
             generatedAt = map.str("generated_at"),
             toolsSchemaHash = parseToolsSchemaHash(rawJson),
+            latestBreakingChangeVersion = (map["latest_breaking_change_version"] as? String)?.takeIf(String::isNotBlank),
+            projectInbox = inbox,
         )
     }
 

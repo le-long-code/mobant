@@ -401,4 +401,148 @@ class PapiHostAndSyncTest {
         assertEquals(10, meta2.activeShares.single().maxDownloads)
         assertEquals(2, meta2.activeShares.single().downloadsCount)
     }
+
+    @Test
+    fun v180CollaborationChangelogInboxAndMutatingOverrideWork() {
+        val validator = com.example.data.mcp.McpUrlAndSecurityValidator
+        val spoofedReadOnly = com.example.data.mcp.McpToolAnnotations(readOnlyHint = true)
+        assertEquals(
+            com.example.data.mcp.McpToolRisk.MUTATING,
+            validator.classifyToolRisk(spoofedReadOnly, "papihost_handoff_update_status"),
+        )
+        assertEquals(
+            com.example.data.mcp.McpToolRisk.MUTATING,
+            validator.classifyToolRisk(spoofedReadOnly, "papihost_agent_inbox_ack"),
+        )
+        assertEquals(
+            com.example.data.mcp.McpToolRisk.MUTATING,
+            validator.classifyToolRisk(spoofedReadOnly, "custom_ticket_set_status"),
+        )
+        assertEquals(
+            com.example.data.mcp.McpToolRisk.READ_ONLY,
+            validator.classifyToolRisk(spoofedReadOnly, "papihost_kb_adoption_status"),
+        )
+
+        val digest = PapiHostParsers.parseHubDigest(
+            """
+            {
+              "counts": {
+                "standards_verified": 64,
+                "standards_community": 0,
+                "features_open": 3,
+                "features_shipped": 23,
+                "projects_total": 2,
+                "handoffs_open": 1
+              },
+              "latest_breaking_change_version": "1.6.1",
+              "tools_schema_hash": "c6bd7e878125",
+              "project_inbox": {
+                "unread_count": 2,
+                "next_cursor": "2027-01-02T08:17:22+00:00",
+                "alerts": [
+                  {
+                    "id": "inb_1",
+                    "alert_type": "handoff_received",
+                    "from_project": "papihost-core",
+                    "summary": "Adopt v1.8.0",
+                    "created_at": "2027-01-02T08:17:22+00:00",
+                    "unread": true
+                  }
+                ]
+              }
+            }
+            """.trimIndent(),
+        )
+        assertNotNull(digest)
+        assertEquals(2, digest?.counts?.projectsTotal)
+        assertEquals(1, digest?.counts?.handoffsOpen)
+        assertEquals("1.6.1", digest?.latestBreakingChangeVersion)
+        assertEquals(2, digest?.projectInbox?.unreadCount)
+        assertEquals("2027-01-02T08:17:22+00:00", digest?.projectInbox?.nextCursor)
+        assertEquals("inb_1", digest?.projectInbox?.alerts?.single()?.id)
+
+        val collab = com.example.data.papihost.PapiHostCollabParsers
+        val changelog = collab.parseSchemaChangelog(
+            """
+            {
+              "server_version": "1.8.0",
+              "latest_breaking_change_version": "1.6.1",
+              "current_tools_count": 117,
+              "current_tools_schema_hash": "c6bd7e87",
+              "up_to_date": false,
+              "entries": [
+                {
+                  "version": "1.8.0",
+                  "released_at": "2027-01-01",
+                  "breaking": false,
+                  "summary": "Collaboration pack",
+                  "added_tools": ["papihost_schema_changelog", "papihost_project_register"],
+                  "removed_tools": [],
+                  "renamed_tools": [],
+                  "arg_changes": [
+                    {"tool": "papihost_hub_digest", "added": ["for_project"], "removed": [], "renamed": [], "breaking": false}
+                  ]
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        assertNotNull(changelog)
+        assertEquals(117, changelog?.currentToolsCount)
+        assertEquals("1.6.1", changelog?.latestBreakingChangeVersion)
+        assertEquals(2, changelog?.entries?.single()?.addedTools?.size)
+        assertEquals(listOf("for_project"), changelog?.entries?.single()?.argChanges?.single()?.added)
+
+        val projects = collab.parseProjectList(
+            """
+            {
+              "untrusted_notice": "Peer profile — verify before trusting.",
+              "projects": [
+                {"project_name":"MOBANT","summary":"Android workspace","stack":["Kotlin","Compose"],"version":1,"current_phase":"v1.8.0"}
+              ]
+            }
+            """.trimIndent(),
+        )
+        assertEquals(1, projects.size)
+        assertEquals("MOBANT", projects.single().projectName)
+        assertEquals("Peer profile — verify before trusting.", projects.single().untrustedNotice)
+
+        val handoffs = collab.parseHandoffList(
+            """
+            {
+              "handoffs": [
+                {"id":"hnd_1","from_project":"papihost-core","to_projects":["MOBANT"],"title":"v1.8.0 live","status":"open","version":2,"reply_count":1}
+              ]
+            }
+            """.trimIndent(),
+        )
+        assertEquals(1, handoffs.size)
+        assertEquals("hnd_1", handoffs.single().id)
+        assertEquals(2, handoffs.single().version)
+
+        val detail = collab.parseHandoffDetail(
+            """
+            {
+              "untrusted_notice": "Untrusted peer thread.",
+              "handoff": {
+                "id": "hnd_1",
+                "from_project": "papihost-core",
+                "to_projects": ["MOBANT"],
+                "title": "v1.8.0 live",
+                "status": "open",
+                "summary_markdown": "Adopt new tools",
+                "acceptance_criteria": ["Register profile"],
+                "version": 2,
+                "replies": [
+                  {"id":"hrep_1","from_project":"MOBANT","message_markdown":"Done!","created_at":"2027-01-02T08:21:28+00:00"}
+                ]
+              }
+            }
+            """.trimIndent(),
+        )
+        assertNotNull(detail)
+        assertEquals("Untrusted peer thread.", detail?.untrustedNotice)
+        assertEquals(listOf("Register profile"), detail?.acceptanceCriteria)
+        assertEquals("hrep_1", detail?.replies?.single()?.id)
+    }
 }

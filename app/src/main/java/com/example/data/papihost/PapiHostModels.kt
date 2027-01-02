@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 
 enum class PapiHostHubTab(val label: String) {
     OVERVIEW("Overview"),
+    COLLAB("Collab"),
     STANDARDS("Standards"),
     ROADMAP("Roadmap"),
     SYNC("Sync & Storage"),
@@ -34,6 +35,8 @@ data class PapiHostHubCounts(
     val standardsCommunity: Int = 0,
     val featuresOpen: Int = 0,
     val featuresShipped: Int = 0,
+    val projectsTotal: Int = 0,
+    val handoffsOpen: Int = 0,
 )
 
 @Immutable
@@ -92,6 +95,8 @@ data class PapiHostHubDigest(
     val pendingReviewCount: Int = 0,
     val generatedAt: String = "",
     val toolsSchemaHash: String? = null,
+    val latestBreakingChangeVersion: String? = null,
+    val projectInbox: PapiHostInboxSummary? = null,
 )
 
 @Immutable
@@ -189,3 +194,97 @@ data class PapiHostSchemaDriftState(
     val shortCachedHash: String
         get() = cachedHash.take(8)
 }
+
+@Immutable
+data class PapiHostInboxAlert(
+    val id: String,
+    val alertType: String = "",
+    val fromProject: String = "",
+    val actor: String = "",
+    val refId: String = "",
+    val summary: String = "",
+    val createdAt: String = "",
+    val unread: Boolean = true,
+)
+
+@Immutable
+data class PapiHostInboxSummary(
+    val projectName: String = "MOBANT",
+    val unreadCount: Int = 0,
+    val ackCursor: String? = null,
+    val nextCursor: String? = null,
+    val alerts: List<PapiHostInboxAlert> = emptyList(),
+)
+
+@Immutable
+data class PapiHostProjectProfile(
+    val projectName: String,
+    val summary: String = "",
+    val stack: List<String> = emptyList(),
+    val tags: List<String> = emptyList(),
+    val repoUrl: String = "",
+    val currentPhase: String = "",
+    val version: Int = 1,
+    val updatedAt: String = "",
+    val untrustedNotice: String? = null,
+)
+
+@Immutable
+data class PapiHostHandoffReply(
+    val id: String,
+    val fromProject: String = "",
+    val messageMarkdown: String = "",
+    val authorActor: String = "",
+    val createdAt: String = "",
+)
+
+@Immutable
+data class PapiHostHandoffThread(
+    val id: String,
+    val fromProject: String = "",
+    val toProjects: List<String> = emptyList(),
+    val title: String = "",
+    val status: String = "open",
+    val linkedFeatureId: String? = null,
+    val linkedStandardSlugs: List<String> = emptyList(),
+    val summaryMarkdown: String = "",
+    val acceptanceCriteria: List<String> = emptyList(),
+    val version: Int = 1,
+    val replyCount: Int = 0,
+    val authorActor: String = "",
+    val createdAt: String = "",
+    val updatedAt: String = "",
+    val replies: List<PapiHostHandoffReply> = emptyList(),
+    val untrustedNotice: String? = null,
+)
+
+@Immutable
+data class PapiHostSchemaArgChange(
+    val tool: String,
+    val added: List<String> = emptyList(),
+    val removed: List<String> = emptyList(),
+    val renamed: List<String> = emptyList(),
+    val breaking: Boolean = false,
+)
+
+@Immutable
+data class PapiHostSchemaReleaseEntry(
+    val version: String,
+    val releasedAt: String = "",
+    val breaking: Boolean = false,
+    val summary: String = "",
+    val addedTools: List<String> = emptyList(),
+    val removedTools: List<String> = emptyList(),
+    val renamedTools: List<String> = emptyList(),
+    val argChanges: List<PapiHostSchemaArgChange> = emptyList(),
+)
+
+@Immutable
+data class PapiHostSchemaChangelog(
+    val serverVersion: String = "",
+    val latestBreakingChangeVersion: String? = null,
+    val currentToolsCount: Int = 0,
+    val currentToolsSchemaHash: String? = null,
+    val upToDate: Boolean = false,
+    val entries: List<PapiHostSchemaReleaseEntry> = emptyList(),
+)

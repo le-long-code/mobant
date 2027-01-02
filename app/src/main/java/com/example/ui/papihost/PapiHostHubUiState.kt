@@ -6,9 +6,13 @@ import com.example.data.mcp.McpRateLimitStatus
 import com.example.data.papihost.PapiHostActiveShare
 import com.example.data.papihost.PapiHostAdoptionSummary
 import com.example.data.papihost.PapiHostFeatureItem
+import com.example.data.papihost.PapiHostHandoffThread
 import com.example.data.papihost.PapiHostHubDigest
 import com.example.data.papihost.PapiHostHubTab
+import com.example.data.papihost.PapiHostInboxSummary
 import com.example.data.papihost.PapiHostKbStandard
+import com.example.data.papihost.PapiHostProjectProfile
+import com.example.data.papihost.PapiHostSchemaChangelog
 import com.example.data.papihost.PapiHostSchemaDriftState
 import com.example.data.papihost.PapiHostWhoAmI
 import com.example.data.sync.PapiHostSyncEntry
@@ -54,6 +58,11 @@ data class PapiHostHubUiState(
     val lastVfsCursor: String? = null,
     val lastSyncModeLabel: String = "",
     val schemaDrift: PapiHostSchemaDriftState? = null,
+    val schemaChangelog: PapiHostSchemaChangelog? = null,
+    val projects: List<PapiHostProjectProfile> = emptyList(),
+    val handoffs: List<PapiHostHandoffThread> = emptyList(),
+    val selectedHandoff: PapiHostHandoffThread? = null,
+    val inbox: PapiHostInboxSummary? = null,
     val selectedShareTtlSeconds: Int = PapiHostSyncPolicy.DEFAULT_SHARE_TTL_SECONDS,
     val activeShares: List<PapiHostActiveShare> = emptyList(),
     val pendingRevokeShare: PapiHostActiveShare? = null,

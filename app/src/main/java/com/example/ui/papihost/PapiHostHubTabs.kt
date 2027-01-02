@@ -61,6 +61,7 @@ fun PapiHostOverviewTab(
     onRefresh: () -> Unit,
     onExportAgentsMd: () -> Unit,
     onSyncToolsSchema: () -> Unit,
+    onLoadSchemaChangelog: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(
@@ -92,6 +93,15 @@ fun PapiHostOverviewTab(
                             MetricPill("Community", digest.counts.standardsCommunity.toString())
                             MetricPill("Open Features", digest.counts.featuresOpen.toString())
                             MetricPill("Shipped", digest.counts.featuresShipped.toString())
+                            if (digest.counts.projectsTotal > 0) {
+                                MetricPill("Projects", digest.counts.projectsTotal.toString())
+                            }
+                            if (digest.counts.handoffsOpen > 0) {
+                                MetricPill("Handoffs", digest.counts.handoffsOpen.toString())
+                            }
+                            state.inbox?.let { inb ->
+                                MetricPill("Unread", inb.unreadCount.toString())
+                            }
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -191,12 +201,37 @@ fun PapiHostOverviewTab(
                             },
                             style = MaterialTheme.typography.bodySmall,
                         )
-                        if (drift.isDrifted) {
-                            Button(
-                                onClick = onSyncToolsSchema,
-                                modifier = Modifier.testTag("papihost_schema_refresh_button"),
+                        val breakingVer = state.schemaChangelog?.latestBreakingChangeVersion
+                            ?: state.digest?.latestBreakingChangeVersion
+                        if (!breakingVer.isNullOrBlank()) {
+                            Text(
+                                text = "Latest breaking change: v$breakingVer",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        state.schemaChangelog?.entries?.firstOrNull()?.let { latest ->
+                            val tag = if (latest.breaking) "BREAKING" else "non-breaking"
+                            Text(
+                                text = "v${latest.version} ($tag): +${latest.addedTools.size} added, -${latest.removedTools.size} removed, ${latest.argChanges.size} arg change(s)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (drift.isDrifted) {
+                                Button(
+                                    onClick = onSyncToolsSchema,
+                                    modifier = Modifier.testTag("papihost_schema_refresh_button"),
+                                ) {
+                                    Text(stringResource(R.string.papihost_sync_tools))
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = onLoadSchemaChangelog,
+                                modifier = Modifier.testTag("papihost_view_changelog_button"),
                             ) {
-                                Text(stringResource(R.string.papihost_sync_tools))
+                                Text(stringResource(R.string.papihost_view_changelog))
                             }
                         }
                     }

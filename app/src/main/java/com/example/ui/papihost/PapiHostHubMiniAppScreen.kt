@@ -57,6 +57,8 @@ fun PapiHostHubMiniAppScreen(
 
     if (hubState.selectedStandard != null) {
         BackHandler { controller.clearSelectedStandard() }
+    } else if (hubState.selectedHandoff != null) {
+        BackHandler { controller.clearSelectedHandoff() }
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -164,10 +166,16 @@ fun PapiHostHubMiniAppScreen(
             modifier = Modifier.fillMaxWidth(),
         ) {
             PapiHostHubTab.entries.forEach { tab ->
+                val unread = hubState.inbox?.unreadCount ?: 0
+                val tabLabel = if (tab == PapiHostHubTab.COLLAB && unread > 0) {
+                    "${tab.label} ($unread)"
+                } else {
+                    tab.label
+                }
                 Tab(
                     selected = hubState.activeTab == tab,
                     onClick = { controller.selectTab(tab) },
-                    text = { Text(tab.label) },
+                    text = { Text(tabLabel) },
                     modifier = Modifier.testTag("papihost_tab_${tab.name.lowercase()}"),
                 )
             }
@@ -179,6 +187,14 @@ fun PapiHostHubMiniAppScreen(
                 onRefresh = { controller.refreshOverview() },
                 onExportAgentsMd = { controller.exportAgentsMdBundle() },
                 onSyncToolsSchema = { controller.syncToolsAfterSchemaDrift() },
+                onLoadSchemaChangelog = { controller.loadSchemaChangelog() },
+                modifier = Modifier.weight(1f),
+            )
+            PapiHostHubTab.COLLAB -> PapiHostCollabTab(
+                state = hubState,
+                onRefresh = controller::refreshCollaboration,
+                onAcknowledgeInbox = controller::acknowledgeInbox,
+                onSelectHandoff = controller::openHandoffDetail,
                 modifier = Modifier.weight(1f),
             )
             PapiHostHubTab.STANDARDS -> PapiHostStandardsTab(
@@ -262,6 +278,74 @@ fun PapiHostHubMiniAppScreen(
             dismissButton = {
                 TextButton(onClick = { controller.endorseStandard(std, "helpful") }) {
                     Text(stringResource(R.string.papihost_endorse_helpful))
+                }
+            },
+        )
+    }
+
+    // Handoff detail dialog
+    hubState.selectedHandoff?.let { handoff ->
+        AlertDialog(
+            onDismissRequest = { controller.clearSelectedHandoff() },
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(handoff.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { controller.clearSelectedHandoff() }) {
+                        Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.papihost_close_detail_cd))
+                    }
+                }
+            },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!handoff.untrustedNotice.isNullOrBlank()) {
+                        Text(
+                            text = handoff.untrustedNotice,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.tertiary,
+                        )
+                    }
+                    Text(
+                        text = "${handoff.fromProject} → ${handoff.toProjects.joinToString(", ")} · ${handoff.status.uppercase()} · v${handoff.version}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (handoff.summaryMarkdown.isNotBlank()) {
+                        Text(handoff.summaryMarkdown, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (handoff.acceptanceCriteria.isNotEmpty()) {
+                        Text(stringResource(R.string.papihost_acceptance_criteria), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                        handoff.acceptanceCriteria.forEach { criterion ->
+                            Text("• $criterion", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    if (handoff.replies.isNotEmpty()) {
+                        Text("Replies (${handoff.replies.size})", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                        handoff.replies.forEach { reply ->
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = "${reply.fromProject} · ${reply.createdAt.take(10)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(reply.messageMarkdown, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { controller.clearSelectedHandoff() }) {
+                    Text("Close")
                 }
             },
         )
